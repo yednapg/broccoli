@@ -7,6 +7,7 @@ private enum SearchFieldCommand {
     case up
     case down
     case execute
+    case enterSelectedMode
     case reveal
     case preferences
     case executeIndex(Int)
@@ -111,6 +112,10 @@ enum LauncherSelection {
 /// only the bottom edge; the top edge is invariant until the user reopens or repositions the
 /// launcher.
 enum LauncherPanelGeometry {
+    /// A panel whose center is this close to the visible frame's center opens and settles
+    /// centered, so a drag that ends near the middle does not leave it a few points off.
+    static let horizontalCenterSnapDistance: CGFloat = 20
+
     static func resizing(_ frame: NSRect, toHeight height: CGFloat) -> NSRect {
         let height = max(0, height)
         return NSRect(
@@ -139,7 +144,14 @@ enum LauncherPanelGeometry {
             width: width,
             height: height
         )
-        return clamped(frame, to: visibleFrame)
+        return clamped(snappedToHorizontalCenter(frame, in: visibleFrame), to: visibleFrame)
+    }
+
+    static func snappedToHorizontalCenter(_ frame: NSRect, in visibleFrame: NSRect) -> NSRect {
+        guard abs(frame.midX - visibleFrame.midX) <= horizontalCenterSnapDistance else { return frame }
+        var frame = frame
+        frame.origin.x = visibleFrame.midX - frame.width / 2
+        return frame
     }
 
     /// Keeps the panel inside `visibleFrame` without changing its size. A panel taller than
@@ -180,7 +192,7 @@ enum LauncherPanelGeometry {
         frame: NSRect,
         visibleFrame: NSRect
     ) -> (frame: NSRect, originX: CGFloat, originY: CGFloat) {
-        let frame = clamped(frame, to: visibleFrame)
+        let frame = clamped(snappedToHorizontalCenter(frame, in: visibleFrame), to: visibleFrame)
         let origin = normalizedOrigin(for: frame, in: visibleFrame)
         return (frame, origin.x, origin.y)
     }
@@ -199,40 +211,6 @@ enum LauncherPanelGeometry {
     }
 }
 
-private final class LauncherSearchField: NSTextField {
-    var onCommand: ((SearchFieldCommand) -> Void)?
-    var numericShortcutLimit = LauncherNumericShortcut.maximum
-    private var arrowRepeatGate = LauncherArrowRepeatGate()
-
-    override func keyDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "," {
-            onCommand?(.preferences)
-            return
-        }
-        if event.modifierFlags.contains(.command), [36, 76].contains(event.keyCode) {
-            onCommand?(.reveal)
-            return
-        }
-        if event.modifierFlags.contains(.command),
-           let characters = event.charactersIgnoringModifiers,
-           let row = LauncherNumericShortcut.row(
-               for: characters,
-               visibleResultCount: numericShortcutLimit
-           ) {
-            onCommand?(.executeIndex(row))
-            return
-        }
-        switch event.keyCode {
-        case 125, 126:
-            guard arrowRepeatGate.allow(isRepeat: event.isARepeat) else { return }
-            onCommand?(event.keyCode == 125 ? .down : .up)
-        case 36, 76: onCommand?(.execute)
-        case 53: onCommand?(.dismiss)
-        default: super.keyDown(with: event)
-        }
-    }
-}
-
 /// Every launcher design uses one native AppKit search field so its magnifier, query,
 /// placeholder, clear button, and accessibility semantics cannot drift between themes.
 /// The metrics scale as one optical unit: changing a theme's query size also changes the
@@ -240,6 +218,11 @@ private final class LauncherSearchField: NSTextField {
 @MainActor
 struct LauncherSearchMetrics: Equatable {
     static let sharedEmptyInsertionPointLeadingGap: CGFloat = 1.5
+    /// Spotlight gives the search glyph nearly the same optical height as its query text.
+    /// SF Symbols include transparent side bearings. A 34-point drawing box produces a
+    /// roughly 29-point visible magnifier, matching Spotlight's optical scale beside 26-point
+    /// type. A 10-point box gap resolves to approximately 15 visible points, eliminating
+    /// the detached icon-to-query spacing visible in the previous build.
     static let spotlight = LauncherSearchMetrics(fontSize: 26)
     static let figmaLiquidGlass = LauncherSearchMetrics(
         fontSize: LauncherLiquidGlassMetrics.searchFontSize,
@@ -247,55 +230,74 @@ struct LauncherSearchMetrics: Equatable {
         symbolPointSize: LauncherLiquidGlassMetrics.searchSymbolPointSize,
         symbolTextGap: LauncherLiquidGlassMetrics.searchSymbolTextGap,
         textLeadingCompensation: LauncherLiquidGlassMetrics.searchTextHorizontalOffset,
-        fieldEditorTextLeadingCorrection:
-            LauncherLiquidGlassMetrics.fieldEditorTextLeadingCorrection,
         symbolDrawingScale: LauncherLiquidGlassMetrics.searchSymbolDrawingScale,
-        symbolDrawingVerticalScale: LauncherLiquidGlassMetrics.searchSymbolDrawingVerticalScale
+        symbolDrawingVerticalScale: LauncherLiquidGlassMetrics.searchSymbolDrawingVerticalScale,
+        symbolVerticalOffset: LauncherLiquidGlassMetrics.searchSymbolVerticalOffset
     )
     static let figmaMinimal = LauncherSearchMetrics(
         fontSize: LauncherMinimalMetrics.searchFontSize,
-        symbolSize: LauncherMinimalMetrics.searchSymbolSize,
-        symbolPointSize: LauncherMinimalMetrics.searchSymbolPointSize,
+        fontWeight: LauncherMinimalMetrics.searchFontWeight,
+        symbolSize: 0,
+        symbolPointSize: 0,
         symbolTextGap: LauncherMinimalMetrics.searchSymbolTextGap,
         textLeadingCompensation: LauncherMinimalMetrics.nativeTextLeadingCompensation,
+        queryLeadingInset: LauncherMinimalMetrics.queryLeadingInset,
+        cancelTrailingInset: 0,
         symbolDrawingScale: LauncherMinimalMetrics.searchSymbolDrawingScale,
-        symbolDrawingVerticalScale: LauncherMinimalMetrics.searchSymbolDrawingVerticalScale
+        symbolDrawingVerticalScale: LauncherMinimalMetrics.searchSymbolDrawingVerticalScale,
+        centersCaret: true
     )
 
     let fontSize: CGFloat
+    let fontWeight: NSFont.Weight
     let symbolSize: CGFloat
     let symbolPointSize: CGFloat
     let symbolTextGap: CGFloat
     let textLeadingCompensation: CGFloat
-    let fieldEditorTextLeadingCorrection: CGFloat
+    /// Leading inset of the query when the field has no magnifier and no scope token.
+    let queryLeadingInset: CGFloat
+    let cancelTrailingInset: CGFloat
     let emptyInsertionPointLeadingGap: CGFloat
     let symbolDrawingScale: CGFloat
     let symbolDrawingVerticalScale: CGFloat
+    /// Positive in the flipped field: moves the magnifier down from the line-box center.
+    let symbolVerticalOffset: CGFloat
+    /// Centers the caret, which runs from the font's ascender to its descender, instead of
+    /// the rounded-up line box. The caret is drawn from the top of that box, so centering
+    /// the box leaves the caret high.
+    let centersCaret: Bool
 
     init(
         fontSize: CGFloat,
+        fontWeight: NSFont.Weight = .regular,
         symbolSize: CGFloat? = nil,
         symbolPointSize: CGFloat? = nil,
         symbolTextGap: CGFloat = 10,
         textLeadingCompensation: CGFloat = 0,
-        fieldEditorTextLeadingCorrection: CGFloat = 0,
+        queryLeadingInset: CGFloat = 0,
+        cancelTrailingInset: CGFloat = 2,
         symbolDrawingScale: CGFloat = 1,
-        symbolDrawingVerticalScale: CGFloat = 1
+        symbolDrawingVerticalScale: CGFloat = 1,
+        symbolVerticalOffset: CGFloat = 0,
+        centersCaret: Bool = false
     ) {
         self.fontSize = fontSize
+        self.fontWeight = fontWeight
         self.symbolSize = symbolSize ?? fontSize + 8
         self.symbolPointSize = symbolPointSize ?? (symbolSize ?? fontSize + 8) - 2
         self.symbolTextGap = symbolTextGap
         self.textLeadingCompensation = textLeadingCompensation
-        self.fieldEditorTextLeadingCorrection = fieldEditorTextLeadingCorrection
+        self.queryLeadingInset = queryLeadingInset
+        self.cancelTrailingInset = cancelTrailingInset
         self.emptyInsertionPointLeadingGap = Self.sharedEmptyInsertionPointLeadingGap
         self.symbolDrawingScale = symbolDrawingScale
         self.symbolDrawingVerticalScale = symbolDrawingVerticalScale
+        self.symbolVerticalOffset = symbolVerticalOffset
+        self.centersCaret = centersCaret
     }
 
     var cancelSize: CGFloat { min(20, max(16, fontSize * 0.7)) }
-    var cancelTrailingInset: CGFloat { 2 }
-    var font: NSFont { .systemFont(ofSize: fontSize, weight: .regular) }
+    var font: NSFont { .systemFont(ofSize: fontSize, weight: fontWeight) }
 }
 
 /// Composites a view's ink by adding it to what is beneath it, as SwiftUI's `.plusLighter`
@@ -350,31 +352,19 @@ final class LauncherHeaderSeparatorView: NSView {
 
 @MainActor
 struct LauncherSearchGeometry {
-    /// Spotlight gives the search glyph nearly the same optical height as its query text.
-    /// SF Symbols include transparent side bearings. A 34-point drawing box produces a
-    /// roughly 29-point visible magnifier, matching Spotlight's optical scale beside 26-point
-    /// type. A 10-point box gap resolves to approximately 15 visible points, eliminating
-    /// the detached icon-to-query spacing visible in the previous build.
-    static let symbolSize = LauncherSearchMetrics.spotlight.symbolSize
-    static let symbolPointSize = LauncherSearchMetrics.spotlight.symbolPointSize
-    static let symbolTextGap = LauncherSearchMetrics.spotlight.symbolTextGap
-    static let cancelSize = LauncherSearchMetrics.spotlight.cancelSize
-    static let cancelTrailingInset = LauncherSearchMetrics.spotlight.cancelTrailingInset
-    static let font = LauncherSearchMetrics.spotlight.font
-
-    /// Space between the scope token and the magnifier that follows it.
+    /// Space between the fixed magnifier and the scope token that follows it.
     static let leadingAccessoryTextGap: CGFloat = 10
 
     let bounds: NSRect
     var metrics: LauncherSearchMetrics = .spotlight
-    /// Width of a scope token (Files, Clipboard) drawn ahead of the magnifier.
+    /// Width of a scope token drawn after the magnifier. Every mode uses this slot.
     var leadingAccessoryWidth: CGFloat = 0
 
-    /// The token keeps the field's leading edge. The magnifier, query, placeholder, caret,
-    /// and inline suggestion all start after it.
+    /// The magnifier stays on the field's leading edge. A scope token, when present,
+    /// sits after it, and the query follows the token.
     func leadingAccessoryRect(height: CGFloat) -> NSRect {
         NSRect(
-            x: bounds.minX,
+            x: searchButtonRect.maxX + Self.leadingAccessoryTextGap,
             y: bounds.midY - height / 2,
             width: leadingAccessoryWidth,
             height: height
@@ -382,12 +372,9 @@ struct LauncherSearchGeometry {
     }
 
     var searchButtonRect: NSRect {
-        let originX = bounds.minX + (
-            leadingAccessoryWidth > 0 ? leadingAccessoryWidth + Self.leadingAccessoryTextGap : 0
-        )
-        return NSRect(
-            x: originX,
-            y: bounds.midY - metrics.symbolSize / 2,
+        NSRect(
+            x: bounds.minX,
+            y: bounds.midY - metrics.symbolSize / 2 + metrics.symbolVerticalOffset,
             width: metrics.symbolSize,
             height: metrics.symbolSize
         )
@@ -403,15 +390,25 @@ struct LauncherSearchGeometry {
     }
 
     var searchTextRect: NSRect {
-        let leading = searchButtonRect.maxX
-            + metrics.symbolTextGap
-            + metrics.textLeadingCompensation
+        let leadingAnchor = leadingAccessoryWidth > 0
+            ? leadingAccessoryRect(height: 0).maxX
+            : searchButtonRect.maxX
+        let gap = metrics.symbolSize > 0 || leadingAccessoryWidth > 0
+            ? metrics.symbolTextGap + metrics.textLeadingCompensation
+            : metrics.queryLeadingInset
+        let leading = leadingAnchor + gap
         let trailing = cancelButtonRect.minX - 10
-        let lineHeight = ceil(metrics.font.ascender - metrics.font.descender + metrics.font.leading)
+        let font = metrics.font
+        let lineHeight = ceil(font.ascender - font.descender + font.leading)
         let textRectHeight = min(bounds.height, lineHeight)
+        // Rounded to a Retina pixel, as the field's own editor rect is, so the caret's top
+        // edge stays sharp and does not move between layouts.
+        let top = metrics.centersCaret
+            ? ((bounds.midY - min(textRectHeight, font.ascender - font.descender) / 2) * 2).rounded() / 2
+            : bounds.midY - textRectHeight / 2
         return NSRect(
             x: leading,
-            y: bounds.midY - textRectHeight / 2,
+            y: top,
             width: max(0, trailing - leading),
             height: textRectHeight
         )
@@ -430,11 +427,11 @@ final class LauncherNativeSearchFieldCell: NSSearchFieldCell {
         )
     }
 
-    func editorRect(forBounds rect: NSRect, isEmpty: Bool) -> NSRect {
+    func editorRect(forBounds rect: NSRect, isEmpty _: Bool) -> NSRect {
         let textRect = searchTextRect(forBounds: rect)
-        let leadingAllowance = isEmpty
-            ? searchMetrics.emptyInsertionPointLeadingGap
-            : searchMetrics.fieldEditorTextLeadingCorrection
+        // The empty caret and the typed query share this gap. Shifting the editor again
+        // after text entry pulled the query back toward the magnifier and the scope token.
+        let leadingAllowance = searchMetrics.emptyInsertionPointLeadingGap
         return NSRect(
             x: textRect.minX - leadingAllowance,
             y: textRect.minY,
@@ -443,24 +440,25 @@ final class LauncherNativeSearchFieldCell: NSSearchFieldCell {
         )
     }
 
-    func configureFieldEditor(_ text: NSText, isEmpty: Bool) {
+    func configureFieldEditor(_ text: NSText, isEmpty _: Bool) {
         guard let editor = text as? NSTextView else { return }
         // AppKit restores the shared field editor's default five-point fragment padding when
         // the results panel collapses after the final backspace. Reapply the search geometry
         // after every native edit/select pass so the caret cannot move into the placeholder.
+        editor.usesAdaptiveColorMappingForDarkAppearance = false
         editor.textContainer?.lineFragmentPadding = 0
         editor.textContainerInset = NSSize(
-            width: isEmpty ? searchMetrics.emptyInsertionPointLeadingGap : 0,
+            width: searchMetrics.emptyInsertionPointLeadingGap,
             height: 0
         )
     }
 
-    override func searchButtonRect(forBounds rect: NSRect) -> NSRect {
-        geometry(forBounds: rect).searchButtonRect
-    }
-
     override func searchTextRect(forBounds rect: NSRect) -> NSRect {
         geometry(forBounds: rect).searchTextRect
+    }
+
+    override func searchButtonRect(forBounds rect: NSRect) -> NSRect {
+        geometry(forBounds: rect).searchButtonRect
     }
 
     override func cancelButtonRect(forBounds rect: NSRect) -> NSRect {
@@ -569,7 +567,7 @@ private final class LauncherSearchPlaceholderView: NSTextView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// The Files and Clipboard scope shown ahead of the magnifier. The label keeps its
+/// The scope shown after the fixed magnifier for every launcher mode. The label keeps its
 /// intrinsic size and Auto Layout centers it, so the title is optically centered in the
 /// pill at any font metrics; the pill's width follows the title.
 final class LauncherSearchScopeTokenView: NSView {
@@ -642,11 +640,11 @@ final class LauncherNativeSearchField: NSSearchField {
         configureCenteredPlaceholderView()
     }
 
-    override var stringValue: String {
-        didSet {
-            updateCenteredPlaceholderVisibility()
-            needsLayout = true
-        }
+    /// Called from the text-change callback, so placeholder visibility follows the query
+    /// without overriding `stringValue`, which AppKit reads on every keystroke.
+    func noteQueryChanged() {
+        updateCenteredPlaceholderVisibility()
+        needsLayout = true
     }
 
     var searchMetrics: LauncherSearchMetrics = .spotlight {
@@ -674,8 +672,11 @@ final class LauncherNativeSearchField: NSSearchField {
             )
             placeholderAttributedString = nativePlaceholder
         } else {
-            placeholderAttributedString = nil
-            placeholderString = nil
+            // Nil restores NSSearchField's built-in "Search" prompt. An empty string
+            // leaves the collapsed bar with only the caret.
+            let blank = NSAttributedString(string: "")
+            placeholderAttributedString = blank
+            placeholderString = ""
         }
         centeredPlaceholderView.attributedString =
             centeredPlaceholderAttributedString ?? NSAttributedString()
@@ -692,9 +693,9 @@ final class LauncherNativeSearchField: NSSearchField {
         addSubview(scopeTokenView, positioned: .above, relativeTo: inlineSuggestionView)
     }
 
-    /// Shows a scope token such as “Files” ahead of the magnifier, or removes it.
-    /// The cell reserves the token's width, so the magnifier, text, caret, placeholder, and
-    /// inline suggestion move together from the shared search geometry.
+    /// Shows a scope token after the magnifier, or removes it. The magnifier stays put.
+    /// The cell reserves the token's width, so the text, caret, placeholder, and inline
+    /// suggestion follow the token through the shared search geometry.
     func setScope(_ title: String?) {
         scopeTokenView.title = title ?? ""
         scopeTokenView.isHidden = title == nil
@@ -962,7 +963,7 @@ enum LauncherNativeSearchFieldStyle {
         searchField.focusRingType = .none
         searchField.sendsSearchStringImmediately = true
         searchField.sendsWholeSearchString = false
-        if let magnifier = nativeSymbol(
+        if metrics.symbolSize > 0, let magnifier = nativeSymbol(
             named: "magnifyingglass",
             pointSize: metrics.symbolPointSize,
             weight: .regular,
@@ -976,6 +977,8 @@ enum LauncherNativeSearchFieldStyle {
             cell.searchButtonCell?.imageDimsWhenDisabled = false
             cell.searchButtonCell?.highlightsBy = []
             cell.searchButtonCell?.showsStateBy = []
+        } else {
+            cell.searchButtonCell?.image = nil
         }
         if let cancel = nativeSymbol(
             named: "xmark.circle.fill",
@@ -1037,7 +1040,6 @@ private final class LauncherDarkGlassBackdropView: NSHostingView<LauncherDarkGla
 final class LauncherLiquidGlassSurfaceView: NSView {
     static let cornerRadius = LauncherLiquidGlassMetrics.cornerRadius
     static let cornerCurve = LauncherLiquidGlassMetrics.cornerCurve
-    static let collapsedHeight = LauncherLiquidGlassMetrics.searchHeight
 
     let glassClip = NSView()
     let rim = LauncherGlassRimView()
@@ -1101,8 +1103,9 @@ final class LauncherLiquidGlassSurfaceView: NSView {
             visible: isDark,
             increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         )
-        let darkInstalled = darkBackdrop.superview != nil
-        guard isDark != usesDarkBackdrop || darkInstalled != isDark else { return }
+        // Install the hidden Dark backdrop on the first Light layout too. Leaving it out
+        // until the appearance becomes Dark means Light has no backdrop to reveal.
+        guard isDark != usesDarkBackdrop || darkBackdrop.superview == nil else { return }
         usesDarkBackdrop = isDark
         // Move content before hiding the HUD. Hiding an ancestor of the first responder
         // makes the window take first responder and ends the edit. The HUD stays in the
@@ -1181,6 +1184,19 @@ private final class LauncherPanel: NSPanel {
     var numericShortcutLimit = LauncherNumericShortcut.maximum
     /// Return `true` to consume the mouse-down and hand the move to Window Server.
     var onPotentialMove: ((NSEvent) -> Bool)?
+    /// Radius of the window's own rounded shape, or `nil` for AppKit's. WindowServer clips
+    /// the backdrop blur, the shadow, and the shadow's rim to that shape, not to rounded
+    /// content inside a rectangular window.
+    var cornerMaskRadius: CGFloat? {
+        didSet {
+            guard cornerMaskRadius != oldValue else { return }
+            cornerMask = cornerMaskRadius.map(Self.roundedCornerMask(radius:))
+            let changed = NSSelectorFromString("_cornerMaskChanged")
+            if responds(to: changed) { _ = perform(changed) }
+            invalidateShadow()
+        }
+    }
+    private var cornerMask: NSImage?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -1199,9 +1215,44 @@ private final class LauncherPanel: NSPanel {
         super.sendEvent(event)
     }
 
+    /// AppKit reads this private method for the window's shape.
+    @objc(_cornerMask)
+    func launcherCornerMask() -> NSImage? {
+        cornerMask ?? Self.systemCornerMask(for: self)
+    }
+
+    private static func systemCornerMask(for window: NSWindow) -> NSImage? {
+        let selector = NSSelectorFromString("_cornerMask")
+        guard let method = class_getInstanceMethod(NSWindow.self, selector) else { return nil }
+        typealias Function = @convention(c) (AnyObject, Selector) -> NSImage?
+        let implementation = unsafeBitCast(method_getImplementation(method), to: Function.self)
+        return implementation(window, selector)
+    }
+
+    /// A stretchable mask: the corners keep their arc and the edges stretch.
+    private static func roundedCornerMask(radius: CGFloat) -> NSImage {
+        let side = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "," {
             onCommand?(.preferences)
+            return true
+        }
+        // The launcher holds keyboard focus while another app stays frontmost, so Command-Q
+        // typed here would quit Broccoli instead of the app the user sees. It closes the
+        // launcher; the Quit Broccoli action and the Settings app menu still quit.
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "q" {
+            onCommand?(.dismiss)
             return true
         }
         if event.modifierFlags.contains(.command),
@@ -1266,6 +1317,8 @@ final class ResultRowView: NSTableCellView {
     private var subtitleBottomConstraint: NSLayoutConstraint!
     private var textGroupCenterConstraint: NSLayoutConstraint!
     private var titleCenterConstraint: NSLayoutConstraint!
+    private var shortcutCenterConstraint: NSLayoutConstraint!
+    private var shortcutTrailingConstraint: NSLayoutConstraint!
     private var titleToShortcutConstraint: NSLayoutConstraint!
     private var subtitleToShortcutConstraint: NSLayoutConstraint!
     private var titleToEdgeConstraint: NSLayoutConstraint!
@@ -1274,6 +1327,8 @@ final class ResultRowView: NSTableCellView {
     private var selectionColor = NSColor.controlAccentColor
     private var selectedTextColor = NSColor.alternateSelectedControlTextColor
     private var selectedShortcutTextColor = NSColor.alternateSelectedControlTextColor
+    private var subtitleTextColor = NSColor.secondaryLabelColor
+    private var shortcutTextColor = NSColor.tertiaryLabelColor
     private var usesFullWidthSelectionBackground = false
 
     override var backgroundStyle: NSView.BackgroundStyle {
@@ -1302,7 +1357,7 @@ final class ResultRowView: NSTableCellView {
         settingsBadge.isHidden = true
         settingsBadge.setAccessibilityElement(false)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = .systemFont(ofSize: 17, weight: .medium)
+        titleLabel.font = .systemFont(ofSize: 17, weight: .regular)
         titleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.font = .systemFont(ofSize: 12, weight: .regular)
@@ -1344,6 +1399,11 @@ final class ResultRowView: NSTableCellView {
             lessThanOrEqualTo: trailingAnchor,
             constant: -12
         )
+        shortcutCenterConstraint = shortcutLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
+        shortcutTrailingConstraint = shortcutLabel.trailingAnchor.constraint(
+            equalTo: trailingAnchor,
+            constant: -12
+        )
         iconLeadingConstraint = iconSlot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4)
         iconWidthConstraint = iconSlot.widthAnchor.constraint(equalToConstant: 40)
         iconHeightConstraint = iconSlot.heightAnchor.constraint(equalToConstant: 40)
@@ -1379,8 +1439,8 @@ final class ResultRowView: NSTableCellView {
             titleToShortcutConstraint,
             subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             subtitleToShortcutConstraint,
-            shortcutLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            shortcutLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            shortcutTrailingConstraint,
+            shortcutCenterConstraint,
             shortcutLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 38),
         ])
         updateColors()
@@ -1388,18 +1448,11 @@ final class ResultRowView: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
-    /// Workspace icons and SF Symbols contain very different transparent bearings. Scaling
-    /// their full canvases into one square therefore produces visibly different icon sizes
-    /// even when every constraint is identical. Minimal trims transparent padding, then uses
-    /// a category-specific optical box. Native app and Settings artwork gets a true 35-point
-    /// canvas, while the simpler action symbols stay quiet inside the original 30-point canvas.
+    /// Every Minimal result icon shares one box. Separate canvases made Settings tiles,
+    /// app icons, and SF Symbols look like different sizes in the same list.
     static func minimalIconCanvasSize(for kind: SearchKind) -> CGFloat {
-        switch kind {
-        case .application, .systemSetting, .webSearch:
-            LauncherMinimalMetrics.resultNativeIconSize
-        default:
-            LauncherMinimalMetrics.resultIconSize
-        }
+        _ = kind
+        return LauncherMinimalMetrics.resultIconBox
     }
 
     static func liquidIconSize(for kind: SearchKind) -> CGFloat {
@@ -1417,24 +1470,16 @@ final class ResultRowView: NSTableCellView {
         }
     }
 
-    /// Every Liquid row reserves one 50-point icon column. Action glyphs draw in their
-    /// requested 30-point canvas centred inside it, keeping narrow symbols away from either
-    /// column edge without changing the title alignment.
+    /// Every Liquid row reserves one 50-point icon column. Symbol plates fill that column,
+    /// the same way Minimal's plate fills its icon body.
     static func liquidDrawingCanvasSize(for kind: SearchKind) -> CGFloat {
-        kind == .action
-            ? LauncherLiquidGlassMetrics.resultActionIconOpticalSize
-            : LauncherLiquidGlassMetrics.resultIconSize
+        _ = kind
+        return LauncherLiquidGlassMetrics.resultIconSize
     }
 
     static func minimalOpticalIconSize(for kind: SearchKind) -> CGFloat {
-        switch kind {
-        case .application, .systemSetting, .webSearch:
-            LauncherMinimalMetrics.resultNativeIconOpticalSize
-        case .action:
-            LauncherMinimalMetrics.resultActionIconOpticalSize
-        default:
-            LauncherMinimalMetrics.resultIconOpticalSize
-        }
+        _ = kind
+        return LauncherMinimalMetrics.resultIconBody
     }
 
     private static func normalizedIcon(
@@ -1455,13 +1500,18 @@ final class ResultRowView: NSTableCellView {
             bytesPerRow: 0,
             bitsPerPixel: 0
         ) else { return source }
-        bitmap.size = source.size
+        // SF Symbols carry an alignment rect smaller than their image. Drawing and
+        // displaying that rect leaves the glyph short of the box every other icon fills.
+        let measured = source.copy() as? NSImage ?? source
+        measured.isTemplate = false
+        measured.alignmentRect = NSRect(origin: .zero, size: measured.size)
+        bitmap.size = measured.size
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
         NSColor.clear.setFill()
-        NSRect(origin: .zero, size: source.size).fill()
-        source.draw(
-            in: NSRect(origin: .zero, size: source.size),
+        NSRect(origin: .zero, size: measured.size).fill()
+        measured.draw(
+            in: NSRect(origin: .zero, size: measured.size),
             from: .zero,
             operation: .sourceOver,
             fraction: 1
@@ -1482,18 +1532,22 @@ final class ResultRowView: NSTableCellView {
                 maxY = max(maxY, y)
             }
         }
-        guard maxX >= minX, maxY >= minY, source.size.width > 0, source.size.height > 0
+        guard maxX >= minX, maxY >= minY, measured.size.width > 0, measured.size.height > 0
         else { return source }
 
-        let scaleX = source.size.width / CGFloat(samplePixels)
-        let scaleY = source.size.height / CGFloat(samplePixels)
+        let scaleX = measured.size.width / CGFloat(samplePixels)
+        let scaleY = measured.size.height / CGFloat(samplePixels)
         let crop = NSRect(
             x: CGFloat(minX) * scaleX,
             y: CGFloat(minY) * scaleY,
             width: CGFloat(maxX - minX + 1) * scaleX,
             height: CGFloat(maxY - minY + 1) * scaleY
         )
-        let fit = min(opticalSize / crop.width, opticalSize / crop.height)
+        // Match heights. Fitting the long side makes a square mark, such as the
+        // appearance symbol, taller than a wide symbol in the same list.
+        let heightFit = opticalSize / crop.height
+        let matchedWidth = crop.width * heightFit
+        let fit = matchedWidth <= canvasSize ? heightFit : canvasSize / crop.width
         let drawnSize = NSSize(width: crop.width * fit, height: crop.height * fit)
         let destination = NSRect(
             x: (canvasSize - drawnSize.width) / 2,
@@ -1502,7 +1556,7 @@ final class ResultRowView: NSTableCellView {
             height: drawnSize.height
         )
         let normalized = NSImage(size: NSSize(width: canvasSize, height: canvasSize), flipped: false) { _ in
-            source.draw(
+            measured.draw(
                 in: destination,
                 from: crop,
                 operation: .sourceOver,
@@ -1513,38 +1567,58 @@ final class ResultRowView: NSTableCellView {
             return true
         }
         normalized.isTemplate = source.isTemplate
+        normalized.alignmentRect = NSRect(origin: .zero, size: normalized.size)
         return normalized
     }
 
-    /// Clipboard's small handle and antialiased outer pixels are part of the symbol. Unlike
-    /// action glyphs, fit its complete AppKit image bounds rather than trimming the alpha bounds.
-    private static func fittedIconPreservingSourceBounds(
+    /// Both launcher designs draw SF Symbol results on the rounded Settings plate, with the
+    /// glyph centered. The plate is the theme's own icon size; the corner and colors are shared.
+    private static func tiledSymbol(
         _ source: NSImage,
         canvasSize: CGFloat,
-        opticalSize: CGFloat
+        tileSize: CGFloat,
+        glyphSize: CGFloat,
+        isDark: Bool
     ) -> NSImage {
-        guard source.size.width > 0, source.size.height > 0 else { return source }
-        let fit = min(opticalSize / source.size.width, opticalSize / source.size.height)
-        let drawnSize = NSSize(width: source.size.width * fit, height: source.size.height * fit)
-        let destination = NSRect(
-            x: (canvasSize - drawnSize.width) / 2,
-            y: (canvasSize - drawnSize.height) / 2,
-            width: drawnSize.width,
-            height: drawnSize.height
+        let glyph = normalizedIcon(
+            source,
+            canvasSize: canvasSize,
+            opticalSize: glyphSize
         )
-        let fitted = NSImage(size: NSSize(width: canvasSize, height: canvasSize), flipped: false) { _ in
-            source.draw(
-                in: destination,
-                from: NSRect(origin: .zero, size: source.size),
+        let tinted = NSImage(size: NSSize(width: canvasSize, height: canvasSize), flipped: false) { rect in
+            let drawn = glyph.copy() as? NSImage ?? glyph
+            drawn.isTemplate = false
+            drawn.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+            (isDark ? NSColor.white : NSColor.black).setFill()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+        let tile = tileSize
+        let radius = tile * LauncherMinimalMetrics.resultSymbolTileCornerRatio
+        let tileColor = isDark
+            ? LauncherMinimalMetrics.resultSymbolTileDark
+            : LauncherMinimalMetrics.resultSymbolTileLight
+        let image = NSImage(size: NSSize(width: canvasSize, height: canvasSize), flipped: false) { _ in
+            let tileRect = NSRect(
+                x: (canvasSize - tile) / 2,
+                y: (canvasSize - tile) / 2,
+                width: tile,
+                height: tile
+            )
+            let path = NSBezierPath(roundedRect: tileRect, xRadius: radius, yRadius: radius)
+            tileColor.setFill()
+            path.fill()
+            tinted.draw(
+                in: NSRect(origin: .zero, size: NSSize(width: canvasSize, height: canvasSize)),
+                from: .zero,
                 operation: .sourceOver,
-                fraction: 1,
-                respectFlipped: true,
-                hints: [.interpolation: NSImageInterpolation.high]
+                fraction: 1
             )
             return true
         }
-        fitted.isTemplate = source.isTemplate
-        return fitted
+        image.isTemplate = false
+        image.alignmentRect = NSRect(origin: .zero, size: image.size)
+        return image
     }
 
     func configure(
@@ -1571,27 +1645,23 @@ final class ResultRowView: NSTableCellView {
         } else {
             27
         }
-        let templateWeight: NSFont.Weight = usesLiquidGlassLayout
-            && result.entry.kind == .clipboard
-            ? .medium
-            : .regular
-        let sourceIcon = if usesLiquidGlassLayout, result.entry.kind == .clipboard {
-            NSImage(
-                systemSymbolName: "list.clipboard",
-                accessibilityDescription: "Clipboard History"
-            ) ?? icon
+        let templateWeight: NSFont.Weight = if result.entry.kind == .clipboard || result.entry.kind == .action {
+            .medium
         } else {
-            icon
+            .regular
         }
         let usesNativeArtwork = result.entry.kind == .application
             || result.entry.kind == .systemSetting
             || result.entry.kind == .file
-        let configuredIcon = sourceIcon.isTemplate && !usesNativeArtwork
-            ? (sourceIcon.withSymbolConfiguration(.init(
+        let configuredIcon = icon.isTemplate && !usesNativeArtwork
+            ? (icon.withSymbolConfiguration(.init(
                 pointSize: templatePointSize,
                 weight: templateWeight
-            )) ?? sourceIcon)
-            : sourceIcon
+            )) ?? icon)
+            : icon
+        let usesSharedSymbolPlate = configuredIcon.isTemplate
+            && !usesCompactStatusIcon
+            && (usesMinimalLayout || usesLiquidGlassLayout)
         resultIcon.symbolConfiguration = nil
         resultIcon.contentTintColor = nil
         resultIcon.image = if usesCompactStatusIcon {
@@ -1600,23 +1670,25 @@ final class ResultRowView: NSTableCellView {
                 canvasSize: Self.statusIconSize,
                 opticalSize: Self.statusIconSize
             )
+        } else if usesSharedSymbolPlate {
+            Self.tiledSymbol(
+                configuredIcon,
+                canvasSize: usesLiquidGlassLayout
+                    ? Self.liquidIconSize(for: result.entry.kind)
+                    : Self.minimalIconCanvasSize(for: result.entry.kind),
+                tileSize: usesLiquidGlassLayout
+                    ? LauncherLiquidGlassMetrics.resultIconSize
+                    : LauncherMinimalMetrics.resultIconBody,
+                glyphSize: usesLiquidGlassLayout
+                    ? LauncherLiquidGlassMetrics.resultSymbolGlyphSize
+                    : LauncherMinimalMetrics.resultSymbolGlyphSize,
+                isDark: theme.isDark
+            )
         } else if usesMinimalLayout {
             Self.normalizedIcon(
                 configuredIcon,
                 canvasSize: Self.minimalIconCanvasSize(for: result.entry.kind),
                 opticalSize: Self.minimalOpticalIconSize(for: result.entry.kind)
-            )
-        } else if usesLiquidGlassLayout, result.entry.kind == .clipboard {
-            Self.fittedIconPreservingSourceBounds(
-                configuredIcon,
-                canvasSize: Self.liquidIconSize(for: result.entry.kind),
-                opticalSize: Self.liquidOpticalIconSize(for: result.entry.kind)
-            )
-        } else if usesLiquidGlassLayout, configuredIcon.isTemplate {
-            Self.normalizedIcon(
-                configuredIcon,
-                canvasSize: Self.liquidDrawingCanvasSize(for: result.entry.kind),
-                opticalSize: Self.liquidOpticalIconSize(for: result.entry.kind)
             )
         } else {
             configuredIcon
@@ -1659,19 +1731,18 @@ final class ResultRowView: NSTableCellView {
         selectionColor = theme.selectionColor
         selectedTextColor = theme.selectedTextColor
         selectedShortcutTextColor = theme.selectedShortcutTextColor
+        subtitleTextColor = theme.resultSubtitleColor
+        shortcutTextColor = theme.resultShortcutColor
         usesFullWidthSelectionBackground = theme.design == .minimal
-        let minimalIconSize = Self.minimalIconCanvasSize(for: result.entry.kind)
-        let minimalSlotSize = LauncherMinimalMetrics.resultNativeIconSize
-        let minimalSlotExpansion = (
-            minimalSlotSize - LauncherMinimalMetrics.resultIconSize
-        ) / 2
+        let minimalIconSize = LauncherMinimalMetrics.resultIconBox
+        let minimalSlotSize = LauncherMinimalMetrics.resultIconBox
         iconLeadingConstraint.constant = usesLiquidGlassLayout
             ? 8
-            : (
-                usesMinimalLayout
-                    ? LauncherMinimalMetrics.resultContentLeadingInset - minimalSlotExpansion
-                    : 4
-            )
+            : (usesMinimalLayout ? LauncherMinimalMetrics.resultIconSlotLeadingInset : 4)
+        let trailingInset = usesMinimalLayout ? LauncherMinimalMetrics.resultTrailingInset : 12
+        shortcutTrailingConstraint.constant = -trailingInset
+        titleToEdgeConstraint.constant = -trailingInset
+        subtitleToEdgeConstraint.constant = -trailingInset
         let iconSlotSize = usesLiquidGlassLayout
             ? Self.liquidIconSize(for: result.entry.kind)
             : (usesMinimalLayout ? minimalSlotSize : 40)
@@ -1696,12 +1767,12 @@ final class ResultRowView: NSTableCellView {
             ? 10
             : (
                 usesMinimalLayout
-                    ? LauncherMinimalMetrics.resultTitleLeadingInset - minimalSlotExpansion
+                    ? LauncherMinimalMetrics.resultTitleSpacingAfterIconSlot
                     : 4
             )
         titleLabel.font = .systemFont(
             ofSize: usesMinimalLayout ? LauncherMinimalMetrics.resultTitleFontSize : 17,
-            weight: theme.design == .liquidGlass ? .regular : .medium
+            weight: .regular
         )
         subtitleLabel.font = .systemFont(
             ofSize: usesMinimalLayout ? LauncherMinimalMetrics.resultSubtitleFontSize : 12,
@@ -1709,8 +1780,12 @@ final class ResultRowView: NSTableCellView {
         )
         shortcutLabel.font = .systemFont(
             ofSize: usesMinimalLayout ? LauncherMinimalMetrics.resultShortcutFontSize : 13,
-            weight: .semibold
+            weight: usesMinimalLayout ? LauncherMinimalMetrics.resultShortcutFontWeight : .semibold
         )
+        let opticalLift = usesMinimalLayout ? LauncherMinimalMetrics.resultTextOpticalLift : 0
+        textGroupCenterConstraint.constant = opticalLift
+        titleCenterConstraint.constant = opticalLift
+        shortcutCenterConstraint.constant = opticalLift
         layer?.cornerRadius = theme.resultSelectionCornerRadius
         layer?.borderWidth = 0
         layer?.borderColor = nil
@@ -1757,10 +1832,10 @@ final class ResultRowView: NSTableCellView {
         titleLabel.textColor = highlighted ? selectedTextColor : .labelColor
         subtitleLabel.textColor = highlighted
             ? selectedTextColor.withAlphaComponent(0.82)
-            : .secondaryLabelColor
+            : subtitleTextColor
         shortcutLabel.textColor = highlighted
             ? selectedShortcutTextColor
-            : .tertiaryLabelColor
+            : shortcutTextColor
         // SF Symbol action icons are template images. Let AppKit apply semantic label colors
         // in Light, Dark, and selected states. Native full-color app/Settings bitmaps must not
         // inherit the table's emphasized backgroundStyle, which otherwise flattens pane art
@@ -1812,12 +1887,13 @@ final class LauncherPanelResizeAnimation: NSAnimation {
 
     init(
         duration: TimeInterval,
+        curve: NSAnimation.Curve,
         step: @escaping @MainActor (CGFloat) -> Void,
         completion: @escaping @MainActor () -> Void
     ) {
         self.step = step
         self.completion = completion
-        super.init(duration: duration, animationCurve: .easeInOut)
+        super.init(duration: duration, animationCurve: curve)
         animationBlockingMode = .nonblocking
     }
 
@@ -1859,7 +1935,13 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private let themeController = LauncherThemeController()
     private let environmentProvider: @MainActor () -> LauncherAppearanceEnvironment
     private var needsPresentationIconRefresh = false
+    /// AppKit's first table display is slow enough to postpone the first Minimal expansion.
+    /// It is paid once while the compact bar is already visible.
+    private var didScheduleExpansionWarmup = false
+    private var isWarmingResultTable = false
+    private(set) var hasWarmedExpansionDisplay = false
     private var lastNativeIconRefreshContext: IconRenderContext?
+    private(set) var windowBackdropBlurRadius = 0
     private var theme: LauncherThemeDescriptor {
         didSet {
             panel.numericShortcutLimit = LauncherNumericShortcut.limit(
@@ -2031,11 +2113,11 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         }
         if let surface = retainedContentView?.subviews.first {
             (surface as? LauncherMinimalMaterialSurfaceView)?.updateAppearance(
-                isDark: theme.isDark, opaqueBackground: theme.surface == .opaque ? theme.backgroundColor : nil)
-            surface.effectiveAppearance.performAsCurrentDrawingAppearance {
-                if theme.surface == .opaque { surface.layer?.backgroundColor = theme.backgroundColor.cgColor }
-            }
+                isDark: theme.isDark,
+                increasedContrast: theme.environment.increasesContrast,
+                fill: theme.surfaceFill)
         }
+        applyWindowBackdropBlur()
         headerSeparator.color = theme.headerSeparatorColor
         LauncherNativeSearchFieldStyle.apply(
             to: nativeSearchField,
@@ -2055,6 +2137,14 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             _ = tableView(tableView, viewFor: tableView.tableColumns.first, row: row)
         }
         panel.contentView?.needsDisplay = true
+    }
+
+    private func applyWindowBackdropBlur() {
+        let radius = theme.windowBackdropBlurRadius
+        guard radius != windowBackdropBlurRadius else { return }
+        if LauncherWindowBackdropBlur.apply(radius: radius, to: panel) {
+            windowBackdropBlurRadius = radius
+        }
     }
 
     private var iconContext: IconRenderContext {
@@ -2105,6 +2195,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         cachedExpansionAnimationDuration = effectiveExpansionAnimationDuration
         panel.appearance = theme.appearance
         panel.hasShadow = theme.hasShadow
+        panel.cornerMaskRadius = theme.windowCornerMaskRadius
+        if panel.hasShadow { panel.invalidateShadow() }
+        applyWindowBackdropBlur()
         tableView.rowHeight = theme.rowHeight
         // Resize both axes before installing the constrained content tree. A controller is
         // born at Minimal's width; installing Liquid Glass inside that stale frame makes
@@ -2130,6 +2223,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         liquidResultsExpanded = false
         confirmationEntryID = nil
         searchField.stringValue = initialQuery
+        nativeSearchField.noteQueryChanged()
         inlineSuggestion = nil
         updateInlineSuggestionPresentation()
         updateModeChrome()
@@ -2176,6 +2270,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             panel.contentView = retainedContentView
         }
         searchField.stringValue = ""
+        nativeSearchField.noteQueryChanged()
         holdsRowsForCollapse = false
         rowsHeldForClip = []
         results = []
@@ -2202,12 +2297,51 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         if panel.hasShadow { panel.invalidateShadow() }
         panel.makeKeyAndOrderFront(nil)
         focusSearchField(movingCaretToEnd: true)
+        warmFirstExpansionDisplay()
         // Menu tracking and Space transitions can delay key-window commitment even for a
         // non-activating panel. Reassert the field editor on the next AppKit turn without
         // changing which application is active.
         DispatchQueue.main.async { [weak self] in
             self?.restoreSearchFocusIfVisible()
         }
+    }
+
+    /// Pays AppKit's one-time result-table display before the first Minimal growth, so that
+    /// cost does not sit between the keystroke and the start of the expansion.
+    private func warmFirstExpansionDisplay() {
+        guard theme.design == .minimal, !didScheduleExpansionWarmup else { return }
+        didScheduleExpansionWarmup = true
+        DispatchQueue.main.async { [weak self] in
+            self?.performFirstExpansionWarmup()
+        }
+    }
+
+    private func performFirstExpansionWarmup() {
+        guard panel.isVisible, results.isEmpty, !isExpansionAnimationInFlight else { return }
+        let originalFrame = panel.frame
+        let viewportHeight = theme.resultsViewportHeight(resultCount: theme.visibleResultCount)
+        isWarmingResultTable = true
+        // The viewport starts at the bottom edge of the compact bar and grows downward,
+        // outside the window, so this display is clipped.
+        scrollView.isHidden = false
+        setResultsViewportMotionHeight(viewportHeight)
+        tableView.reloadData()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        tableView.displayIfNeeded()
+        if let surface = retainedContentView?.subviews.first {
+            let originalSurfaceFrame = surface.frame
+            surface.frame.size.height = theme.panelHeight(resultCount: theme.visibleResultCount)
+            surface.layoutSubtreeIfNeeded()
+            surface.frame = originalSurfaceFrame
+        }
+        isWarmingResultTable = false
+        tableView.reloadData()
+        setResultsViewportMotionHeight(nil)
+        updateResultsGeometry()
+        if panel.frame != originalFrame {
+            panel.setFrame(originalFrame, display: false, animate: false)
+        }
+        hasWarmedExpansionDisplay = true
     }
 
     /// Reasserts the field responder after AppKit commits a delayed key-window transition.
@@ -2264,7 +2398,14 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         NSAnimationContext.current.duration = 0
         NSAnimationContext.current.allowsImplicitAnimation = false
         defer { NSAnimationContext.endGrouping() }
+        let query = searchField.stringValue
+        let shouldResetScroll = query != lastAppliedQuery
+        lastAppliedQuery = query
+        // A new query starts on its best match. Carrying the previous pick over let it land
+        // below the visible rows while the list scrolled back to the top. Refreshes of the
+        // same query, such as streamed file matches, keep the user's selection.
         let selectedEntryID: String? = if preservingSelection,
+                                          !shouldResetScroll,
                                           self.results.indices.contains(tableView.selectedRow) {
             self.results[tableView.selectedRow].entry.id
         } else {
@@ -2287,10 +2428,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         // main Liquid Glass launcher expands only after the user supplies a query.
         let suppressesEmptyMainResults = theme.design == .liquidGlass
             && currentMode == .main
-            && searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let query = searchField.stringValue
-        let shouldResetScroll = query != lastAppliedQuery
-        lastAppliedQuery = query
+            && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let nextResults = suppressesEmptyMainResults ? [] : visibleResults
         let mountedResults = self.results + rowsHeldForClip
         let canClipRows = panel.isVisible && cachedExpansionAnimationDuration > 0
@@ -2399,7 +2537,10 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        results.count + rowsHeldForClip.count
+        if isWarmingResultTable {
+            return min(theme.visibleResultCount, preparedResultRows.count)
+        }
+        return results.count + rowsHeldForClip.count
     }
 
     private func displayedResult(at row: Int) -> RankedResult? {
@@ -2410,6 +2551,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        if isWarmingResultTable, preparedResultRows.indices.contains(row) {
+            return preparedResultRows[row]
+        }
         guard let result = displayedResult(at: row), preparedResultRows.indices.contains(row) else {
             return nil
         }
@@ -2445,6 +2589,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     func controlTextDidChange(_ obj: Notification) {
+        nativeSearchField.noteQueryChanged()
         confirmationEntryID = nil
         if searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             liquidResultsExpanded = false
@@ -2464,11 +2609,37 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             handle(movingUp ? .up : .down)
         case #selector(NSResponder.insertNewline(_:)):
             handle(NSApp.currentEvent?.modifierFlags.contains(.command) == true ? .reveal : .execute)
+        case #selector(NSResponder.insertTab(_:)):
+            handle(.enterSelectedMode)
+        case #selector(NSResponder.deleteBackward(_:)):
+            guard canLeaveSubmode(with: textView) else { return false }
+            handle(.dismiss)
         case #selector(NSResponder.cancelOperation(_:)):
             handle(.dismiss)
         default:
             return false
         }
+        return true
+    }
+
+    /// Tab follows the highlighted row into a mode. Other results stay on Return.
+    private func selectedModeResult() -> RankedResult? {
+        guard results.indices.contains(tableView.selectedRow) else { return nil }
+        let selected = results[tableView.selectedRow]
+        switch selected.entry.target {
+        case .clipboardCommand:
+            return selected
+        case .application, .setting, .action, .file, .calculator, .clipboardItem, .webSearch, .none:
+            return nil
+        }
+    }
+
+    /// An empty Files or Clipboard field has nothing left to delete. Backspace returns to
+    /// the main launcher instead of closing it.
+    private func canLeaveSubmode(with textView: NSTextView) -> Bool {
+        guard currentMode != .main else { return false }
+        guard searchField.stringValue.isEmpty, textView.string.isEmpty else { return false }
+        guard !textView.hasMarkedText() else { return false }
         return true
     }
 
@@ -2554,11 +2725,12 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             liquidGlassSurface.layoutSubtreeIfNeeded()
             liquidGlassSurface.setContentView(content)
             surface = liquidGlassSurface
-        case .ultraThick, .opaque:
+        case .ultraThick, .opaque, .blurredFill:
             let material = LauncherMinimalMaterialSurfaceView(
                 frame: host.bounds,
                 isDark: theme.isDark,
-                opaqueBackground: theme.surface == .opaque ? theme.backgroundColor : nil
+                increasedContrast: theme.environment.increasesContrast,
+                fill: theme.surfaceFill
             )
             material.setContentView(content)
             surface = material
@@ -2566,19 +2738,6 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         surface.frame = surfaceFrame
         surface.translatesAutoresizingMaskIntoConstraints = true
         surface.autoresizingMask = [.width, .height]
-        if theme.surface != .glass, theme.surface != .ultraThick {
-            surface.wantsLayer = true
-            surface.layer?.backgroundColor = theme.surface == .opaque
-                ? theme.backgroundColor.cgColor
-                : nil
-            surface.layer?.cornerRadius = theme.cornerRadius
-            surface.layer?.cornerCurve = theme.design == .minimal ? .circular : .continuous
-            // The material and shadow already separate the launcher from the desktop, so an
-            // additional painted outline would break the shared borderless geometry.
-            surface.layer?.borderWidth = 0
-            surface.layer?.borderColor = nil
-            surface.layer?.masksToBounds = true
-        }
         host.addSubview(surface)
         retainedContentView = host
         // A hidden NSWindow may safely retain its content hierarchy. Native glass needs this
@@ -2619,6 +2778,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         tableView.intercellSpacing = NSSize(width: 0, height: theme.rowSpacing)
         // The custom ResultRowView owns selection chrome for every design; full-width table
         // geometry keeps its rounded selection aligned with each theme's result insets.
+        // Full-width keeps the selection on the row edges. AppKit still insets the cell by
+        // LauncherMinimalMetrics.resultTableHorizontalInset; the row does not add it again.
         tableView.style = theme.resultTableStyle
         tableView.selectionHighlightStyle = .none
         tableView.usesAlternatingRowBackgroundColors = false
@@ -2679,7 +2840,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             resultsBottomConstraint,
             searchChrome.leadingAnchor.constraint(
                 equalTo: content.leadingAnchor,
-                constant: theme.searchHorizontalInset
+                constant: theme.searchLeadingInset
             ),
         ]
         constraints.append(resultsChrome.trailingAnchor.constraint(
@@ -2752,6 +2913,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             } else if let inlineSuggestion, inlineSuggestion.entry.target != .none {
                 onExecute?(inlineSuggestion)
             }
+        case .enterSelectedMode:
+            guard let selected = selectedModeResult() else { return }
+            onExecute?(selected)
         case .reveal:
             let row = max(0, tableView.selectedRow)
             guard results.indices.contains(row) else { return }
@@ -2799,7 +2963,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         switch currentMode {
         case .main:
             nativeSearchField.setScope(nil)
-            placeholder = "Search Broccoli"
+            // Minimal's collapsed bar is only the caret. The words appear when typing.
+            placeholder = theme.design == .minimal ? "" : "Search Broccoli"
             accessibilityLabel = "Search Broccoli"
         case .fileSearch:
             nativeSearchField.setScope("Files")
@@ -2811,13 +2976,17 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             accessibilityLabel = "Search Clipboard History"
         }
         searchField.setAccessibilityLabel(accessibilityLabel)
-        nativeSearchField.setCenteredPlaceholder(
-            LauncherNativeSearchFieldStyle.placeholder(
-                placeholder,
-                metrics: nativeSearchField.searchMetrics,
-                color: theme.searchPlaceholderColor
+        if placeholder.isEmpty {
+            nativeSearchField.setCenteredPlaceholder(nil)
+        } else {
+            nativeSearchField.setCenteredPlaceholder(
+                LauncherNativeSearchFieldStyle.placeholder(
+                    placeholder,
+                    metrics: nativeSearchField.searchMetrics,
+                    color: theme.searchPlaceholderColor
+                )
             )
-        )
+        }
     }
 
     private func updateInlineSuggestionPresentation() {
@@ -2917,7 +3086,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     /// ⌘1 is whichever result is in the top slot. Only the badge text changes.
     private func refreshShortcutBadges() {
         let first = firstFullyVisibleResultRow()
-        for row in results.indices {
+        for row in 0..<min(results.count, tableView.numberOfRows) {
             guard let view = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ResultRowView else { continue }
             let text = results[row].entry.kind == .status
                 ? nil
@@ -3022,7 +3191,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
                 }
             }
             pendingExpansionTarget = frame
-            scheduleExpansionFlush(after: isShrinking ? LauncherMotionMetrics.shrinkDelay : 0)
+            scheduleExpansionFlush(after: isShrinking ? LauncherMotionMetrics.shrinkDelay(for: theme.design) : 0)
         } else {
             cancelPendingPanelMotion()
             releaseRowsHeldForClipping(clearResults: holdsRowsForCollapse)
@@ -3053,6 +3222,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         // frame between events, and a newer target restarts from the interpolated height.
         let animation = LauncherPanelResizeAnimation(
             duration: cachedExpansionAnimationDuration,
+            curve: LauncherMotionMetrics.animationCurve(for: theme.design),
             step: { [weak self] progress in
                 guard let self else { return }
                 let height = startHeight + (targetHeight - startHeight) * progress
@@ -3089,7 +3259,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         expansionAnimationDuration?()
             ?? (environmentProvider().reducesMotion
                 ? 0
-                : LauncherMotionMetrics.expansionAnimationDuration)
+                : LauncherMotionMetrics.expansionAnimationDuration(for: theme.design))
     }
 
     /// The instant commit used for first presentation, dismissal, accessibility fallbacks,
@@ -3173,7 +3343,10 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             defer { CATransaction.commit() }
-            if let row {
+            // Until `reloadData()` the table still has the previous row count. Selecting a
+            // row beyond it raises an AppKit exception inside the search task, which leaves
+            // Swift's main-actor state corrupt and crashes on the next keystroke.
+            if let row, row < tableView.numberOfRows {
                 tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             }
             tableView.reloadData()
@@ -3198,7 +3371,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     private func refreshSelectionAppearance() {
         guard tableView.numberOfColumns > 0 else { return }
-        for row in 0..<results.count {
+        for row in 0..<min(results.count, tableView.numberOfRows) {
             (tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ResultRowView)?
                 .setSelected(row == tableView.selectedRow)
         }
