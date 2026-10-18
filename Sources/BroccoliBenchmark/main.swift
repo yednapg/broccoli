@@ -11,9 +11,25 @@ let entries = (0..<10_000).map { index in
         target: .action(id: "benchmark.\(index)")
     )
 }
+var indexDurations: [Double] = []
+for _ in 0..<5 {
+    let start = ContinuousClock.now
+    _ = SearchSnapshot(entries: entries)
+    let duration = start.duration(to: .now).components
+    indexDurations.append(
+        Double(duration.seconds) * 1_000
+            + Double(duration.attoseconds) / 1_000_000_000_000_000
+    )
+}
+indexDurations.sort()
+print(String(format: "Index build (10,000 entries): median %.1f ms", indexDurations[indexDurations.count / 2]))
+
 let snapshot = SearchSnapshot(entries: entries)
 let engine = SearchEngine()
-let queries = ["b", "bench", "application 99", "ba9", "utility", "sample", "9999"]
+let queries = [
+    "b", "bench", "application 99", "ba9", "utility", "sample", "9999",
+    "bench.", "benchmark application 9999.ap",
+]
 var durations: [Double] = []
 var durationsByQuery: [String: [Double]] = [:]
 

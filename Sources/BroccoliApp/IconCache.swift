@@ -187,6 +187,20 @@ final class IconCache {
         return badge === pendingNativeIcon ? nil : badge
     }
 
+    /// The artwork for a result at the search field's trailing end. Spotlight shows a
+    /// Settings pane there as the System Settings application, not the pane's own artwork.
+    /// Returns `nil` while that artwork is pending, so the field never shows an empty slot.
+    func searchFieldIcon(for entry: SearchEntry, context: IconRenderContext? = nil) -> NSImage? {
+        let source = entry.kind == .systemSetting ? Self.systemSettingsApplicationEntry : entry
+        let icon = image(for: source, context: context)
+        return icon === pendingNativeIcon ? nil : icon
+    }
+
+    /// The icon key whose arrival changes `searchFieldIcon(for:)`.
+    static func searchFieldIconKey(for entry: SearchEntry) -> String {
+        entry.kind == .systemSetting ? systemSettingsBadgeIconKey : entry.iconKey
+    }
+
     /// Icon-load notifications carry this key when the badge artwork arrives.
     static let systemSettingsBadgeIconKey = "/System/Applications/System Settings.app"
 
