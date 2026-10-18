@@ -261,6 +261,32 @@ enum LauncherLiquidGlassMetrics {
 
     /// rounded up to a Retina pixel (27.5 points), 18 points tall with 5-point circular
     /// corners, and starts 7.5 points after the phrase's advance.
+    /// Spotlight's category chips sit 10 points below the header rule and 11 above the first
+    /// selection band: 39 points more than the results keep below the rule without them.
+    static let lightSelectionOpacity: CGFloat = 0.11
+    static let categoryRowHeight: CGFloat = 39
+    static let categoryChipTopInset: CGFloat = 10
+    static let categoryChipHeight: CGFloat = 26
+    /// Spotlight's chip corners fit a circular arc of this radius; they are not capsules.
+    static let categoryChipCornerRadius: CGFloat = 9
+    /// The first chip starts on the header rule's leading edge.
+    static let categoryChipLeadingInset: CGFloat = separatorHorizontalInset
+    static let categoryChipSpacing: CGFloat = 8
+    /// Each side of the label's advance. Spotlight rounds the chip up to a Retina pixel.
+    static let categoryChipHorizontalPadding: CGFloat = 8
+    static let categoryChipFontSize: CGFloat = 15
+    // Ordinary translucent ink stays readable when the native glass or scroll view
+    // isolates a layer group. Keep live and preview colors on these shared metrics.
+    static let lightCategoryChipFillOpacity: CGFloat = 0.50
+    static let darkCategoryChipFillOpacity: CGFloat = 0.10
+    static let lightCategoryChipLabelOpacity: CGFloat = 0.55
+    static let darkCategoryChipLabelOpacity: CGFloat = 0.82
+    static let darkActiveCategoryChipFillOpacity: CGFloat = 0.22
+
+    /// Spotlight's Tab hint on the selected row: a phrase in Regular 10, then a keycap that
+    /// reads “tab” in Semibold 10.5. The keycap is the label's advance plus 5 points a side,
+    /// rounded up to a Retina pixel (27.5 points), 18 points tall with 5-point circular
+    /// corners, and starts 7.5 points after the phrase's advance.
     static let tabHintFontSize: CGFloat = 10
     static let tabHintKeycapLabel = "tab"
     static let tabHintKeycapFontSize: CGFloat = 10.5
@@ -642,7 +668,46 @@ struct LauncherThemeDescriptor {
 
 
 
-    func panelHeight(resultCount: Int) -> CGFloat {
+    var selectionRecolorsContent: Bool { design == .minimal || environment.increasesContrast }
+
+    /// Liquid Glass narrows a search by result category with a row of chips under the rule.
+    var showsCategoryChips: Bool { design == .liquidGlass }
+
+    /// The fixed band the chips add between the header rule and the results. It stays
+    /// when the active category has no rows, so the chips do not disappear with the list.
+    func categoryRowHeight(resultCount: Int, showsCategoryRow: Bool) -> CGFloat {
+        guard showsCategoryChips, showsCategoryRow, resultCount >= 0 else { return 0 }
+        return LauncherLiquidGlassMetrics.categoryRowHeight
+    }
+
+    /// Where the result viewport starts, measured down from the panel's top edge.
+    func resultsTopOffset(resultCount: Int, showsCategoryRow: Bool) -> CGFloat {
+        searchHeight + categoryRowHeight(resultCount: resultCount, showsCategoryRow: showsCategoryRow)
+            + resultVerticalInsets(resultCount: resultCount).top
+    }
+
+    /// Chips use ordinary source-over compositing. A nearly black opaque source with a
+    /// private additive filter can become a black chip when a native host isolates its
+    /// compositing group. Translucent white remains readable in either hierarchy.
+    func categoryChipInk(isActive: Bool) -> LauncherCategoryChipInk {
+        let contrast = environment.increasesContrast
+        let label = contrast ? NSColor.labelColor
+            : NSColor(white: isDark ? 1 : 0, alpha: isDark ? LauncherLiquidGlassMetrics.darkCategoryChipLabelOpacity : LauncherLiquidGlassMetrics.lightCategoryChipLabelOpacity)
+        guard isActive else {
+            return LauncherCategoryChipInk(
+                fill: contrast ? .controlBackgroundColor : NSColor(white: 1, alpha: isDark ? LauncherLiquidGlassMetrics.darkCategoryChipFillOpacity : LauncherLiquidGlassMetrics.lightCategoryChipFillOpacity),
+                fillBlend: nil, label: label, labelBlend: nil
+            )
+        }
+        // Increase Contrast's band is the solid accent, which takes its selected text.
+        return selectionRecolorsContent
+            ? LauncherCategoryChipInk(fill: selectionColor, fillBlend: nil, label: selectedTextColor, labelBlend: nil)
+            : LauncherCategoryChipInk(
+                fill: NSColor(white: isDark ? 1 : 0, alpha: isDark ? LauncherLiquidGlassMetrics.darkActiveCategoryChipFillOpacity : LauncherLiquidGlassMetrics.lightSelectionOpacity),
+                fillBlend: nil, label: label, labelBlend: nil)
+    }
+
+    func panelHeight(resultCount: Int, showsCategoryRow: Bool = false) -> CGFloat {
         // The window grows in complete viewport rows so query changes do not leave an empty
         // band or make the launcher jump. Extra matches stay in the document and scroll
         // inside that fixed viewport. Status messages occupy the same row as ordinary
@@ -651,7 +716,7 @@ struct LauncherThemeDescriptor {
         // last one. Keep the visual bottom inset outside the scroll viewport so a short list
         // still sizes the viewport to its document, and a long list scrolls in complete rows.
         let insets = resultVerticalInsets(resultCount: resultCount)
-        return searchHeight + insets.top
+        return searchHeight + categoryRowHeight(resultCount: resultCount, showsCategoryRow: showsCategoryRow) + insets.top
             + resultsViewportHeight(resultCount: resultCount) + insets.bottom
     }
 

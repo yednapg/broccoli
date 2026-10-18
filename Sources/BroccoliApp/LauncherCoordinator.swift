@@ -290,6 +290,7 @@ final class LauncherCoordinator {
     private var lastCalculatorAnswer: Double?
     private var interpretationTask: Task<Void, Never>?
     private var displayedResults: [RankedResult] = []
+    private var categoryFilter = LauncherCategoryFilter()
     private var queryGeneration = 0
     private var searchCancellationToken: SearchCancellationToken?
     private var snapshotBuildGeneration = 0
@@ -340,6 +341,9 @@ final class LauncherCoordinator {
         }
         panel.onDismiss = { [weak self] in self?.restorePreviousApplication() }
         panel.onCancel = { [weak self] in self?.cancelOrDismiss() }
+        panel.onEscape = { [weak self] in self?.escape() }
+        panel.onCategorySelected = { [weak self] category in self?.toggleCategory(category) }
+        panel.onCycleCategory = { [weak self] forward in self?.cycleCategory(forward: forward) }
         panel.onReveal = { [weak self] result in self?.reveal(result) }
         panel.onPreferences = { [weak self] in
             self?.panel.dismiss(notify: false)
@@ -425,6 +429,7 @@ final class LauncherCoordinator {
             preserving: foregroundBroccoliWindow
         )
         modeController.reset()
+        categoryFilter.reset()
         panel.setMode(.main)
         panel.show(on: activeScreen())
         signposter.endInterval("HotKeyToPanel", state)
@@ -560,6 +565,7 @@ final class LauncherCoordinator {
         }
 
         if preferences.fileSearch.enabled, let fileQuery = LauncherModeController.fileQuery(from: query) {
+            categoryFilter.reset()
             let nextMode = modeController.update(query: query, fileSearchEnabled: true)
             panel.setMode(nextMode, initialQuery: fileQuery)
             searchFiles(fileQuery, generation: generation, showsLoadingState: true)
@@ -621,7 +627,7 @@ final class LauncherCoordinator {
                 let resolved = ActionRegistry.resolvingSystemAppearance(in: results, isDarkMode: self.systemIsDarkMode)
                 self.displayedResults = resolved
                 self.rememberCalculatorAnswer(in: resolved)
-                self.panel.apply(resolved, preservingSelection: true)
+                self.presentMainResults(query: query, preservingSelection: true)
                 self.scheduleInterpretation(query: query, generation: generation, evaluation: calculatorEvaluation)
                 self.recordDuration(from: start, metric: .queryToResults)
             }
@@ -682,6 +688,7 @@ final class LauncherCoordinator {
                 break
             }
             modeController.enterClipboard()
+            categoryFilter.reset()
             panel.setMode(modeController.mode)
             searchClipboard("")
         case .clipboardItem(let id):
@@ -985,6 +992,36 @@ final class LauncherCoordinator {
         }
     }
 
+    private func escape() {
+        if modeController.mode == .main, categoryFilter.clear() {
+                presentMainResults(query: panel.query, preservingSelection: false)
+            return
+        }
+        cancelOrDismiss()
+    }
+
+    private func toggleCategory(_ category: LauncherResultCategory) {
+        guard modeController.mode == .main, categoryFilter.toggle(category) else { return }
+        presentMainResults(query: panel.query, preservingSelection: false)
+    }
+
+    private func cycleCategory(forward: Bool) {
+        guard modeController.mode == .main, categoryFilter.cycle(forward: forward) else { return }
+        presentMainResults(query: panel.query, preservingSelection: false)
+    }
+
+    private func presentMainResults(query: String, preservingSelection: Bool) {
+        let narrows = panel.showsCategoryChips
+            && modeController.mode == .main
+            && LauncherSearchFieldAccessoryPolicy.hasVisibleQuery(query)
+        categoryFilter.update(availableIn: narrows ? displayedResults : [])
+        panel.apply(
+            categoryFilter.filtered(displayedResults),
+            preservingSelection: preservingSelection,
+            categoryChips: categoryFilter.chips
+        )
+    }
+
     private func reveal(_ result: RankedResult) {
         if case .file(let path, _) = result.entry.target {
             panel.dismiss(notify: false)
@@ -1199,7 +1236,7 @@ extension LauncherCoordinator {
                 limit: 1
             )
             self.displayedResults = results
-            self.panel.apply(results, preservingSelection: true)
+            self.presentMainResults(query: query, preservingSelection: true)
         }
     }
 

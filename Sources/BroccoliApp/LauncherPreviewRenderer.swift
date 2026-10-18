@@ -341,9 +341,27 @@ final class LauncherPreviewContentView: NSView,
     private let searchField: NSTextField
     private let liquidGlassSurface = LauncherLiquidGlassSurfaceView(interactive: false)
     private let headerSeparator = LauncherHeaderSeparatorView()
+    private let categoryBar = LauncherCategoryChipBar()
     private let preparedRows: [ResultRowView]
     private var displayedResults: [RankedResult]
     private var selectedRow = 0
+
+    /// The launcher's height for the fixture, chips included where the design shows them.
+    static func nativeHeight(descriptor: LauncherThemeDescriptor, fixture: LauncherPreviewFixture) -> CGFloat {
+        descriptor.panelHeight(
+            resultCount: fixture.results.count,
+            showsCategoryRow: !LauncherResultCategory.categories(in: fixture.results).isEmpty
+        )
+    }
+
+    /// The chips the launcher would show above these rows. The preview never narrows them.
+    private var categoryChips: LauncherCategoryChips {
+        guard descriptor.showsCategoryChips else { return .none }
+        return LauncherCategoryChips(categories: LauncherResultCategory.categories(in: displayedResults), active: nil)
+    }
+
+    var displayedCategoryChips: LauncherCategoryChips { categoryBar.isHidden ? .none : categoryBar.chips }
+    var categoryChipBarView: LauncherCategoryChipBar { categoryBar }
 
     init(
         descriptor: LauncherThemeDescriptor,
@@ -361,7 +379,7 @@ final class LauncherPreviewContentView: NSView,
         preparedRows = fixture.results.map { _ in ResultRowView() }
         let size = NSSize(
             width: descriptor.width,
-            height: descriptor.panelHeight(resultCount: fixture.results.count)
+            height: Self.nativeHeight(descriptor: descriptor, fixture: fixture)
         )
         super.init(frame: NSRect(origin: .zero, size: size))
         autoresizingMask = []
@@ -374,6 +392,7 @@ final class LauncherPreviewContentView: NSView,
 
     func updateAppearance(_ next: LauncherThemeDescriptor) {
         descriptor = next
+        categoryBar.configure(categoryChips, theme: next)
         appearance = next.drawingAppearance
         searchField.textColor = next.searchTextColor
         if let editor = searchField.currentEditor() as? NSTextView {
@@ -626,16 +645,25 @@ final class LauncherPreviewContentView: NSView,
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.isHidden = !hasResults
         content.addSubview(scrollView)
+        categoryBar.isInteractive = false
+        categoryBar.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(categoryBar)
+        categoryBar.configure(categoryChips, theme: descriptor)
+        categoryBar.isHidden = categoryChips.isEmpty
         let resultsChrome: NSView = scrollView
         let resultInsets = descriptor.resultVerticalInsets(resultCount: displayedResults.count)
         constraints += [
+            categoryBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            categoryBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            categoryBar.topAnchor.constraint(equalTo: content.topAnchor, constant: descriptor.searchHeight),
+            categoryBar.heightAnchor.constraint(equalToConstant: LauncherLiquidGlassMetrics.categoryRowHeight),
             resultsChrome.leadingAnchor.constraint(
                 equalTo: content.leadingAnchor,
                 constant: descriptor.resultHorizontalInset
             ),
             resultsChrome.topAnchor.constraint(
                 equalTo: content.topAnchor,
-                constant: descriptor.searchHeight + resultInsets.top
+                constant: descriptor.resultsTopOffset(resultCount: displayedResults.count, showsCategoryRow: !categoryChips.isEmpty)
             ),
             resultsChrome.bottomAnchor.constraint(
                 equalTo: content.bottomAnchor,
@@ -750,6 +778,8 @@ final class LauncherPreviewContentView: NSView,
             in: fixture
         )
         let hasResults = !displayedResults.isEmpty
+        categoryBar.configure(categoryChips, theme: descriptor)
+        categoryBar.isHidden = categoryChips.isEmpty
         scrollView.isHidden = !hasResults
         selectedRow = LauncherSelection.preferredRow(preservingEntryID: nil, in: displayedResults) ?? -1
         updateHeaderSeparatorVisibility()
