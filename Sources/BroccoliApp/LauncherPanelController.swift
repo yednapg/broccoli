@@ -1910,6 +1910,9 @@ final class ResultRowView: NSTableCellView {
 
     private let iconSlot = NSLayoutGuide()
     private let resultIcon = ResultIconView()
+    private let selectionBand = ResultSelectionBandView()
+    private var selectionBandTopConstraint: NSLayoutConstraint!
+    private var selectionBandBottomConstraint: NSLayoutConstraint!
     private let settingsBadge = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
@@ -1944,6 +1947,11 @@ final class ResultRowView: NSTableCellView {
     private var tabHintPhrase: String?
     private var selected = false
     private var selectionColor = NSColor.controlAccentColor
+    private var selectionBandInkBlend: LauncherInkBlend?
+    private var bandTheme: LauncherThemeDescriptor?
+    var selectionBandColor: ((LauncherThemeDescriptor) -> NSColor)?
+    private var selectionRecolorsContent = true
+    private var titleTextColor = NSColor.labelColor
     private var selectedTextColor = NSColor.alternateSelectedControlTextColor
     private var selectedShortcutTextColor = NSColor.alternateSelectedControlTextColor
     private var subtitleTextColor = NSColor.secondaryLabelColor
@@ -1968,6 +1976,15 @@ final class ResultRowView: NSTableCellView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        selectionBand.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(selectionBand)
+        selectionBandTopConstraint = selectionBand.topAnchor.constraint(equalTo: topAnchor)
+        selectionBandBottomConstraint = selectionBand.bottomAnchor.constraint(equalTo: bottomAnchor)
+        NSLayoutConstraint.activate([
+            selectionBand.leadingAnchor.constraint(equalTo: leadingAnchor),
+            selectionBand.trailingAnchor.constraint(equalTo: trailingAnchor),
+            selectionBandTopConstraint, selectionBandBottomConstraint,
+        ])
         resultIcon.translatesAutoresizingMaskIntoConstraints = false
         resultIcon.imageScaling = .scaleProportionallyUpOrDown
         resultIcon.imageAlignment = .alignCenter
@@ -2381,7 +2398,14 @@ final class ResultRowView: NSTableCellView {
         titleToEdgeConstraint.isActive = !reservesShortcutColumn
         subtitleToEdgeConstraint.isActive = !reservesShortcutColumn
         shortcutLabel.stringValue = shortcut ?? ""
+        bandTheme = theme
         selectionColor = theme.selectionColor
+        selectionRecolorsContent = theme.selectionRecolorsContent
+        titleTextColor = theme.resultTitleColor
+        selectionBandTopConstraint.constant = theme.resultSelectionVerticalInset
+        selectionBandBottomConstraint.constant = -theme.resultSelectionVerticalInset
+        selectionBand.layer?.cornerRadius = theme.resultSelectionCornerRadius
+        selectionBand.layer?.cornerCurve = LauncherLiquidGlassMetrics.resultSelectionCornerCurve
         selectedTextColor = theme.selectedTextColor
         selectedShortcutTextColor = theme.selectedShortcutTextColor
         subtitleTextColor = theme.resultSubtitleColor
@@ -2439,7 +2463,7 @@ final class ResultRowView: NSTableCellView {
         textGroupCenterConstraint.constant = opticalLift
         titleCenterConstraint.constant = opticalLift
         shortcutCenterConstraint.constant = opticalLift
-        layer?.cornerRadius = theme.resultSelectionCornerRadius
+        layer?.cornerRadius = 0
         layer?.borderWidth = 0
         layer?.borderColor = nil
         trailingContent = nil
@@ -2452,6 +2476,7 @@ final class ResultRowView: NSTableCellView {
         shortcutLabel.stringValue = text ?? ""
     }
 
+    var selectionBandView: NSView { selectionBand }
     var tabHintView: LauncherTabHintView? { tabHint }
     var isShowingTabHint: Bool { tabHint?.isHidden == false }
 
@@ -2459,9 +2484,25 @@ final class ResultRowView: NSTableCellView {
 
     func setSelected(_ selected: Bool) {
         self.selected = selected
+        resolveSelectionColor()
         updateTrailingContent()
         updateSelectionBackground()
         updateColors()
+    }
+
+    private func resolveSelectionColor() {
+        guard let bandTheme else { return }
+        let color = selectionBandColor?(bandTheme) ?? bandTheme.selectionColor
+        selectionColor = color
+        // The accent band uses the theme's selected text colors. The neutral band does not.
+        let userAccent = bandTheme.design == .liquidGlass
+            && !bandTheme.environment.increasesContrast
+            && color.isEqual(NSColor.controlAccentColor)
+        selectionRecolorsContent = bandTheme.selectionRecolorsContent || userAccent
+        selectionBandInkBlend = userAccent ? nil : bandTheme.selectionBandInkBlend
+        tabHint?.apply(bandTheme.tabHintInk(
+            selectionColor: color, recolorsContent: selectionRecolorsContent
+        ))
     }
 
     private func updateTrailingContent() {
@@ -2493,7 +2534,12 @@ final class ResultRowView: NSTableCellView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             color = selected ? selectionColor.cgColor : NSColor.clear.cgColor
         }
-        layer?.backgroundColor = usesFullWidthSelectionBackground ? NSColor.clear.cgColor : color
+        layer?.backgroundColor = NSColor.clear.cgColor
+        selectionBand.layer?.backgroundColor = usesFullWidthSelectionBackground ? NSColor.clear.cgColor : color
+        LauncherInkBlend.apply(
+            selected && !usesFullWidthSelectionBackground ? selectionBandInkBlend : nil,
+            to: selectionBand
+        )
 
         var ancestor = superview
         while let view = ancestor, !(view is NSTableRowView) {
@@ -2510,8 +2556,8 @@ final class ResultRowView: NSTableCellView {
     }
 
     private func updateColors() {
-        let highlighted = selected || backgroundStyle == .emphasized
-        titleLabel.textColor = highlighted ? selectedTextColor : .labelColor
+        let highlighted = (selected || backgroundStyle == .emphasized) && selectionRecolorsContent
+        titleLabel.textColor = highlighted ? selectedTextColor : titleTextColor
         subtitleLabel.textColor = highlighted
             ? selectedTextColor.withAlphaComponent(0.82)
             : subtitleTextColor
@@ -2531,6 +2577,18 @@ final class ResultRowView: NSTableCellView {
         }
         resultIcon.applyNativeCompositing()
     }
+}
+
+private final class ResultSelectionBandView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// Full-color application and Settings pane art sits inside the HUD material. Template
@@ -2669,6 +2727,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     /// offset on every result delivery for the same query.
     private var searchFieldIconMemo: (source: NSImage, kind: SearchKind, isDark: Bool, image: NSImage)?
     private var lastAppliedQuery: String?
+    private var isApplyingSelection = false
     /// True while Window Server is tracking a chrome-initiated `performDrag(with:)`.
     /// AppKit may swallow the matching mouse-up, so monitors and a button-state poll
     /// both call `finishNativeWindowDrag()`.
@@ -2692,6 +2751,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     var onReveal: ((RankedResult) -> Void)?
     var onPreferences: (() -> Void)?
     var onSelectionChanged: (() -> Void)?
+    var selectionUsesAccentBand: () -> Bool = { false }
+    var onUserDirectedSelection: (() -> Void)?
     var onOriginCommitted: ((Double, Double) -> Void)?
 
     init(
@@ -2752,6 +2813,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     var categoryChipBarView: LauncherCategoryChipBar { categoryBar }
     var isCategoryRowVisible: Bool { !categoryBar.isHidden }
     var listedResultIDs: [String] { results.map(\.entry.id) }
+    var searchFieldView: NSTextField { searchField }
     var selectedResultRow: Int { tableView.selectedRow }
     var resultsScrollOffset: CGFloat { scrollView.contentView.bounds.origin.y }
     var resultsVisibleRect: NSRect { tableView.visibleRect }
@@ -3158,9 +3220,11 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
                 confirmationEntryID = nil
             }
             if inlineSuggestion != nil, selectedEntryID == nil {
-                tableView.deselectAll(nil)
-                tableView.reloadData()
-                refreshSelectionAppearance()
+                performAutomaticSelectionChange {
+                    tableView.deselectAll(nil)
+                    tableView.reloadData()
+                    refreshSelectionAppearance()
+                }
             } else {
                 // Select before reloading. A reload that finds no selection builds every
                 // row unselected, and the accent then disappears and returns a moment later.
@@ -3265,6 +3329,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         let view = preparedResultRows[row]
         let isHeldRow = !results.indices.contains(row)
         let icon = iconCache.image(for: result.entry, context: iconContext)
+        view.selectionBandColor = { [weak self] theme in
+            self?.selectionBandColor(for: theme) ?? theme.selectionColor
+        }
         view.configure(
             result: result,
             icon: icon,
@@ -3289,7 +3356,13 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        results.indices.contains(row) && results[row].entry.kind != .status
+        let selectable = results.indices.contains(row) && results[row].entry.kind != .status
+        guard selectable else { return false }
+        noteUserDirectedSelection()
+        if tableView.selectedRow == row {
+            refreshSelectionAppearance()
+        }
+        return true
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -3599,20 +3672,28 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         switch command {
         case .up:
             revealCompactLiquidResultsIfNeeded()
+            noteUserDirectedSelection()
             guard let row = LauncherSelection.nextRow(
                 currentRow: tableView.selectedRow,
                 movingUp: true,
                 results: results
-            ) else { return }
+            ) else {
+                refreshSelectionAppearance()
+                return
+            }
             tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             scrollSelectedRowVisible()
         case .down:
             revealCompactLiquidResultsIfNeeded()
+            noteUserDirectedSelection()
             guard let row = LauncherSelection.nextRow(
                 currentRow: tableView.selectedRow,
                 movingUp: false,
                 results: results
-            ) else { return }
+            ) else {
+                refreshSelectionAppearance()
+                return
+            }
             tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             scrollSelectedRowVisible()
         case .execute:
@@ -4091,27 +4172,31 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     /// Reloads the table without letting the accent selection drop out and return.
     private func reloadResultsPreservingSelection(_ entryID: String?) {
-        let row = LauncherSelection.preferredRow(preservingEntryID: entryID, in: results)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0
-            context.allowsImplicitAnimation = false
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            defer { CATransaction.commit() }
-            // Until `reloadData()` the table still has the previous row count. Selecting a
-            // row beyond it raises an AppKit exception inside the search task, which leaves
-            // Swift's main-actor state corrupt and crashes on the next keystroke.
-            if let row, row < tableView.numberOfRows {
-                tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        performAutomaticSelectionChange {
+            let row = LauncherSelection.preferredRow(preservingEntryID: entryID, in: results)
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                context.allowsImplicitAnimation = false
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                defer { CATransaction.commit() }
+                // Until `reloadData()` the table still has the previous row count. Selecting a
+                // row beyond it raises an AppKit exception inside the search task, which leaves
+                // Swift's main-actor state corrupt and crashes on the next keystroke.
+                if let row, row < tableView.numberOfRows {
+                    tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                }
+                tableView.reloadData()
+                if let row {
+                    tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                } else {
+                    tableView.deselectAll(nil)
+                }
+                refreshSelectionAppearance()
             }
-            tableView.reloadData()
-            if let row {
-                tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            } else {
-                tableView.deselectAll(nil)
-            }
-            refreshSelectionAppearance()
+
         }
+        updateSearchFieldResult()
     }
 
     /// Drops any scheduled or in-flight transition, leaving the window frame where it is.
@@ -4122,6 +4207,31 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         pendingExpansionTarget = nil
         setResultsViewportMotionHeight(nil)
         stopResizeAnimation()
+    }
+
+    func refreshSelectionBandColor() {
+        refreshSelectionAppearance()
+    }
+
+    private func noteUserDirectedSelection() {
+        guard !isApplyingSelection else { return }
+        onUserDirectedSelection?()
+    }
+
+    private func performAutomaticSelectionChange(_ change: () -> Void) {
+        let wasApplying = isApplyingSelection
+        isApplyingSelection = true
+        defer { isApplyingSelection = wasApplying }
+        change()
+    }
+
+    private func selectionBandColor(for theme: LauncherThemeDescriptor) -> NSColor {
+        guard theme.design == .liquidGlass,
+              !theme.environment.increasesContrast,
+              selectionUsesAccentBand() else {
+            return theme.selectionColor
+        }
+        return .controlAccentColor
     }
 
     private func refreshSelectionAppearance() {

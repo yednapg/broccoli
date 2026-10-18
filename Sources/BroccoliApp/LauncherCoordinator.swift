@@ -292,6 +292,9 @@ final class LauncherCoordinator {
     private var displayedResults: [RankedResult] = []
     private var categoryFilter = LauncherCategoryFilter()
     private var queryGeneration = 0
+    private var userDirectedSelection = false
+    private var selectionColorQuery: String?
+    private var resetAccentWhenResultsArrive = false
     private var searchCancellationToken: SearchCancellationToken?
     private var snapshotBuildGeneration = 0
     private var snapshotBuildTask: Task<Void, Never>?
@@ -350,6 +353,8 @@ final class LauncherCoordinator {
             self?.onOpenPreferences?(.general)
         }
         panel.onSelectionChanged = { [weak self] in self?.cancelConfirmation() }
+        panel.selectionUsesAccentBand = { [weak self] in self?.userDirectedSelection ?? false }
+        panel.onUserDirectedSelection = { [weak self] in self?.userDirectedSelection = true }
         panel.onOriginCommitted = { [weak self] originX, originY in
             guard let self else { return }
             var appearance = self.preferences.appearance
@@ -545,6 +550,11 @@ final class LauncherCoordinator {
 
     private func search(_ query: String) {
         cancelConfirmation()
+        if query != selectionColorQuery {
+            selectionColorQuery = query
+            resetAccentWhenResultsArrive = true
+            clearUserDirectedSelection()
+        }
         searchCancellationToken?.cancel()
         let cancellationToken = SearchCancellationToken()
         searchCancellationToken = cancellationToken
@@ -627,6 +637,7 @@ final class LauncherCoordinator {
                 let resolved = ActionRegistry.resolvingSystemAppearance(in: results, isDarkMode: self.systemIsDarkMode)
                 self.displayedResults = resolved
                 self.rememberCalculatorAnswer(in: resolved)
+                self.clearAccentForArrivingResults(resolved)
                 self.presentMainResults(query: query, preservingSelection: true)
                 self.scheduleInterpretation(query: query, generation: generation, evaluation: calculatorEvaluation)
                 self.recordDuration(from: start, metric: .queryToResults)
@@ -690,6 +701,7 @@ final class LauncherCoordinator {
             modeController.enterClipboard()
             categoryFilter.reset()
             panel.setMode(modeController.mode)
+            clearUserDirectedSelection()
             searchClipboard("")
         case .clipboardItem(let id):
             clipboardMonitor?.restore(id: id) { [weak self] succeeded in
@@ -994,7 +1006,8 @@ final class LauncherCoordinator {
 
     private func escape() {
         if modeController.mode == .main, categoryFilter.clear() {
-                presentMainResults(query: panel.query, preservingSelection: false)
+            clearUserDirectedSelection()
+            presentMainResults(query: panel.query, preservingSelection: false)
             return
         }
         cancelOrDismiss()
@@ -1002,12 +1015,28 @@ final class LauncherCoordinator {
 
     private func toggleCategory(_ category: LauncherResultCategory) {
         guard modeController.mode == .main, categoryFilter.toggle(category) else { return }
+        clearUserDirectedSelection()
         presentMainResults(query: panel.query, preservingSelection: false)
     }
 
     private func cycleCategory(forward: Bool) {
         guard modeController.mode == .main, categoryFilter.cycle(forward: forward) else { return }
+        clearUserDirectedSelection()
         presentMainResults(query: panel.query, preservingSelection: false)
+    }
+
+    private func clearUserDirectedSelection() {
+        guard userDirectedSelection else { return }
+        userDirectedSelection = false
+        panel.refreshSelectionBandColor()
+    }
+
+    private func clearAccentForArrivingResults(_ results: [RankedResult]) {
+        guard resetAccentWhenResultsArrive else { return }
+        clearUserDirectedSelection()
+        if results.contains(where: { $0.entry.kind != .status }) {
+            resetAccentWhenResultsArrive = false
+        }
     }
 
     private func presentMainResults(query: String, preservingSelection: Bool) {
@@ -1039,6 +1068,7 @@ final class LauncherCoordinator {
         // The field's placeholder already asks for a name or path. An empty query presents
         // the bare search field rather than a status row repeating that prompt.
         if query.isEmpty {
+            clearAccentForArrivingResults([])
             panel.apply([])
         } else if showsLoadingState {
             let loading = SearchEntry(
@@ -1049,6 +1079,7 @@ final class LauncherCoordinator {
                 iconKey: "status:file-searching",
                 target: .none
             )
+            clearAccentForArrivingResults([RankedResult(entry: loading, score: 0)])
             panel.apply([RankedResult(entry: loading, score: 0)])
         }
         fileSearchService.search(
@@ -1081,6 +1112,7 @@ final class LauncherCoordinator {
                     // Metadata queries stream additional matches. Keep the user's chosen
                     // stable entry selected while rows reorder around it so Return cannot
                     // silently jump to a different file.
+                    self.clearAccentForArrivingResults(results)
                     self.panel.apply(results, preservingSelection: true)
                 }
             case .unavailable:
@@ -1107,6 +1139,7 @@ final class LauncherCoordinator {
                 iconKey: "status:clipboard-unavailable",
                 target: .none
             )
+            clearAccentForArrivingResults([RankedResult(entry: entry, score: 0)])
             panel.apply([RankedResult(entry: entry, score: 0)])
             return
         }
@@ -1133,8 +1166,10 @@ final class LauncherCoordinator {
                 iconKey: "status:clipboard-empty",
                 target: .none
             )
+            clearAccentForArrivingResults([RankedResult(entry: entry, score: 0)])
             panel.apply([RankedResult(entry: entry, score: 0)])
         } else {
+            clearAccentForArrivingResults(results)
             panel.apply(results)
         }
     }
@@ -1236,6 +1271,7 @@ extension LauncherCoordinator {
                 limit: 1
             )
             self.displayedResults = results
+            self.clearAccentForArrivingResults(results)
             self.presentMainResults(query: query, preservingSelection: true)
         }
     }
