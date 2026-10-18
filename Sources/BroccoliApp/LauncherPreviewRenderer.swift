@@ -295,6 +295,10 @@ final class LauncherPreviewIconProvider {
         didSet { productionIconCache.onIconLoaded = { [weak self] in self?.onIconLoaded?($0) } }
     }
 
+    func searchFieldIcon(for entry: SearchEntry, context: IconRenderContext? = nil) -> NSImage? {
+        productionIconCache.searchFieldIcon(for: entry, context: context)
+    }
+
     func image(for entry: SearchEntry, context: IconRenderContext? = nil) -> NSImage {
         productionIconCache.image(for: entry, context: context)
     }
@@ -393,6 +397,27 @@ final class LauncherPreviewContentView: NSView,
         for row in displayedResults.indices {
             _ = tableView(tableView, viewFor: tableView.tableColumns.first, row: row)
         }
+    }
+
+    /// The same selected-result icon and completion the launcher's field shows.
+    private func updateSearchFieldResult() {
+        guard let nativeSearchField = searchField as? LauncherNativeSearchField else { return }
+        let selected = displayedResults.indices.contains(selectedRow) ? displayedResults[selectedRow] : nil
+        let result = LauncherSearchFieldAccessoryPolicy.accessoryResult(
+            selected: selected,
+            showsAccessories: descriptor.showsSearchResultAccessories,
+            mode: .main,
+            showsInlineSuggestion: false
+        )
+        nativeSearchField.setSelectedResult(result.map { result in
+            LauncherSearchFieldResult(
+                title: descriptor.displayedTitle(for: result.entry),
+                kind: result.entry.kind,
+                icon: iconProvider.searchFieldIcon(for: result.entry, context: iconContext).map {
+                    ResultRowView.displayedIcon($0, for: result.entry, theme: descriptor)
+                }
+            )
+        })
     }
 
     var surfaceKind: LauncherThemeDescriptor.Surface { descriptor.surface }
@@ -664,6 +689,8 @@ final class LauncherPreviewContentView: NSView,
     private func applyAdditiveInk() {
         LauncherAdditiveInk.apply(descriptor.usesAdditiveInk, to: searchField)
         LauncherAdditiveInk.apply(descriptor.usesAdditiveInk, to: headerSeparator)
+        (searchField as? LauncherNativeSearchField)?.setCompletionInk(descriptor.searchCompletionInk)
+        updateSearchFieldResult()
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -749,6 +776,7 @@ final class LauncherPreviewContentView: NSView,
             (tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ResultRowView)?
                 .setSelected(row == selectedRow)
         }
+        updateSearchFieldResult()
     }
 
 }

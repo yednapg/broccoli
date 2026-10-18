@@ -350,6 +350,110 @@ final class SearchEngineTests: XCTestCase {
         XCTAssertEqual(results.map(\.entry.id), ["keyboard-brightness"])
     }
 
+    func testApplicationBundleNameIsTheNameBeforeAPartialAppExtension() {
+        XCTAssertEqual(SearchNormalizer.applicationBundleName(in: "avec."), "avec")
+        XCTAssertEqual(SearchNormalizer.applicationBundleName(in: "avec.a"), "avec")
+        XCTAssertEqual(SearchNormalizer.applicationBundleName(in: "avec.ap"), "avec")
+        XCTAssertEqual(SearchNormalizer.applicationBundleName(in: "avec.app"), "avec")
+        XCTAssertEqual(SearchNormalizer.applicationBundleName(in: "alfred 5.app"), "alfred 5")
+        XCTAssertNil(SearchNormalizer.applicationBundleName(in: "avec"))
+        XCTAssertNil(SearchNormalizer.applicationBundleName(in: ".app"), "A name has to come first")
+        XCTAssertNil(SearchNormalizer.applicationBundleName(in: "avec.apps"))
+        XCTAssertNil(SearchNormalizer.applicationBundleName(in: "avec.x"))
+        XCTAssertNil(SearchNormalizer.applicationBundleName(in: "802.1x"))
+    }
+
+    /// The launcher shows “Avec.app” and completes toward it, so typing the name out must
+    /// never lose the application, as Spotlight never does.
+    func testEveryPrefixOfAnApplicationsBundleFileNameFindsIt() {
+        let avec = entry("avec", "Avec")
+        let snapshot = SearchSnapshot(entries: [avec, entry("other", "Avenue")])
+        for query in ["avec", "avec.", "avec.a", "avec.ap", "avec.app", "AVEC.APP", "Avec.App", " avec.ap "] {
+            let results = engine.search(query: query, snapshot: snapshot, usage: [:])
+            XCTAssertEqual(results.first?.entry.id, "avec", query)
+            XCTAssertEqual(results.first?.score, 1_000, query)
+        }
+    }
+
+    func testBundleFileNamesWithSpacesMatchEveryPrefix() {
+        let snapshot = SearchSnapshot(entries: [
+            entry("app-store", "App Store"),
+            entry("alfred", "Alfred 5"),
+            entry("alfred-preferences", "Alfred Preferences"),
+        ])
+        for (name, id) in [("App Store", "app-store"), ("Alfred 5", "alfred")] {
+            for suffix in [".", ".a", ".ap", ".app"] {
+                let query = name + suffix
+                let results = engine.search(query: query, snapshot: snapshot, usage: [:])
+                XCTAssertEqual(results.first?.entry.id, id, query)
+                XCTAssertEqual(results.first?.score, 1_000, query)
+            }
+        }
+        XCTAssertEqual(
+            engine.search(query: "appstore.ap", snapshot: snapshot, usage: [:]).first?.entry.id,
+            "app-store",
+            "Words typed together name the application here as they do without the extension"
+        )
+    }
+
+    func testABundleFileNameRanksTheApplicationAsItsBareNameDoes() {
+        var avec = entry("avec", "Avec")
+        avec.isRunning = true
+        let snapshot = SearchSnapshot(entries: [avec, entry("avenue", "Avenue")])
+        let now = Date()
+        let usage = ["avec": UsageRecord(selectionCount: 4, lastUsed: now)]
+        let bare = engine.search(query: "avec", snapshot: snapshot, usage: usage, now: now)
+        let bareScore = bare.first { $0.entry.id == "avec" }?.score
+        XCTAssertNotNil(bareScore)
+        for query in ["avec.", "avec.a", "avec.ap", "avec.app"] {
+            let results = engine.search(query: query, snapshot: snapshot, usage: usage, now: now)
+            XCTAssertEqual(results.first { $0.entry.id == "avec" }?.score, bareScore, query)
+        }
+    }
+
+    func testOnlyTheWholeNameContinuesIntoTheExtension() {
+        let snapshot = SearchSnapshot(entries: [entry("avec", "Avec")])
+        for query in ["ave.app", "vec.app", "avec.apps", "avec.x", "avec.ppa", ".app"] {
+            XCTAssertFalse(
+                engine.search(query: query, snapshot: snapshot, usage: [:]).contains { $0.entry.id == "avec" },
+                query
+            )
+        }
+        XCTAssertTrue(
+            engine.search(
+                query: "avec.app",
+                snapshot: snapshot,
+                usage: [:],
+                preferences: SearchPreferences(applicationsEnabled: false)
+            ).isEmpty,
+            "Disabled applications stay out"
+        )
+    }
+
+    func testOtherKindsDoNotMatchAnApplicationExtension() {
+        let pane = SearchEntry(id: "setting:avec", kind: .systemSetting, title: "Avec", target: .setting(route: nil))
+        let action = SearchEntry(id: "action:avec", kind: .action, title: "Avec", target: .action(id: "avec"))
+        let file = SearchEntry(id: "file:avec", kind: .file, title: "Avec", target: .file(path: "/tmp/Avec", isDirectory: false))
+        let snapshot = SearchSnapshot(entries: [pane, action, file])
+        for query in ["avec.", "avec.ap", "avec.app"] {
+            XCTAssertEqual(engine.search(query: query, snapshot: snapshot, usage: [:]), [], query)
+        }
+        // “a” still starts the word “avec”, as it did before applications read “.app”.
+        XCTAssertEqual(
+            Set(engine.search(query: "avec.a", snapshot: snapshot, usage: [:]).map(\.score)),
+            [680]
+        )
+
+        let withApplication = SearchSnapshot(entries: [pane, action, file, entry("avec", "Avec")])
+        for query in ["avec.", "avec.ap", "avec.app"] {
+            XCTAssertEqual(
+                engine.search(query: query, snapshot: withApplication, usage: [:]).map(\.entry.id),
+                ["avec"],
+                query
+            )
+        }
+    }
+
     private func entry(_ id: String, _ title: String, keywords: [String] = []) -> SearchEntry {
         SearchEntry(
             id: id,

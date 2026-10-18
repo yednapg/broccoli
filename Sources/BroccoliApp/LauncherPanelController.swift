@@ -232,7 +232,13 @@ struct LauncherSearchMetrics: Equatable {
         textLeadingCompensation: LauncherLiquidGlassMetrics.searchTextHorizontalOffset,
         symbolDrawingScale: LauncherLiquidGlassMetrics.searchSymbolDrawingScale,
         symbolDrawingVerticalScale: LauncherLiquidGlassMetrics.searchSymbolDrawingVerticalScale,
-        symbolVerticalOffset: LauncherLiquidGlassMetrics.searchSymbolVerticalOffset
+        symbolVerticalOffset: LauncherLiquidGlassMetrics.searchSymbolVerticalOffset,
+        resultIconSize: LauncherLiquidGlassMetrics.searchResultIconSize,
+        resultIconCenterInset: LauncherLiquidGlassMetrics.searchResultIconCenterInset,
+        resultAccessoryVerticalOffset: LauncherLiquidGlassMetrics.searchResultAccessoryVerticalOffset,
+        completionHighlightHeight: LauncherLiquidGlassMetrics.searchCompletionHighlightHeight,
+        completionHighlightCornerRadius: LauncherLiquidGlassMetrics.searchCompletionHighlightCornerRadius,
+        completionHighlightTrailingPadding: LauncherLiquidGlassMetrics.searchCompletionHighlightTrailingPadding
     )
     static let figmaMinimal = LauncherSearchMetrics(
         fontSize: LauncherMinimalMetrics.searchFontSize,
@@ -266,6 +272,17 @@ struct LauncherSearchMetrics: Equatable {
     /// the rounded-up line box. The caret is drawn from the top of that box, so centering
     /// the box leaves the caret high.
     let centersCaret: Bool
+    /// Side of the selected result's icon at the field's trailing end. Zero means the field
+    /// never shows one, and the query runs up to the clear button.
+    let resultIconSize: CGFloat
+    /// Distance from the clear button's trailing edge to the trailing icon's center.
+    let resultIconCenterInset: CGFloat
+    /// Positive in the flipped field: moves the trailing icon and the completion highlight
+    /// down from the field's center.
+    let resultAccessoryVerticalOffset: CGFloat
+    let completionHighlightHeight: CGFloat
+    let completionHighlightCornerRadius: CGFloat
+    let completionHighlightTrailingPadding: CGFloat
 
     init(
         fontSize: CGFloat,
@@ -279,7 +296,13 @@ struct LauncherSearchMetrics: Equatable {
         symbolDrawingScale: CGFloat = 1,
         symbolDrawingVerticalScale: CGFloat = 1,
         symbolVerticalOffset: CGFloat = 0,
-        centersCaret: Bool = false
+        centersCaret: Bool = false,
+        resultIconSize: CGFloat = 0,
+        resultIconCenterInset: CGFloat = 0,
+        resultAccessoryVerticalOffset: CGFloat = 0,
+        completionHighlightHeight: CGFloat = 0,
+        completionHighlightCornerRadius: CGFloat = 0,
+        completionHighlightTrailingPadding: CGFloat = 0
     ) {
         self.fontSize = fontSize
         self.fontWeight = fontWeight
@@ -294,10 +317,49 @@ struct LauncherSearchMetrics: Equatable {
         self.symbolDrawingVerticalScale = symbolDrawingVerticalScale
         self.symbolVerticalOffset = symbolVerticalOffset
         self.centersCaret = centersCaret
+        self.resultIconSize = resultIconSize
+        self.resultIconCenterInset = resultIconCenterInset
+        self.resultAccessoryVerticalOffset = resultAccessoryVerticalOffset
+        self.completionHighlightHeight = completionHighlightHeight
+        self.completionHighlightCornerRadius = completionHighlightCornerRadius
+        self.completionHighlightTrailingPadding = completionHighlightTrailingPadding
     }
 
     var cancelSize: CGFloat { min(20, max(16, fontSize * 0.7)) }
     var font: NSFont { .systemFont(ofSize: fontSize, weight: fontWeight) }
+}
+
+/// Composites a view's ink by adding it to what is beneath it or subtracting it, as
+/// SwiftUI's `.plusLighter` and `.plusDarker` do, so neutral ink takes its hue from the
+/// surface instead of imposing one.
+///
+/// The raw values are Core Animation's compositing filter names. They are undocumented;
+/// Core Image's public blend filters are ignored as a layer's `compositingFilter`.
+enum LauncherInkBlend: String {
+    case plusLighter = "plusL"
+    case plusDarker = "plusD"
+
+    @MainActor
+    static func apply(_ blend: LauncherInkBlend?, to view: NSView) {
+        if let blend {
+            view.wantsLayer = true
+            view.layer?.compositingFilter = blend.rawValue
+        } else if view.layer?.compositingFilter != nil {
+            view.layer?.compositingFilter = nil
+        }
+    }
+
+    @MainActor
+    static func applied(to view: NSView) -> LauncherInkBlend? {
+        (view.layer?.compositingFilter as? String).flatMap(LauncherInkBlend.init(rawValue:))
+    }
+}
+
+/// The completion's highlight and letters. Both draw inside the blended search field, so
+/// they take its blend: lifts in Dark, subtractions in Light.
+struct LauncherSearchCompletionInk: Equatable {
+    let highlight: NSColor
+    let text: NSColor
 }
 
 /// Composites a view's ink by adding it to what is beneath it, as SwiftUI's `.plusLighter`
@@ -389,6 +451,27 @@ struct LauncherSearchGeometry {
         )
     }
 
+    /// The selected result's icon, centered a fixed distance inside the clear button's
+    /// trailing edge. A field that can show one keeps the query clear of it even while the
+    /// clear button shows, so the text never reflows as the selection changes.
+    var resultIconRect: NSRect? {
+        guard metrics.resultIconSize > 0 else { return nil }
+        let side = metrics.resultIconSize
+        let centerX = bounds.maxX - metrics.cancelTrailingInset - metrics.resultIconCenterInset
+        return NSRect(
+            x: centerX - side / 2,
+            y: bounds.midY - side / 2 + metrics.resultAccessoryVerticalOffset,
+            width: side,
+            height: side
+        )
+    }
+
+    /// The completion highlight's vertical band.
+    var completionHighlightBand: (minY: CGFloat, height: CGFloat) {
+        let height = metrics.completionHighlightHeight
+        return (bounds.midY - height / 2 + metrics.resultAccessoryVerticalOffset, height)
+    }
+
     var searchTextRect: NSRect {
         let leadingAnchor = leadingAccessoryWidth > 0
             ? leadingAccessoryRect(height: 0).maxX
@@ -397,7 +480,7 @@ struct LauncherSearchGeometry {
             ? metrics.symbolTextGap + metrics.textLeadingCompensation
             : metrics.queryLeadingInset
         let leading = leadingAnchor + gap
-        let trailing = cancelButtonRect.minX - 10
+        let trailing = min(cancelButtonRect.minX, resultIconRect?.minX ?? .infinity) - 10
         let font = metrics.font
         let lineHeight = ceil(font.ascender - font.descender + font.leading)
         let textRectHeight = min(bounds.height, lineHeight)
@@ -418,6 +501,8 @@ struct LauncherSearchGeometry {
 final class LauncherNativeSearchFieldCell: NSSearchFieldCell {
     var searchMetrics: LauncherSearchMetrics = .spotlight
     var leadingAccessoryWidth: CGFloat = 0
+    /// The selected result's icon replaces the clear button, which then tracks no clicks.
+    var showsResultIcon = false
 
     func geometry(forBounds rect: NSRect) -> LauncherSearchGeometry {
         LauncherSearchGeometry(
@@ -462,7 +547,7 @@ final class LauncherNativeSearchFieldCell: NSSearchFieldCell {
     }
 
     override func cancelButtonRect(forBounds rect: NSRect) -> NSRect {
-        geometry(forBounds: rect).cancelButtonRect
+        showsResultIcon ? .zero : geometry(forBounds: rect).cancelButtonRect
     }
 
     override func titleRect(forBounds rect: NSRect) -> NSRect {
@@ -623,12 +708,213 @@ final class LauncherSearchScopeTokenView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+/// Draws the search field's magnifier and clear button in a layer of their own, so that ink
+/// can take a blend the typed query and caret do not. The field's button cells stay
+/// transparent and keep tracking clicks.
+private final class LauncherSearchAccessoryInkView: NSView {
+    weak var field: NSSearchField?
+    var showsCancelButton = false {
+        didSet { if showsCancelButton != oldValue { needsDisplay = true } }
+    }
+    /// Draws the images' shapes in this color instead of their own.
+    var tint: NSColor? {
+        didSet { needsDisplay = true }
+    }
+
+    override var isFlipped: Bool { field?.isFlipped ?? true }
+    override var isOpaque: Bool { false }
+    override var allowsVibrancy: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let field, let cell = field.cell as? NSSearchFieldCell else { return }
+        drawImage(of: cell.searchButtonCell, in: cell.searchButtonRect(forBounds: field.bounds))
+        if showsCancelButton {
+            drawImage(of: cell.cancelButtonCell, in: cell.cancelButtonRect(forBounds: field.bounds))
+        }
+    }
+
+    private func drawImage(of button: NSButtonCell?, in rect: NSRect) {
+        guard let button, let image = button.image, rect.width > 0, rect.height > 0 else { return }
+        guard let tint, let context = NSGraphicsContext.current?.cgContext else {
+            button.drawImage(image, withFrame: rect, in: self)
+            return
+        }
+        context.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
+        button.drawImage(image, withFrame: rect, in: self)
+        tint.setFill()
+        rect.fill(using: .sourceIn)
+        context.endTransparencyLayer()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// Caps the blended placeholder, magnifier, and clear button: the same glyphs in an opaque
+/// gray, composited with darken, so each channel of the ink beneath stops at that gray and
+/// glyph-free areas stay untouched. It sits above the search field as a sibling. Inside a
+/// field whose own layer blends, it would darken only the field's ink, not the glass.
+private final class LauncherSearchInkCeilingView: NSView {
+    /// Core Animation's darken compositing filter; like `LauncherInkBlend`, an undocumented
+    /// name. An unknown name composites normally, which would paint opaque gray glyphs.
+    static let compositingFilter = "darkenBlendMode"
+
+    weak var field: NSSearchField? {
+        didSet { accessories.field = field }
+    }
+    let placeholder = LauncherSearchPlaceholderView(frame: .zero)
+    let accessories = LauncherSearchAccessoryInkView(frame: .zero)
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.compositingFilter = Self.compositingFilter
+        addSubview(accessories)
+        addSubview(placeholder, positioned: .above, relativeTo: accessories)
+        setAccessibilityElement(false)
+        placeholder.setAccessibilityElement(false)
+        accessories.setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { field?.isFlipped ?? true }
+    override var isOpaque: Bool { false }
+    override var allowsVibrancy: Bool { false }
+    /// Edge constraints align alignment rects. Sharing the field's insets makes the frames,
+    /// and so every glyph, coincide with the field's.
+    override var alignmentRectInsets: NSEdgeInsets { field?.alignmentRectInsets ?? NSEdgeInsetsZero }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// The selected result's title completion: a rounded highlight from the caret, and the rest
+/// of the title on the query's baseline. It sits inside the search field, whose blend
+/// composites both onto the glass. The letters add to the highlight beneath them, so the
+/// two stack the way Spotlight's do.
+private final class LauncherSearchCompletionView: NSView {
+    struct Layout: Equatable {
+        var text: String
+        var font: NSFont
+        /// The first letter's origin on the baseline.
+        var origin: NSPoint
+        var maximumTextWidth: CGFloat
+        var highlight: NSRect
+        var cornerRadius: CGFloat
+    }
+
+    var layout: Layout? {
+        didSet { if layout != oldValue { needsDisplay = true } }
+    }
+    var ink: LauncherSearchCompletionInk? {
+        didSet { if ink != oldValue { needsDisplay = true } }
+    }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+    override var allowsVibrancy: Bool { false }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    static func line(_ text: String, font: NSFont, color: NSColor, maximumWidth: CGFloat) -> CTLine {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color.cgColor,
+        ]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+        guard CTLineGetTypographicBounds(line, nil, nil, nil) > maximumWidth else { return line }
+        let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
+        return CTLineCreateTruncatedLine(line, Double(maximumWidth), .end, ellipsis) ?? line
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let layout, let ink, let context = NSGraphicsContext.current?.cgContext else { return }
+        ink.highlight.setFill()
+        NSBezierPath(
+            roundedRect: layout.highlight,
+            xRadius: layout.cornerRadius,
+            yRadius: layout.cornerRadius
+        ).fill()
+        let line = Self.line(layout.text, font: layout.font, color: ink.text, maximumWidth: layout.maximumTextWidth)
+        context.saveGState()
+        // Glyphs drawn straight through a blend mode lose their antialiasing. Draw them
+        // normally into a layer, and add that layer to the highlight.
+        context.setBlendMode(.plusLighter)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        context.setBlendMode(.normal)
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.textPosition = layout.origin
+        CTLineDraw(line, context)
+        context.endTransparencyLayer()
+        context.restoreGState()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// The selected result's icon at the search field's trailing end. Like the ink ceiling, it
+/// sits above the field as a sibling: inside the field, its blend would wash out full-color
+/// artwork. It is decorative; the selected row already announces the result.
+private final class LauncherSearchResultIconView: NSView {
+    weak var field: NSSearchField?
+    var image: NSImage? {
+        didSet { if image !== oldValue { needsDisplay = true } }
+    }
+    var iconRect: NSRect = .zero {
+        didSet { if iconRect != oldValue { needsDisplay = true } }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { field?.isFlipped ?? true }
+    override var isOpaque: Bool { false }
+    override var allowsVibrancy: Bool { false }
+    override var alignmentRectInsets: NSEdgeInsets { field?.alignmentRectInsets ?? NSEdgeInsetsZero }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let image, !iconRect.isEmpty else { return }
+        image.draw(
+            in: iconRect,
+            from: .zero,
+            operation: .sourceOver,
+            fraction: 1,
+            respectFlipped: true,
+            hints: [.interpolation: NSImageInterpolation.high]
+        )
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// The selected result as the search field shows it: the icon at the trailing end and
+/// the title the completion continues.
+struct LauncherSearchFieldResult {
+    let title: String
+    let kind: SearchKind
+    let icon: NSImage?
+}
+
 final class LauncherNativeSearchField: NSSearchField {
     private let centeredPlaceholderView = LauncherSearchPlaceholderView(frame: .zero)
+    private let accessoryInkView = LauncherSearchAccessoryInkView(frame: .zero)
+    private let inkCeilingView = LauncherSearchInkCeilingView(frame: .zero)
+    private(set) var accessoryInkCeiling: NSColor?
     private let inlineSuggestionView = LauncherSearchPlaceholderView(frame: .zero)
+    private let completionView = LauncherSearchCompletionView(frame: .zero)
+    private let resultIconView = LauncherSearchResultIconView(frame: .zero)
     private let scopeTokenView = LauncherSearchScopeTokenView(frame: .zero)
     private(set) var centeredPlaceholderAttributedString: NSAttributedString?
     private(set) var inlineSuggestionText: String?
+    private var selectedResult: LauncherSearchFieldResult?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -653,6 +939,69 @@ final class LauncherNativeSearchField: NSSearchField {
             font = searchMetrics.font
             needsLayout = true
             needsDisplay = true
+            accessoryInkView.needsDisplay = true
+            inkCeilingView.accessories.needsDisplay = true
+        }
+    }
+
+    /// The cell's magnifier and clear button draw only through the accessory ink layer.
+    func installAccessoryImages() {
+        let cell = cell as? NSSearchFieldCell
+        cell?.searchButtonCell?.isTransparent = true
+        cell?.cancelButtonCell?.isTransparent = true
+        accessoryInkView.needsDisplay = true
+        inkCeilingView.accessories.needsDisplay = true
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            syncInkCeiling()
+            layoutResultIcon()
+        }
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        // Both overlays sit above the field, outside its blend, and share its frame.
+        let overlays: [NSView] = [inkCeilingView, resultIconView]
+        guard inkCeilingView.superview !== superview || superview == nil else { return }
+        overlays.forEach { $0.removeFromSuperview() }
+        guard let superview else { return }
+        var below: NSView = self
+        for overlay in overlays {
+            overlay.translatesAutoresizingMaskIntoConstraints = false
+            superview.addSubview(overlay, positioned: .above, relativeTo: below)
+            NSLayoutConstraint.activate([
+                overlay.leadingAnchor.constraint(equalTo: leadingAnchor),
+                overlay.trailingAnchor.constraint(equalTo: trailingAnchor),
+                overlay.topAnchor.constraint(equalTo: topAnchor),
+                overlay.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ])
+            below = overlay
+        }
+    }
+
+    /// Mirrors the placeholder and accessories into the ceiling, in the ceiling's gray.
+    private func syncInkCeiling() {
+        inkCeilingView.isHidden = accessoryInkCeiling == nil || isHidden
+        guard let ceiling = accessoryInkCeiling else { return }
+        let placeholder = NSMutableAttributedString(
+            attributedString: centeredPlaceholderAttributedString ?? NSAttributedString()
+        )
+        placeholder.addAttribute(
+            .foregroundColor,
+            value: ceiling,
+            range: NSRange(location: 0, length: placeholder.length)
+        )
+        if !inkCeilingView.placeholder.attributedString.isEqual(to: placeholder) {
+            inkCeilingView.placeholder.attributedString = placeholder
+        }
+        inkCeilingView.placeholder.isHidden = centeredPlaceholderView.isHidden
+        inkCeilingView.placeholder.frame = centeredPlaceholderView.frame
+        inkCeilingView.accessories.frame = bounds
+        inkCeilingView.accessories.showsCancelButton = accessoryInkView.showsCancelButton
+        if inkCeilingView.accessories.tint != ceiling {
+            inkCeilingView.accessories.tint = ceiling
         }
     }
 
@@ -685,12 +1034,55 @@ final class LauncherNativeSearchField: NSSearchField {
     }
 
     private func configureCenteredPlaceholderView() {
-        addSubview(centeredPlaceholderView, positioned: .above, relativeTo: nil)
+        accessoryInkView.field = self
+        inkCeilingView.field = self
+        inkCeilingView.isHidden = true
+        resultIconView.field = self
+        resultIconView.isHidden = true
+        addSubview(accessoryInkView, positioned: .above, relativeTo: nil)
+        addSubview(centeredPlaceholderView, positioned: .above, relativeTo: accessoryInkView)
+        addSubview(completionView, positioned: .above, relativeTo: centeredPlaceholderView)
         inlineSuggestionView.isHidden = true
         inlineSuggestionView.setAccessibilityRole(.staticText)
-        addSubview(inlineSuggestionView, positioned: .above, relativeTo: centeredPlaceholderView)
+        addSubview(inlineSuggestionView, positioned: .above, relativeTo: completionView)
         scopeTokenView.isHidden = true
         addSubview(scopeTokenView, positioned: .above, relativeTo: inlineSuggestionView)
+        // The shared field editor reports caret moves, selections, and marked text here.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(editorSelectionDidChange(_:)),
+            name: NSTextView.didChangeSelectionNotification,
+            object: nil
+        )
+    }
+
+    @objc private func editorSelectionDidChange(_ notification: Notification) {
+        guard let editor = currentEditor(), notification.object as AnyObject? === editor else { return }
+        layoutCompletion()
+        // The editor updates its caret after reporting the change; the next layout pass
+        // settles the caret against the completion again.
+        needsLayout = true
+    }
+
+    /// Shows the selected result's icon and title completion, or clears them. The field
+    /// shows them only while the query has text, and the completion only while the query
+    /// is a prefix of the title and the caret rests at its end.
+    func setSelectedResult(_ result: LauncherSearchFieldResult?) {
+        selectedResult = result
+        updateCenteredPlaceholderVisibility()
+        layoutResultIcon()
+        layoutCompletion()
+    }
+
+    func setCompletionInk(_ ink: LauncherSearchCompletionInk?) {
+        completionView.ink = ink
+        layoutCompletion()
+    }
+
+    private var showsResultIcon: Bool {
+        searchMetrics.resultIconSize > 0
+            && selectedResult?.icon != nil
+            && LauncherSearchFieldAccessoryPolicy.hasVisibleQuery(stringValue)
     }
 
     /// Shows a scope token after the magnifier, or removes it. The magnifier stays put.
@@ -702,6 +1094,8 @@ final class LauncherNativeSearchField: NSSearchField {
         (cell as? LauncherNativeSearchFieldCell)?.leadingAccessoryWidth = searchGeometry.leadingAccessoryWidth
         needsLayout = true
         needsDisplay = true
+        accessoryInkView.needsDisplay = true
+        inkCeilingView.accessories.needsDisplay = true
     }
 
     func setInlineSuggestion(
@@ -724,16 +1118,54 @@ final class LauncherNativeSearchField: NSSearchField {
     }
 
     private func updateCenteredPlaceholderVisibility() {
-        centeredPlaceholderView.isHidden = !stringValue.isEmpty
+        let isEmpty = stringValue.isEmpty
+        centeredPlaceholderView.isHidden = !isEmpty
             || centeredPlaceholderAttributedString == nil
+        // NSSearchFieldCell shows its clear button only while the field has text. The
+        // selected result's icon takes its place.
+        let showsResultIcon = showsResultIcon
+        (cell as? LauncherNativeSearchFieldCell)?.showsResultIcon = showsResultIcon
+        accessoryInkView.showsCancelButton = !isEmpty && !showsResultIcon
+        syncInkCeiling()
     }
+
+    /// `field` blends everything the field draws, including the typed query and caret.
+    /// `accessories` blends only the placeholder, magnifier, and clear button; it is not
+    /// applied again inside a blended field. `accessoryCeiling` caps the blended placeholder,
+    /// magnifier, and clear button at that color, channel by channel; `nil` leaves them
+    /// uncapped.
+    func setInkBlend(
+        field: LauncherInkBlend?,
+        accessories: LauncherInkBlend?,
+        accessoryCeiling: NSColor? = nil
+    ) {
+        LauncherInkBlend.apply(field, to: self)
+        let accessoryBlend = field == nil ? accessories : nil
+        LauncherInkBlend.apply(accessoryBlend, to: centeredPlaceholderView)
+        LauncherInkBlend.apply(accessoryBlend, to: accessoryInkView)
+        accessoryInkCeiling = accessoryCeiling
+        syncInkCeiling()
+    }
+
+    var placeholderInkBlend: LauncherInkBlend? { LauncherInkBlend.applied(to: centeredPlaceholderView) }
+    var accessoryInkBlend: LauncherInkBlend? { LauncherInkBlend.applied(to: accessoryInkView) }
+    /// The magnifier and clear button as drawn; the button cells themselves draw nothing.
+    var accessoryInkLayerView: NSView { accessoryInkView }
+    /// The darkened copy of the placeholder, magnifier, and clear button above the field.
+    var accessoryInkCeilingView: NSView { inkCeilingView }
+    var accessoryInkCeilingPlaceholder: NSAttributedString? {
+        inkCeilingView.placeholder.isHidden ? nil : inkCeilingView.placeholder.attributedString
+    }
+    var accessoryInkCeilingShowsCancelButton: Bool { inkCeilingView.accessories.showsCancelButton }
 
     override func layout() {
         super.layout()
+        accessoryInkView.frame = bounds
         // Placeholder and live query now use the same TextKit layout engine. Keeping their
         // outer rectangles identical removes the baseline difference between direct string
         // drawing and NSTextView rendering.
         centeredPlaceholderView.frame = searchTextBounds
+        syncInkCeiling()
         if !scopeTokenView.isHidden {
             scopeTokenView.frame = backingAlignedRect(
                 searchGeometry.leadingAccessoryRect(height: LauncherSearchScopeTokenView.height),
@@ -741,7 +1173,157 @@ final class LauncherNativeSearchField: NSSearchField {
             )
         }
         layoutInlineSuggestion()
+        layoutResultIcon()
+        layoutCompletion()
     }
+
+    private func layoutResultIcon() {
+        let icon = showsResultIcon ? selectedResult?.icon : nil
+        resultIconView.image = icon
+        // Not pixel-aligned: the artwork is resampled to this size anyway, and rounding a
+        // 32.5-point side would shrink it or move its center.
+        resultIconView.iconRect = icon == nil ? .zero : searchGeometry.resultIconRect ?? .zero
+        resultIconView.isHidden = icon == nil || isHidden
+    }
+
+    private func layoutCompletion() {
+        completionView.frame = bounds
+        completionView.layout = completionLayout()
+        completionView.isHidden = completionView.layout == nil
+        updateInsertionPointForCompletion()
+    }
+
+    /// Spotlight shows no caret beside its completion. The field editor draws its caret with
+    /// an `NSTextInsertionIndicator` placed in this field, which ignores a clear insertion
+    /// point color, so the caret is hidden through the indicator's display mode while the
+    /// completion shows. Without an indicator the caret simply stays visible.
+    private var hiddenInsertionIndicators: [NSTextInsertionIndicator] = []
+
+    private func updateInsertionPointForCompletion() {
+        guard !completionView.isHidden, currentEditor() != nil else {
+            restoreInsertionIndicators()
+            return
+        }
+        for indicator in insertionIndicators(in: self) where indicator.displayMode != .hidden {
+            indicator.displayMode = .hidden
+            if !hiddenInsertionIndicators.contains(where: { $0 === indicator }) {
+                hiddenInsertionIndicators.append(indicator)
+            }
+        }
+    }
+
+    private func restoreInsertionIndicators() {
+        for indicator in hiddenInsertionIndicators where indicator.displayMode == .hidden {
+            indicator.displayMode = .automatic
+        }
+        hiddenInsertionIndicators.removeAll()
+    }
+
+    private func insertionIndicators(in view: NSView) -> [NSTextInsertionIndicator] {
+        view.subviews.flatMap { subview -> [NSTextInsertionIndicator] in
+            if let indicator = subview as? NSTextInsertionIndicator { return [indicator] }
+            return insertionIndicators(in: subview)
+        }
+    }
+
+    var hidesInsertionPointForCompletion: Bool {
+        let indicators = insertionIndicators(in: self)
+        return !indicators.isEmpty && indicators.allSatisfy { $0.displayMode == .hidden }
+    }
+
+    /// The caret comes back before the window's shared field editor moves to another field.
+    override func textDidEndEditing(_ notification: Notification) {
+        restoreInsertionIndicators()
+        super.textDidEndEditing(notification)
+    }
+
+    private var editorAllowsCompletion: Bool {
+        guard let editor = currentEditor() as? NSTextView else { return true }
+        return LauncherSearchFieldAccessoryPolicy.editorAllowsCompletion(
+            hasMarkedText: editor.hasMarkedText(),
+            selection: editor.selectedRange(),
+            length: editor.string.utf16.count
+        )
+    }
+
+    private func completionLayout() -> LauncherSearchCompletionView.Layout? {
+        guard let selectedResult, completionView.ink != nil,
+              searchMetrics.completionHighlightHeight > 0,
+              let text = LauncherSearchFieldAccessoryPolicy.completionText(
+                  title: selectedResult.title,
+                  kind: selectedResult.kind,
+                  query: stringValue
+              ),
+              editorAllowsCompletion
+        else { return nil }
+        let textBounds = searchTextBounds
+        let caretX = queryEndX(in: textBounds)
+        // The highlight stops where the query's own rectangle does, short of the icon, and
+        // the letters truncate inside it.
+        let padding = searchMetrics.completionHighlightTrailingPadding
+        let maximumTextWidth = textBounds.maxX - padding - caretX
+        guard maximumTextWidth >= 24 else { return nil }
+        let font = searchMetrics.font
+        let textWidth = min(
+            maximumTextWidth,
+            CGFloat(CTLineGetTypographicBounds(
+                LauncherSearchCompletionView.line(text, font: font, color: .black, maximumWidth: maximumTextWidth),
+                nil, nil, nil
+            ))
+        )
+        // Spotlight's highlight starts on the caret's pixel and ends a fixed padding after
+        // the last letter's advance.
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let minX = ceil(caretX * scale) / scale
+        let maxX = min(textBounds.maxX, ceil((caretX + textWidth + padding) * scale) / scale)
+        let band = searchGeometry.completionHighlightBand
+        let highlight = backingAlignedRect(
+            NSRect(x: minX, y: band.minY, width: maxX - minX, height: band.height),
+            options: .alignAllEdgesNearest
+        )
+        return LauncherSearchCompletionView.Layout(
+            text: text,
+            font: font,
+            origin: NSPoint(x: caretX, y: queryBaselineY(in: textBounds)),
+            maximumTextWidth: maximumTextWidth,
+            highlight: highlight,
+            cornerRadius: searchMetrics.completionHighlightCornerRadius
+        )
+    }
+
+    /// The typed query's baseline: from the live field editor, or where TextKit sets it in
+    /// the query's rectangle when nothing is being edited.
+    private func queryBaselineY(in textBounds: NSRect) -> CGFloat {
+        if let editor = currentEditor() as? NSTextView,
+           let layoutManager = editor.layoutManager,
+           let textContainer = editor.textContainer,
+           layoutManager.numberOfGlyphs > 0 {
+            layoutManager.ensureLayout(for: textContainer)
+            let fragment = layoutManager.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+            let baseline = editor.textContainerOrigin.y + fragment.minY + layoutManager.location(forGlyphAt: 0).y
+            return convert(NSPoint(x: 0, y: baseline), from: editor).y
+        }
+        let storage = NSTextStorage(string: "X", attributes: [.font: searchMetrics.font])
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: textBounds.size)
+        container.lineFragmentPadding = 0
+        storage.addLayoutManager(layoutManager)
+        layoutManager.addTextContainer(container)
+        layoutManager.ensureLayout(for: container)
+        let fragment = layoutManager.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        return textBounds.minY + fragment.minY + layoutManager.location(forGlyphAt: 0).y
+    }
+
+    /// The completion as drawn, or `nil` while it is hidden.
+    var completionText: String? { completionView.isHidden ? nil : completionView.layout?.text }
+    var completionHighlightFrame: NSRect? { completionView.isHidden ? nil : completionView.layout?.highlight }
+    var completionTextOrigin: NSPoint? { completionView.isHidden ? nil : completionView.layout?.origin }
+    var completionLayerView: NSView { completionView }
+    /// The selected result's icon as drawn, or `nil` while the clear button shows instead.
+    var resultIconFrame: NSRect? { resultIconView.isHidden ? nil : resultIconView.iconRect }
+    var resultIcon: NSImage? { resultIconView.isHidden ? nil : resultIconView.image }
+    var resultIconLayerView: NSView { resultIconView }
+    var showsClearButton: Bool { accessoryInkView.showsCancelButton }
 
     private func layoutInlineSuggestion() {
         guard let inlineSuggestionText, !inlineSuggestionText.isEmpty else {
@@ -794,9 +1376,9 @@ final class LauncherNativeSearchField: NSSearchField {
             }
         }
 
-        let queryWidth = ceil((stringValue as NSString).size(
+        let queryWidth = (stringValue as NSString).size(
             withAttributes: [.font: searchMetrics.font]
-        ).width)
+        ).width
         return min(textBounds.maxX, textBounds.minX + queryWidth)
     }
 
@@ -993,6 +1575,7 @@ enum LauncherNativeSearchFieldStyle {
             cell.cancelButtonCell?.highlightsBy = []
             cell.cancelButtonCell?.showsStateBy = []
         }
+        (searchField as? LauncherNativeSearchField)?.installAccessoryImages()
         searchField.cell?.lineBreakMode = .byTruncatingTail
         searchField.setAccessibilityRole(.textField)
         searchField.setAccessibilitySubrole(.searchField)
@@ -1304,6 +1887,7 @@ final class ResultRowView: NSTableCellView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let shortcutLabel = NSTextField(labelWithString: "")
+    private var tabHint: LauncherTabHintView?
     private let textGroupGuide = NSLayoutGuide()
     private var iconLeadingConstraint: NSLayoutConstraint!
     private var iconWidthConstraint: NSLayoutConstraint!
@@ -1323,6 +1907,14 @@ final class ResultRowView: NSTableCellView {
     private var subtitleToShortcutConstraint: NSLayoutConstraint!
     private var titleToEdgeConstraint: NSLayoutConstraint!
     private var subtitleToEdgeConstraint: NSLayoutConstraint!
+    private var titleToTabHintConstraint: NSLayoutConstraint?
+    private var subtitleToTabHintConstraint: NSLayoutConstraint?
+    /// What ends the row: the Tab hint, the numeric shortcut, or nothing.
+    private enum TrailingContent { case tabHint, shortcut, edge }
+    private var trailingContent: TrailingContent?
+    private var reservesShortcutColumn = false
+    /// The hint this row shows while selected, or `nil` when Tab does nothing here.
+    private var tabHintPhrase: String?
     private var selected = false
     private var selectionColor = NSColor.controlAccentColor
     private var selectedTextColor = NSColor.alternateSelectedControlTextColor
@@ -1447,6 +2039,26 @@ final class ResultRowView: NSTableCellView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    private func installedTabHint() -> LauncherTabHintView {
+        if let tabHint { return tabHint }
+        let hint = LauncherTabHintView()
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        hint.isHidden = true
+        addSubview(hint)
+        titleToTabHintConstraint = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: hint.leadingAnchor, constant: -12)
+        subtitleToTabHintConstraint = subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: hint.leadingAnchor, constant: -12)
+        NSLayoutConstraint.activate([
+            hint.trailingAnchor.constraint(
+                equalTo: trailingAnchor,
+                constant: -(LauncherLiquidGlassMetrics.tabHintTrailingInset
+                    - LauncherLiquidGlassMetrics.resultSelectionHorizontalInset)
+            ),
+            hint.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        tabHint = hint
+        return hint
+    }
 
     /// Every Minimal result icon shares one box. Separate canvases made Settings tiles,
     /// app icons, and SF Symbols look like different sizes in the same list.
@@ -1621,6 +2233,69 @@ final class ResultRowView: NSTableCellView {
         return image
     }
 
+    static func displayedIcon(_ icon: NSImage, for entry: SearchEntry, theme: LauncherThemeDescriptor) -> NSImage {
+        let usesMinimalLayout = theme.design == .minimal
+        let usesLiquidGlassLayout = theme.design == .liquidGlass
+        let isNoResults = entry.iconKey == "status:no-results"
+        let usesCompactStatusIcon = isNoResults
+            || (usesLiquidGlassLayout && entry.kind == .status)
+        let templatePointSize: CGFloat = if usesCompactStatusIcon {
+            Self.statusIconSize
+        } else if usesMinimalLayout {
+            LauncherMinimalMetrics.resultTemplatePointSize
+        } else if usesLiquidGlassLayout {
+            Self.liquidOpticalIconSize(for: entry.kind)
+        } else {
+            27
+        }
+        let templateWeight: NSFont.Weight = if entry.kind == .clipboard || entry.kind == .action {
+            .medium
+        } else {
+            .regular
+        }
+        let usesNativeArtwork = entry.kind == .application
+            || entry.kind == .systemSetting
+            || entry.kind == .file
+        let configuredIcon = icon.isTemplate && !usesNativeArtwork
+            ? (icon.withSymbolConfiguration(.init(
+                pointSize: templatePointSize,
+                weight: templateWeight
+            )) ?? icon)
+            : icon
+        let usesSharedSymbolPlate = configuredIcon.isTemplate
+            && !usesCompactStatusIcon
+            && (usesMinimalLayout || usesLiquidGlassLayout)
+        return if usesCompactStatusIcon {
+            Self.normalizedIcon(
+                configuredIcon,
+                canvasSize: Self.statusIconSize,
+                opticalSize: Self.statusIconSize
+            )
+        } else if usesSharedSymbolPlate {
+            Self.tiledSymbol(
+                configuredIcon,
+                canvasSize: usesLiquidGlassLayout
+                    ? Self.liquidIconSize(for: entry.kind)
+                    : Self.minimalIconCanvasSize(for: entry.kind),
+                tileSize: usesLiquidGlassLayout
+                    ? LauncherLiquidGlassMetrics.resultIconSize
+                    : LauncherMinimalMetrics.resultIconBody,
+                glyphSize: usesLiquidGlassLayout
+                    ? LauncherLiquidGlassMetrics.resultSymbolGlyphSize
+                    : LauncherMinimalMetrics.resultSymbolGlyphSize,
+                isDark: theme.isDark
+            )
+        } else if usesMinimalLayout {
+            Self.normalizedIcon(
+                configuredIcon,
+                canvasSize: Self.minimalIconCanvasSize(for: entry.kind),
+                opticalSize: Self.minimalOpticalIconSize(for: entry.kind)
+            )
+        } else {
+            configuredIcon
+        }
+    }
+
     func configure(
         result: RankedResult,
         icon: NSImage,
@@ -1633,67 +2308,12 @@ final class ResultRowView: NSTableCellView {
     ) {
         let usesMinimalLayout = theme.design == .minimal
         let usesLiquidGlassLayout = theme.design == .liquidGlass
-        let isNoResults = result.entry.iconKey == "status:no-results"
-        let usesCompactStatusIcon = isNoResults
+        let usesCompactStatusIcon = result.entry.iconKey == "status:no-results"
             || (usesLiquidGlassLayout && result.entry.kind == .status)
-        let templatePointSize: CGFloat = if usesCompactStatusIcon {
-            Self.statusIconSize
-        } else if usesMinimalLayout {
-            LauncherMinimalMetrics.resultTemplatePointSize
-        } else if usesLiquidGlassLayout {
-            Self.liquidOpticalIconSize(for: result.entry.kind)
-        } else {
-            27
-        }
-        let templateWeight: NSFont.Weight = if result.entry.kind == .clipboard || result.entry.kind == .action {
-            .medium
-        } else {
-            .regular
-        }
-        let usesNativeArtwork = result.entry.kind == .application
-            || result.entry.kind == .systemSetting
-            || result.entry.kind == .file
-        let configuredIcon = icon.isTemplate && !usesNativeArtwork
-            ? (icon.withSymbolConfiguration(.init(
-                pointSize: templatePointSize,
-                weight: templateWeight
-            )) ?? icon)
-            : icon
-        let usesSharedSymbolPlate = configuredIcon.isTemplate
-            && !usesCompactStatusIcon
-            && (usesMinimalLayout || usesLiquidGlassLayout)
         resultIcon.symbolConfiguration = nil
         resultIcon.contentTintColor = nil
-        resultIcon.image = if usesCompactStatusIcon {
-            Self.normalizedIcon(
-                configuredIcon,
-                canvasSize: Self.statusIconSize,
-                opticalSize: Self.statusIconSize
-            )
-        } else if usesSharedSymbolPlate {
-            Self.tiledSymbol(
-                configuredIcon,
-                canvasSize: usesLiquidGlassLayout
-                    ? Self.liquidIconSize(for: result.entry.kind)
-                    : Self.minimalIconCanvasSize(for: result.entry.kind),
-                tileSize: usesLiquidGlassLayout
-                    ? LauncherLiquidGlassMetrics.resultIconSize
-                    : LauncherMinimalMetrics.resultIconBody,
-                glyphSize: usesLiquidGlassLayout
-                    ? LauncherLiquidGlassMetrics.resultSymbolGlyphSize
-                    : LauncherMinimalMetrics.resultSymbolGlyphSize,
-                isDark: theme.isDark
-            )
-        } else if usesMinimalLayout {
-            Self.normalizedIcon(
-                configuredIcon,
-                canvasSize: Self.minimalIconCanvasSize(for: result.entry.kind),
-                opticalSize: Self.minimalOpticalIconSize(for: result.entry.kind)
-            )
-        } else {
-            configuredIcon
-        }
-        titleLabel.stringValue = result.entry.title
+        resultIcon.image = Self.displayedIcon(icon, for: result.entry, theme: theme)
+        titleLabel.stringValue = theme.displayedTitle(for: result.entry)
         subtitleLabel.stringValue = confirmation
             ? "Press Return again to confirm"
             : result.entry.subtitle
@@ -1710,7 +2330,13 @@ final class ResultRowView: NSTableCellView {
             forRow: shortcutSlot ?? row,
             visibleResultCount: theme.visibleResultCount
         )
-        let reservesShortcutColumn = theme.showsShortcuts && result.entry.kind != .status
+        reservesShortcutColumn = theme.showsShortcuts && result.entry.kind != .status
+        tabHintPhrase = theme.showsTabHint ? LauncherTabHint.phrase(for: result.entry) : nil
+        if let tabHintPhrase {
+            let hint = installedTabHint()
+            hint.phrase = tabHintPhrase
+            hint.apply(theme.tabHintInk)
+        }
         subtitleLabel.isHidden = !showsSubtitle
         shortcutLabel.isHidden = !reservesShortcutColumn
         titleTopConstraint.isActive = false
@@ -1789,6 +2415,7 @@ final class ResultRowView: NSTableCellView {
         layer?.cornerRadius = theme.resultSelectionCornerRadius
         layer?.borderWidth = 0
         layer?.borderColor = nil
+        trailingContent = nil
         setSelected(selected)
         setAccessibilityLabel(result.entry.title)
         setAccessibilityHelp(subtitleLabel.stringValue)
@@ -1798,12 +2425,40 @@ final class ResultRowView: NSTableCellView {
         shortcutLabel.stringValue = text ?? ""
     }
 
+    var tabHintView: LauncherTabHintView? { tabHint }
+    var isShowingTabHint: Bool { tabHint?.isHidden == false }
+
     var isShowingSettingsBadge: Bool { !settingsBadge.isHidden }
 
     func setSelected(_ selected: Bool) {
         self.selected = selected
+        updateTrailingContent()
         updateSelectionBackground()
         updateColors()
+    }
+
+    private func updateTrailingContent() {
+        let next: TrailingContent = if selected, tabHintPhrase != nil {
+            .tabHint
+        } else if reservesShortcutColumn {
+            .shortcut
+        } else {
+            .edge
+        }
+        guard next != trailingContent else { return }
+        trailingContent = next
+        tabHint?.isHidden = next != .tabHint
+        shortcutLabel.isHidden = next != .shortcut
+        titleToTabHintConstraint?.isActive = next == .tabHint
+        subtitleToTabHintConstraint?.isActive = next == .tabHint
+        titleToShortcutConstraint.isActive = next == .shortcut
+        subtitleToShortcutConstraint.isActive = next == .shortcut
+        titleToEdgeConstraint.isActive = next == .edge
+        subtitleToEdgeConstraint.isActive = next == .edge
+        setAccessibilityHelp(LauncherTabHint.accessibilityHelp(
+            subtitle: subtitleLabel.stringValue,
+            phrase: next == .tabHint ? tabHintPhrase : nil
+        ))
     }
 
     private func updateSelectionBackground() {
@@ -1983,6 +2638,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private var cachedExpansionAnimationDuration: TimeInterval = 0
     /// Used so a new query can pin the table to the top without wiping the user's scroll
     /// offset on every result delivery for the same query.
+    private var searchFieldIconMemo: (source: NSImage, kind: SearchKind, isDark: Bool, image: NSImage)?
     private var lastAppliedQuery: String?
     /// True while Window Server is tracking a chrome-initiated `performDrag(with:)`.
     /// AppKit may swallow the matching mouse-up, so monitors and a button-state poll
@@ -2227,6 +2883,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         inlineSuggestion = nil
         updateInlineSuggestionPresentation()
         updateModeChrome()
+        updateSearchFieldResult()
         focusSearchField()
     }
 
@@ -2470,6 +3127,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
                 scrollSelectedRowVisible()
             }
         }
+        updateSearchFieldResult()
         updateHeight()
         if needsPresentationIconRefresh, !results.isEmpty {
             needsPresentationIconRefresh = false
@@ -2581,6 +3239,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         confirmationEntryID = nil
         refreshSelectionAppearance()
         updateHeaderSeparatorVisibility()
+        updateSearchFieldResult()
         onSelectionChanged?()
     }
 
@@ -2626,12 +3285,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private func selectedModeResult() -> RankedResult? {
         guard results.indices.contains(tableView.selectedRow) else { return nil }
         let selected = results[tableView.selectedRow]
-        switch selected.entry.target {
-        case .clipboardCommand:
-            return selected
-        case .application, .setting, .action, .file, .calculator, .clipboardItem, .webSearch, .none:
-            return nil
-        }
+        return LauncherModeController.modeEnteredByTab(on: selected.entry) == nil ? nil : selected
     }
 
     /// An empty Files or Clipboard field has nothing left to delete. Backspace returns to
@@ -2955,6 +3609,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private func applyAdditiveInk() {
         LauncherAdditiveInk.apply(theme.usesAdditiveInk, to: nativeSearchField)
         LauncherAdditiveInk.apply(theme.usesAdditiveInk, to: headerSeparator)
+        nativeSearchField.setCompletionInk(theme.searchCompletionInk)
+        updateSearchFieldResult()
     }
 
     private func updateModeChrome() {
@@ -2987,6 +3643,38 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
                 )
             )
         }
+    }
+
+    /// The search field shows the selected row's icon and completes its title. The table's
+    /// selection stays the only selection; the field follows it.
+    private func updateSearchFieldResult() {
+        let selected = results.indices.contains(tableView.selectedRow) ? results[tableView.selectedRow] : nil
+        let result = LauncherSearchFieldAccessoryPolicy.accessoryResult(
+            selected: selected,
+            showsAccessories: theme.showsSearchResultAccessories,
+            mode: currentMode,
+            showsInlineSuggestion: inlineSuggestion != nil
+        )
+        nativeSearchField.setSelectedResult(result.map { result in
+            LauncherSearchFieldResult(
+                title: theme.displayedTitle(for: result.entry),
+                kind: result.entry.kind,
+                icon: searchFieldIcon(for: result.entry)
+            )
+        })
+    }
+
+    /// The row's own image, so a symbol result shows the same plate. Arrow keys revisit the
+    /// same few results, so the last plate is reused rather than redrawn.
+    private func searchFieldIcon(for entry: SearchEntry) -> NSImage? {
+        guard let source = iconCache.searchFieldIcon(for: entry, context: iconContext) else { return nil }
+        if let memo = searchFieldIconMemo, memo.source === source, memo.kind == entry.kind,
+           memo.isDark == theme.isDark {
+            return memo.image
+        }
+        let image = ResultRowView.displayedIcon(source, for: entry, theme: theme)
+        searchFieldIconMemo = (source, entry.kind, theme.isDark, image)
+        return image
     }
 
     private func updateInlineSuggestionPresentation() {
@@ -3378,6 +4066,10 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     private func reloadVisibleIcon(for key: String) {
+        if results.indices.contains(tableView.selectedRow),
+           IconCache.searchFieldIconKey(for: results[tableView.selectedRow].entry) == key {
+            updateSearchFieldResult()
+        }
         let reloadsSettingsBadges = key == IconCache.systemSettingsBadgeIconKey
         let rows = IndexSet(results.indices.filter {
             results[$0].entry.iconKey == key

@@ -235,6 +235,53 @@ enum LauncherLiquidGlassMetrics {
     static let darkInkLift: CGFloat = 0.50
     static let darkQueryLift: CGFloat = 0.88
     static let darkRuleLift: CGFloat = 0.12
+    /// Spotlight shows the selected result's icon at the field's trailing end, in place of
+    /// the clear button. Its body measured 26 to 26.4 points against the same artwork drawn
+    /// in a 32-point icon at 25.6, so the icon is 32.5 points. It is centered 36 points
+    /// from the panel's right edge: 16 points inside the clear button's trailing edge.
+    static let resultSelectionHorizontalInset: CGFloat = 10
+    static let searchResultIconSize: CGFloat = 32.5
+    static let searchResultIconCenterInset: CGFloat = 16
+    /// Spotlight centers the trailing icon and the completion highlight 28 points below the
+    /// panel's top: half a point below the query's center, which rises a full point.
+    static let searchResultAccessoryVerticalOffset: CGFloat = 0.5
+    /// Spotlight's completion highlight is the 32-point line box with 8-point corners. It
+    /// starts on the caret's pixel and ends this far after the completion's last advance.
+    static let searchCompletionHighlightHeight: CGFloat = 32
+    static let searchCompletionHighlightCornerRadius: CGFloat = 8
+    static let searchCompletionHighlightTrailingPadding: CGFloat = 7.25
+    /// The highlight is a flat 38 per channel over the glass: added in Dark, subtracted in
+    /// Light, so it keeps the wallpaper's hue.
+    static let searchCompletionHighlightLift: CGFloat = 38.0 / 255
+    /// Light completion letters subtract 128 per channel from the highlight beneath them,
+    /// against the typed query's 179. Spotlight's Dark completion saturates to white over
+    /// its measured glass, so Dark uses the placeholder's lift, uncapped.
+    static let lightCompletionInkOpacity: CGFloat = 0.50
+    static let darkCompletionInkLift: CGFloat = darkInkLift
+
+    /// rounded up to a Retina pixel (27.5 points), 18 points tall with 5-point circular
+    /// corners, and starts 7.5 points after the phrase's advance.
+    static let tabHintFontSize: CGFloat = 10
+    static let tabHintKeycapLabel = "tab"
+    static let tabHintKeycapFontSize: CGFloat = 10.5
+    static let tabHintKeycapFontWeight = NSFont.Weight.semibold
+    static let tabHintKeycapHorizontalPadding: CGFloat = 5
+    static let tabHintKeycapHeight: CGFloat = 18
+    static let tabHintKeycapCornerRadius: CGFloat = 5
+    static let tabHintSpacing: CGFloat = 7.5
+    /// The keycap ends this far from the panel's right edge, 10 points inside the band, and
+    /// is centered on the band.
+    static let tabHintTrailingInset: CGFloat = 20
+    /// The phrase and the keycap's label share a baseline this far below the band's center.
+    static let tabHintBaselineOffset: CGFloat = 4
+    /// Over Spotlight's Dark band the phrase measured a flat 66 per channel brighter and the
+    /// keycap 35; its label is white.
+    static let darkTabHintTextLift: CGFloat = 66.0 / 255
+    static let darkTabHintKeycapLift: CGFloat = 35.0 / 255
+    /// Spotlight's Light hint was not captured. Light mirrors Dark: the phrase takes the
+    /// −128 secondary ink of the completion and chips, and the keycap subtracts 35.
+    static let lightTabHintTextOpacity: CGFloat = lightCompletionInkOpacity
+    static let lightTabHintKeycapOpacity: CGFloat = 35.0 / 255
 }
 
 /// Motion for the launcher's height change while a search is showing. Opening and closing
@@ -418,6 +465,26 @@ struct LauncherThemeDescriptor {
     /// Dark Liquid Glass ink is opaque neutral gray composited additively over the surface.
     var usesAdditiveInk: Bool { design == .liquidGlass && isDark }
 
+    /// Liquid Glass shows the selected result's icon and title completion in the search
+    /// field, as Spotlight does. Minimal keeps the plain field.
+    var showsSearchResultAccessories: Bool { design == .liquidGlass }
+
+    /// The completion highlight and letters draw inside the blended search field, so these
+    /// are lifts in Dark and subtractions in Light, like the query's own ink.
+    var searchCompletionInk: LauncherSearchCompletionInk? {
+        guard showsSearchResultAccessories else { return nil }
+        let highlight = LauncherLiquidGlassMetrics.searchCompletionHighlightLift
+        return isDark
+            ? LauncherSearchCompletionInk(
+                highlight: Self.additiveLift(highlight),
+                text: Self.additiveLift(LauncherLiquidGlassMetrics.darkCompletionInkLift)
+            )
+            : LauncherSearchCompletionInk(
+                highlight: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: highlight),
+                text: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: LauncherLiquidGlassMetrics.lightCompletionInkOpacity)
+            )
+    }
+
     /// Plus-lighter adds display (sRGB) components, so the lift is specified there.
     private static func additiveLift(_ amount: CGFloat) -> NSColor {
         NSColor(srgbRed: amount, green: amount, blue: amount, alpha: 1)
@@ -514,6 +581,66 @@ struct LauncherThemeDescriptor {
         guard displayedResultCount(for: resultCount) > 0 else { return (0, 0) }
         return (resultTopInset, resultBottomInset)
     }
+
+    var resultTitleColor: NSColor { .labelColor }
+
+    /// Liquid Glass names an application by its bundle's file name, “Avec.app”, as Spotlight
+    /// does, and the field's completion continues that name. Only the shown text changes:
+    /// search, ranking, usage, and VoiceOver keep the entry's own title.
+    var showsApplicationFileNames: Bool { design == .liquidGlass }
+
+    func displayedTitle(for entry: SearchEntry) -> String {
+        guard showsApplicationFileNames else { return entry.title }
+        return Self.applicationFileName(for: entry) ?? entry.title
+    }
+
+    /// The bundle's file name for an application titled by it, or `nil` for any other entry.
+    nonisolated static func applicationFileName(for entry: SearchEntry) -> String? {
+        guard entry.kind == .application, case .application(let path, _) = entry.target else { return nil }
+        let url = URL(fileURLWithPath: path)
+        guard url.pathExtension.caseInsensitiveCompare("app") == .orderedSame,
+              url.deletingPathExtension().lastPathComponent == entry.title else { return nil }
+        return url.lastPathComponent
+    }
+
+    /// Liquid Glass shows Spotlight's Tab hint on a selected row that Tab acts on.
+    var showsTabHint: Bool { design == .liquidGlass }
+
+    /// The hint draws only on the selected band. The neutral band takes Spotlight's lifted
+    /// phrase and keycap; Increase Contrast's accent band takes its selected text color for
+    /// the phrase and an inverted keycap, a solid plate with the accent as its label.
+    var tabHintInk: LauncherTabHintInk {
+        tabHintInk(selectionColor: selectionColor, recolorsContent: true)
+    }
+
+    /// A user-directed accent band takes the same hint ink as Increase Contrast's accent.
+    func tabHintInk(selectionColor: NSColor, recolorsContent: Bool) -> LauncherTabHintInk {
+        if recolorsContent {
+            return LauncherTabHintInk(
+                text: selectedTextColor, textBlend: nil,
+                keycapFill: selectedTextColor, keycapFillBlend: nil,
+                keycapLabel: selectionColor, keycapLabelBlend: nil
+            )
+        }
+        typealias Metrics = LauncherLiquidGlassMetrics
+        return isDark
+            ? LauncherTabHintInk(
+                text: Self.additiveLift(Metrics.darkTabHintTextLift), textBlend: .plusLighter,
+                keycapFill: Self.additiveLift(Metrics.darkTabHintKeycapLift), keycapFillBlend: .plusLighter,
+                keycapLabel: resultTitleColor, keycapLabelBlend: nil
+            )
+            : LauncherTabHintInk(
+                text: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: Metrics.lightTabHintTextOpacity),
+                textBlend: .plusDarker,
+                keycapFill: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: Metrics.lightTabHintKeycapOpacity),
+                keycapFillBlend: .plusDarker,
+                keycapLabel: resultTitleColor, keycapLabelBlend: nil
+            )
+    }
+
+
+
+
 
     func panelHeight(resultCount: Int) -> CGFloat {
         // The window grows in complete viewport rows so query changes do not leave an empty

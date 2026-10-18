@@ -73,6 +73,9 @@ public struct SearchSnapshot: Sendable {
     public let keywordPrefixIndex: [String: [Int]]
     public let keywordTrigramIndex: [String: [Int]]
     public let titleShortPrefixIndex: [String: [Int]]
+    /// Applications by their whole normalized and compact titles, so a query that continues
+    /// a name into its “.app” extension finds the application it names.
+    public let applicationNameIndex: [String: [Int]]
     public let runningIndices: [Int]
     public let localizedSortRanks: [Int]
 
@@ -85,6 +88,7 @@ public struct SearchSnapshot: Sendable {
         var keywordPrefixes: [String: [Int]] = [:]
         var keywordTrigrams: [String: [Int]] = [:]
         var titlePrefixes: [String: [Int]] = [:]
+        var applicationNames: [String: [Int]] = [:]
         var running: [Int] = []
         let localizedOrder = entries.indices.sorted { lhs, rhs in
             let order = entries[lhs].title.localizedStandardCompare(entries[rhs].title)
@@ -129,6 +133,14 @@ public struct SearchSnapshot: Sendable {
             if entry.normalizedTitle.count >= 2 {
                 titlePrefixes[String(entry.normalizedTitle.prefix(2)), default: []].append(index)
             }
+            if entry.kind == .application {
+                if !entry.normalizedTitle.isEmpty {
+                    applicationNames[entry.normalizedTitle, default: []].append(index)
+                }
+                if !entry.compactTitle.isEmpty, entry.compactTitle != entry.normalizedTitle {
+                    applicationNames[entry.compactTitle, default: []].append(index)
+                }
+            }
         }
         for key in titlePrefixes.keys {
             titlePrefixes[key]?.sort { localizedSortRanks[$0] < localizedSortRanks[$1] }
@@ -140,6 +152,7 @@ public struct SearchSnapshot: Sendable {
         self.keywordPrefixIndex = keywordPrefixes
         self.keywordTrigramIndex = keywordTrigrams
         self.titleShortPrefixIndex = titlePrefixes
+        self.applicationNameIndex = applicationNames
         self.runningIndices = running
         self.localizedSortRanks = localizedSortRanks
     }

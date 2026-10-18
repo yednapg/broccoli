@@ -49,12 +49,13 @@ public struct SearchEngine: Sendable {
             return Self.groupedByKind(best.map(\.result))
         }
 
-        let candidateIndices: any Sequence<Int>
+        let bundleNameMatches = Self.applicationsNamed(byBundleQuery: normalizedQuery, snapshot: snapshot)
+        var candidateIndices: any Sequence<Int>
         if queryTokens.count > 1 {
             let perToken = queryTokens
                 .map { candidates(for: $0, snapshot: snapshot) }
                 .sorted { $0.count < $1.count }
-            guard let first = perToken.first, !first.isEmpty else { return [] }
+            guard let first = perToken.first, !first.isEmpty || !bundleNameMatches.isEmpty else { return [] }
             var intersection = first
             for candidates in perToken.dropFirst() where !intersection.isEmpty {
                 intersection.formIntersection(candidates)
@@ -117,6 +118,9 @@ public struct SearchEngine: Sendable {
         } else {
             candidateIndices = snapshot.entries.indices
         }
+        if !bundleNameMatches.isEmpty {
+            candidateIndices = Set(candidateIndices).union(bundleNameMatches)
+        }
 
         // One character says little about which word the user means, so what they actually
         // choose leads: every previously selected match ranks ahead of unselected ones,
@@ -131,7 +135,8 @@ public struct SearchEngine: Sendable {
                 query: normalizedQuery,
                 compactQuery: compactQuery,
                 queryTokens: queryTokens,
-                entry: entry
+                entry: entry,
+                spellsBundleName: bundleNameMatches.contains(index)
             ) else { continue }
             let runningBonus = entry.isRunning ? 20 : 0
             let adaptive = usage[entry.id].map {
@@ -187,11 +192,12 @@ public struct SearchEngine: Sendable {
         query: String,
         compactQuery: String,
         queryTokens: [String],
-        entry: SearchEntry
+        entry: SearchEntry,
+        spellsBundleName: Bool
     ) -> Match? {
         func titleMatch(_ score: Int) -> Match { Match(score: score, matchesTitle: true) }
         func keywordMatch(_ score: Int) -> Match { Match(score: score, matchesTitle: false) }
-        if entry.normalizedTitle == query { return titleMatch(1_000) }
+        if entry.normalizedTitle == query || spellsBundleName { return titleMatch(1_000) }
         if !compactQuery.isEmpty, entry.compactTitle == compactQuery { return titleMatch(1_000) }
         if entry.normalizedTitle.hasPrefix(query) { return titleMatch(800) }
         if !compactQuery.isEmpty, entry.compactTitle.hasPrefix(compactQuery) { return titleMatch(800) }
@@ -318,6 +324,22 @@ public struct SearchEngine: Sendable {
     /// Enough to offer the pane the query names, without filling the launcher with
     /// every other System Settings topic that shares a word.
     private static let maximumSettingsResults = 3
+
+    /// Applications whose bundle file name the query spells past the name, as Spotlight
+    /// matches it: “avec.”, “avec.a”, “avec.ap”, and “avec.app” name Avec as plainly as
+    /// “avec” does. The launcher shows that file name and completes toward it, so no step
+    /// of typing it out may lose the result.
+    private static func applicationsNamed(byBundleQuery query: String, snapshot: SearchSnapshot) -> [Int] {
+        guard let name = SearchNormalizer.applicationBundleName(in: query) else { return [] }
+        var matches = snapshot.applicationNameIndex[name] ?? []
+        let compactName = SearchNormalizer.compact(name)
+        if compactName != name {
+            for index in snapshot.applicationNameIndex[compactName] ?? [] where !matches.contains(index) {
+                matches.append(index)
+            }
+        }
+        return matches
+    }
 
     private static func hasWordPrefix(_ entry: SearchEntry, _ query: String) -> Bool {
         entry.normalizedTitle.hasPrefix(query) || entry.tokens.contains { $0.hasPrefix(query) }
