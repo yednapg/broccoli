@@ -239,6 +239,11 @@ enum LauncherLiquidGlassMetrics {
     /// the clear button. Its body measured 26 to 26.4 points against the same artwork drawn
     /// in a 32-point icon at 25.6, so the icon is 32.5 points. It is centered 36 points
     /// from the panel's right edge: 16 points inside the clear button's trailing edge.
+    static let resultSelectionVerticalInset: CGFloat = 0
+    static let resultSelectionCornerRadius: CGFloat = 18
+    static let resultSelectionCornerCurve: CALayerCornerCurve = .circular
+    static let darkSelectionLift: CGFloat = 35.0 / 255
+    static let darkResultTitleColor = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
     static let resultSelectionHorizontalInset: CGFloat = 10
     static let searchResultIconSize: CGFloat = 32.5
     static let searchResultIconCenterInset: CGFloat = 16
@@ -595,7 +600,7 @@ struct LauncherThemeDescriptor {
     var resultSelectionCornerRadius: CGFloat {
         switch design {
         case .minimal: 0
-        case .liquidGlass: 12
+        case .liquidGlass: LauncherLiquidGlassMetrics.resultSelectionCornerRadius
         }
     }
 
@@ -608,7 +613,9 @@ struct LauncherThemeDescriptor {
         return (resultTopInset, resultBottomInset)
     }
 
-    var resultTitleColor: NSColor { .labelColor }
+    var resultTitleColor: NSColor {
+        design == .liquidGlass && isDark ? LauncherLiquidGlassMetrics.darkResultTitleColor : .labelColor
+    }
 
     /// Liquid Glass names an application by its bundle's file name, “Avec.app”, as Spotlight
     /// does, and the field's completion continues that name. Only the shown text changes:
@@ -636,7 +643,7 @@ struct LauncherThemeDescriptor {
     /// phrase and keycap; Increase Contrast's accent band takes its selected text color for
     /// the phrase and an inverted keycap, a solid plate with the accent as its label.
     var tabHintInk: LauncherTabHintInk {
-        tabHintInk(selectionColor: selectionColor, recolorsContent: true)
+        tabHintInk(selectionColor: selectionColor, recolorsContent: selectionRecolorsContent)
     }
 
     /// A user-directed accent band takes the same hint ink as Increase Contrast's accent.
@@ -667,6 +674,17 @@ struct LauncherThemeDescriptor {
 
 
 
+
+    var resultSelectionVerticalInset: CGFloat {
+        switch design {
+        case .minimal: 0
+        case .liquidGlass: LauncherLiquidGlassMetrics.resultSelectionVerticalInset
+        }
+    }
+
+    var selectionBandInkBlend: LauncherInkBlend? {
+        design == .liquidGlass && isDark && !environment.increasesContrast ? .plusLighter : nil
+    }
 
     var selectionRecolorsContent: Bool { design == .minimal || environment.increasesContrast }
 
@@ -821,7 +839,11 @@ final class LauncherThemeController {
                 surface: .glass,
                 appearance: appearance,
                 backgroundColor: dark ? NSColor(calibratedWhite: 0.035, alpha: 0.99) : NSColor(calibratedWhite: 0.99, alpha: 0.99),
-                selectionColor: .controlAccentColor,
+                selectionColor: contrast ? .controlAccentColor : (dark
+                    ? NSColor(srgbRed: LauncherLiquidGlassMetrics.darkSelectionLift,
+                              green: LauncherLiquidGlassMetrics.darkSelectionLift,
+                              blue: LauncherLiquidGlassMetrics.darkSelectionLift, alpha: 1)
+                    : NSColor(white: 0, alpha: LauncherLiquidGlassMetrics.lightSelectionOpacity)),
                 selectedTextColor: .alternateSelectedControlTextColor,
                 selectedShortcutTextColor: .alternateSelectedControlTextColor,
                 // Glass supplies the backdrop; the floating panel also needs a native window
