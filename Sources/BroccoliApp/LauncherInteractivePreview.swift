@@ -29,8 +29,9 @@ struct LauncherInteractivePreview: View {
         let configuration = renderer.interactiveConfiguration(for: preferences)
         let nativeSize = NSSize(
             width: configuration.descriptor.width,
-            height: configuration.descriptor.panelHeight(
-                resultCount: configuration.fixture.results.count
+            height: LauncherPreviewContentView.nativeHeight(
+                descriptor: configuration.descriptor,
+                fixture: configuration.fixture
             )
         )
 

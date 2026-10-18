@@ -11,7 +11,26 @@ private enum SearchFieldCommand {
     case reveal
     case preferences
     case executeIndex(Int)
+    case cancel
+    case cycleCategory(forward: Bool)
     case dismiss
+}
+
+/// Control-Tab and Control-Shift-Tab step through the category chips. Tab already enters
+/// the highlighted mode, and Command with a digit runs a visible row.
+enum LauncherCategoryShortcut {
+    static let tabKeyCode: UInt16 = 48
+
+    /// `true` to step forward, `false` back, or `nil` when the event is not the shortcut.
+    static func direction(for event: NSEvent) -> Bool? {
+        guard event.type == .keyDown, event.keyCode == tabKeyCode else { return nil }
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        switch flags {
+        case .control: return true
+        case [.control, .shift]: return false
+        default: return nil
+        }
+    }
 }
 
 enum LauncherNumericShortcut {
@@ -1792,6 +1811,10 @@ private final class LauncherPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if let forward = LauncherCategoryShortcut.direction(for: event) {
+            onCommand?(.cycleCategory(forward: forward))
+            return
+        }
         if event.type == .leftMouseDown, onPotentialMove?(event) == true {
             return
         }
@@ -1826,6 +1849,10 @@ private final class LauncherPanel: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let forward = LauncherCategoryShortcut.direction(for: event) {
+            onCommand?(.cycleCategory(forward: forward))
+            return true
+        }
         if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "," {
             onCommand?(.preferences)
             return true
@@ -2583,6 +2610,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     // stays passive to avoid AppKit's transient rectangular click-response lens.
     private let liquidGlassSurface = LauncherLiquidGlassSurfaceView(interactive: true)
     private let headerSeparator = LauncherHeaderSeparatorView()
+    private let categoryBar = LauncherCategoryChipBar()
     private let tableView = NSTableView()
     private let scrollView = LauncherResultsScrollView()
     private let preparedResultRows: [ResultRowView]
@@ -2605,6 +2633,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         }
     }
     private var retainedContentView: NSView?
+    private var categoryChips = LauncherCategoryChips.none
     private var results: [RankedResult] = []
     private var inlineSuggestion: RankedResult?
     private var confirmationEntryID: String?
@@ -2657,6 +2686,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     var onDidHide: (() -> Void)?
     var onDismiss: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onEscape: (() -> Void)?
+    var onCategorySelected: ((LauncherResultCategory) -> Void)?
+    var onCycleCategory: ((Bool) -> Void)?
     var onReveal: ((RankedResult) -> Void)?
     var onPreferences: (() -> Void)?
     var onSelectionChanged: (() -> Void)?
@@ -2691,6 +2723,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         cachedExpansionAnimationDuration = effectiveExpansionAnimationDuration
         configurePanel()
         configureContent()
+        categoryBar.onSelect = { [weak self] category in self?.onCategorySelected?(category) }
         iconCache.onIconLoaded = { [weak self] key in self?.reloadVisibleIcon(for: key) }
     }
 
@@ -2714,6 +2747,10 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     var isExpansionAnimationInFlight: Bool {
         resizeAnimation != nil || pendingExpansionTarget != nil
     }
+    var showsCategoryChips: Bool { theme.showsCategoryChips }
+    var displayedCategoryChips: LauncherCategoryChips { categoryChips }
+    var categoryChipBarView: LauncherCategoryChipBar { categoryBar }
+    var isCategoryRowVisible: Bool { !categoryBar.isHidden }
     var listedResultIDs: [String] { results.map(\.entry.id) }
     var selectedResultRow: Int { tableView.selectedRow }
     var resultsScrollOffset: CGFloat { scrollView.contentView.bounds.origin.y }
@@ -2931,6 +2968,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         holdsRowsForCollapse = false
         rowsHeldForClip = []
         results = []
+        categoryChips = .none
+        categoryBar.configure(categoryChips, theme: theme)
         lastAppliedQuery = nil
         inlineSuggestion = nil
         updateInlineSuggestionPresentation()
@@ -3048,7 +3087,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         if notify { onDismiss?() }
     }
 
-    func apply(_ results: [RankedResult], preservingSelection: Bool = false) {
+    func apply(_ results: [RankedResult], preservingSelection: Bool = false,
+               categoryChips: LauncherCategoryChips = .none) {
         // Search completions can arrive inside another AppKit animation context. All row,
         // glass, and window changes belong to one nonanimated update, including selection.
         NSAnimationContext.beginGrouping()
@@ -3089,7 +3129,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         let nextResults = suppressesEmptyMainResults ? [] : visibleResults
         let mountedResults = self.results + rowsHeldForClip
         let canClipRows = panel.isVisible && cachedExpansionAnimationDuration > 0
-        let retainsRows = canClipRows && !mountedResults.isEmpty && nextResults.isEmpty
+        let keepsEmptyCategory = theme.showsCategoryChips && currentMode == .main
+            && categoryChips.active != nil && !categoryChips.isEmpty
+        let retainsRows = canClipRows && !mountedResults.isEmpty && nextResults.isEmpty && !keepsEmptyCategory
         holdsRowsForCollapse = retainsRows
         if retainsRows, !rowsHeldForClip.isEmpty {
             // A full collapse clips every row that is already on screen, including surplus
@@ -3097,7 +3139,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             self.results = mountedResults
             rowsHeldForClip = []
         } else if !retainsRows {
-            rowsHeldForClip = canClipRows && nextResults.count < mountedResults.count
+            rowsHeldForClip = canClipRows && !keepsEmptyCategory && nextResults.count < mountedResults.count
                 ? Array(mountedResults.dropFirst(nextResults.count))
                 : []
         }
@@ -3108,6 +3150,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             updateLiquidPresentationState()
         } else {
             self.results = nextResults
+            self.categoryChips = theme.showsCategoryChips && currentMode == .main
+                && (!nextResults.isEmpty || keepsEmptyCategory) ? categoryChips : .none
+            categoryBar.configure(self.categoryChips, theme: theme)
             updateLiquidPresentationState()
             if !self.results.contains(where: { $0.entry.id == confirmationEntryID }) {
                 confirmationEntryID = nil
@@ -3274,7 +3319,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             guard canLeaveSubmode(with: textView) else { return false }
             handle(.dismiss)
         case #selector(NSResponder.cancelOperation(_:)):
-            handle(.dismiss)
+            handle(.cancel)
         default:
             return false
         }
@@ -3350,6 +3395,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         nativeSearchField.removeFromSuperview()
         liquidGlassSurface.removeFromSuperview()
         headerSeparator.removeFromSuperview()
+        categoryBar.removeFromSuperview()
         scrollView.removeFromSuperview()
         let content = NSView()
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -3458,12 +3504,16 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             self?.handle(movesUp ? .up : .down)
         }
         content.addSubview(scrollView)
+        categoryBar.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(categoryBar)
+        categoryBar.configure(categoryChips, theme: theme)
+        categoryBar.isHidden = !presentsCategoryRow
         let resultsChrome: NSView = scrollView
         let hasResults = presentsResultViewport
         let resultInsets = theme.resultVerticalInsets(resultCount: hasResults ? results.count : 0)
         let resultsTopConstraint = resultsChrome.topAnchor.constraint(
             equalTo: content.topAnchor,
-            constant: theme.searchHeight + resultInsets.top
+            constant: theme.resultsTopOffset(resultCount: hasResults ? results.count : 0, showsCategoryRow: presentsCategoryRow)
         )
         let resultsBottomConstraint = resultsChrome.bottomAnchor.constraint(
             equalTo: content.bottomAnchor,
@@ -3478,6 +3528,10 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             equalToConstant: theme.searchHeight - theme.searchControlVerticalInset * 2)
         searchHeightConstraint.identifier = "Broccoli.searchHeight"
         var constraints = [
+            categoryBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            categoryBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            categoryBar.topAnchor.constraint(equalTo: content.topAnchor, constant: theme.searchHeight),
+            categoryBar.heightAnchor.constraint(equalToConstant: LauncherLiquidGlassMetrics.categoryRowHeight),
             searchChrome.trailingAnchor.constraint(
                 equalTo: content.trailingAnchor,
                 constant: -theme.searchHorizontalInset
@@ -3584,6 +3638,10 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             refreshSelectionAppearance()
             onExecute?(results[row])
+        case .cancel:
+            if let onEscape { onEscape() } else { handle(.dismiss) }
+        case .cycleCategory(let forward):
+            onCycleCategory?(forward)
         case .dismiss:
             if let onCancel { onCancel() } else { dismiss() }
         }
@@ -3706,10 +3764,15 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         }
         if theme.design == .liquidGlass,
            currentMode == .main,
-           !presentsResultViewport {
+           !presentsResultViewport, !presentsCategoryRow {
             return theme.searchHeight
         }
-        return theme.panelHeight(resultCount: results.count)
+        return theme.panelHeight(resultCount: results.count, showsCategoryRow: presentsCategoryRow)
+    }
+
+    private var presentsCategoryRow: Bool {
+        guard theme.showsCategoryChips, !categoryChips.isEmpty else { return false }
+        return holdsRowsForCollapse || presentsResultViewport || categoryChips.active != nil
     }
 
     private var presentsResultViewport: Bool {
@@ -3802,7 +3865,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         // the line before the window has shrunk.
         let hasResults = holdsRowsForCollapse || presentsResultViewport
         let insets = theme.resultVerticalInsets(resultCount: hasResults ? results.count : 0)
-        resultsTopConstraint?.constant = theme.searchHeight + insets.top
+        resultsTopConstraint?.constant = theme.resultsTopOffset(
+            resultCount: hasResults ? results.count : 0, showsCategoryRow: presentsCategoryRow)
+        categoryBar.isHidden = !presentsCategoryRow
         resultsBottomConstraint?.constant = -insets.bottom
         if holdsRowsForCollapse {
             if resultsMotionHeightConstraint?.isActive == false, !scrollView.isHidden {
@@ -4014,6 +4079,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         guard clearResults || hadSurplus else { return }
         if clearResults {
             results = []
+            categoryChips = .none
+            categoryBar.configure(categoryChips, theme: theme)
             confirmationEntryID = nil
             tableView.reloadData()
         } else {
