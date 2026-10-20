@@ -936,7 +936,7 @@ final class IconCacheTests: XCTestCase {
         )
     }
 
-    func testLiquidRowsUseFiftyPointCanvasWithRequestedOpticalSizes() {
+    func testLiquidRowsUseSpotlightsIconCanvasWithRequestedOpticalSizes() {
         XCTAssertEqual(
             ResultRowView.liquidIconSize(for: .application),
             LauncherLiquidGlassMetrics.resultIconSize
@@ -969,7 +969,8 @@ final class IconCacheTests: XCTestCase {
             ResultRowView.liquidDrawingCanvasSize(for: .application),
             LauncherLiquidGlassMetrics.resultIconSize
         )
-        XCTAssertEqual(LauncherLiquidGlassMetrics.resultIconSize, 50)
+        // Spotlight's 36.5-point app-icon body comes from a 45-point canvas.
+        XCTAssertEqual(LauncherLiquidGlassMetrics.resultIconSize, 45)
         XCTAssertEqual(LauncherLiquidGlassMetrics.resultActionIconOpticalSize, 30)
         XCTAssertEqual(LauncherLiquidGlassMetrics.resultClipboardIconOpticalSize, 48)
     }
@@ -1118,17 +1119,17 @@ final class IconCacheTests: XCTestCase {
         let clipboardBitmap = try renderedMinimalIconBitmap(try XCTUnwrap(iconView.image))
         let clipboardBounds = try XCTUnwrap(nonTransparentBounds(in: clipboardBitmap))
 
-        XCTAssertEqual(actionFrame.size, NSSize(width: 50, height: 50))
-        XCTAssertEqual(clipboardFrame.size, NSSize(width: 50, height: 50))
+        XCTAssertEqual(actionFrame.size, NSSize(width: 45, height: 45))
+        XCTAssertEqual(clipboardFrame.size, NSSize(width: 45, height: 45))
         XCTAssertEqual(
             actionFrame.midX,
             clipboardFrame.midX,
             accuracy: 0.001,
-            "Every Liquid icon must stay centred in the shared 50-point column"
+            "Every Liquid icon must stay centred in the shared icon column"
         )
         XCTAssertEqual(
             max(actionBounds.width, actionBounds.height),
-            LauncherLiquidGlassMetrics.resultIconSize * 2,
+            LauncherLiquidGlassMetrics.resultIconBody * 2,
             accuracy: 2
         )
         XCTAssertEqual(
@@ -1230,10 +1231,10 @@ final class IconCacheTests: XCTestCase {
         )
         let image = try XCTUnwrap(iconView.image)
         XCTAssertFalse(image.isTemplate, "The plate must keep its color on the blue selection")
-        XCTAssertEqual(image.size, NSSize(width: 50, height: 50))
+        XCTAssertEqual(image.size, NSSize(width: 45, height: 45))
         let bitmap = try renderedMinimalIconBitmap(image)
         let scale = CGFloat(bitmap.pixelsWide) / image.size.width
-        let tile = LauncherLiquidGlassMetrics.resultIconSize
+        let tile = LauncherLiquidGlassMetrics.resultIconBody
         let plateX = Int((((image.size.width - tile) / 2) + 2) * scale)
         let plateY = Int(image.size.height / 2 * scale)
         let plate = try XCTUnwrap(bitmap.colorAt(x: plateX, y: plateY)?.usingColorSpace(.sRGB))

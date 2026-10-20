@@ -1,7 +1,7 @@
 @preconcurrency import AppKit
 import BroccoliCore
 import Foundation
-import SwiftUI
+import Synchronization
 
 private enum SearchFieldCommand {
     case up
@@ -11,9 +11,10 @@ private enum SearchFieldCommand {
     case reveal
     case preferences
     case executeIndex(Int)
+    /// Escape. It may only narrow back out of a filter or a mode.
     case cancel
-    case cycleCategory(forward: Bool)
     case dismiss
+    case cycleCategory(forward: Bool)
 }
 
 /// Control-Tab and Control-Shift-Tab step through the category chips. Tab already enters
@@ -217,6 +218,7 @@ enum LauncherPanelGeometry {
     }
 
     /// Search typing and result-row clicks must keep their own mouse tracking.
+    /// A category chip keeps its click; the gaps between chips are chrome.
     @MainActor
     static func isDraggableChrome(
         hitView: NSView?,
@@ -226,6 +228,7 @@ enum LauncherPanelGeometry {
         guard let hitView else { return true }
         if hitView === searchField || hitView.isDescendant(of: searchField) { return false }
         if hitView === resultsView || hitView.isDescendant(of: resultsView) { return false }
+        if hitView is LauncherCategoryChipButton { return false }
         return true
     }
 }
@@ -379,28 +382,6 @@ enum LauncherInkBlend: String {
 struct LauncherSearchCompletionInk: Equatable {
     let highlight: NSColor
     let text: NSColor
-}
-
-/// Composites a view's ink by adding it to what is beneath it, as SwiftUI's `.plusLighter`
-/// does, so opaque neutral gray ink takes its hue from the surface instead of imposing one.
-@MainActor
-enum LauncherAdditiveInk {
-    /// The Core Animation plus-lighter compositing filter; Core Image's addition filter
-    /// composites in linear light and does not match SwiftUI's blend.
-    static let filterName = "plusL"
-
-    static func apply(_ enabled: Bool, to view: NSView) {
-        if enabled {
-            view.wantsLayer = true
-            view.layer?.compositingFilter = filterName
-        } else if view.layer?.compositingFilter != nil {
-            view.layer?.compositingFilter = nil
-        }
-    }
-
-    static func isApplied(to view: NSView) -> Bool {
-        (view.layer?.compositingFilter as? String) == filterName
-    }
 }
 
 /// Draws the shared horizontal header rule as actual one-point ink, without rotating or
@@ -1601,186 +1582,6 @@ enum LauncherNativeSearchFieldStyle {
     }
 }
 
-/// Dark Liquid Glass backdrop. The material is darkened only by neutral black, so all of the
-/// surface's color comes from the desktop. It fills its bounds; the surface's glass clip
-/// gives it the rounded outline.
-struct LauncherDarkGlassBackdrop: View {
-    var body: some View {
-        ZStack {
-            Rectangle().fill(.clear).background(LauncherLiquidGlassMetrics.darkMaterial)
-            Rectangle().fill(Color.black.opacity(LauncherLiquidGlassMetrics.darkShadeOpacity))
-        }
-        .transaction { $0.disablesAnimations = true }
-        .environment(\.colorScheme, .dark)
-        .accessibilityHidden(true)
-    }
-}
-
-private final class LauncherDarkGlassBackdropView: NSHostingView<LauncherDarkGlassBackdrop> {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-/// The complete Liquid Glass launcher surface.
-///
-/// Light is one continuous behind-window HUD material. Dark is SwiftUI's regular material
-/// darkened with neutral black: every AppKit material blends the backdrop toward gray, which
-/// reads as a dusty veil over saturated wallpaper, while the SwiftUI backdrop keeps its hue.
-/// `NSGlassEffectView` was measured against both: at pill size its lens contributes almost no
-/// blur, and it samples in-window content, so nothing may be layered beneath it.
-///
-/// Do not layer-back the HUD itself to round it. A layer-backed visual-effect view drops
-/// vibrancy, so Light labels and the header rule would composite as plain gray over wallpaper.
-/// The glass clip is an ancestor that rounds the HUD, the Dark backdrop, and the content
-/// together. Dark content cannot live inside the effect view at all (it would sit over the
-/// HUD), so the content moves onto the SwiftUI backdrop and its ink composites additively.
-///
-/// The glass clip is the only layer that antialiases the outline, and the Dark rim is drawn
-/// once above it with the same geometry. A rim stroked inside that outline and then clipped
-/// by it again loses part of its outer pixels along the arcs but not along the straight
-/// edges, so it thins abruptly where each arc begins.
-@MainActor
-final class LauncherLiquidGlassSurfaceView: NSView {
-    static let cornerRadius = LauncherLiquidGlassMetrics.cornerRadius
-    static let cornerCurve = LauncherLiquidGlassMetrics.cornerCurve
-
-    let glassClip = NSView()
-    let rim = LauncherGlassRimView()
-    private let materialView = NSVisualEffectView()
-    private let darkBackdrop = LauncherDarkGlassBackdropView(rootView: LauncherDarkGlassBackdrop())
-    private var hostedContent: NSView?
-    private(set) var usesDarkBackdrop = false
-
-    init(frame frameRect: NSRect = .zero, interactive: Bool = false) {
-        super.init(frame: frameRect)
-        // Keep this argument source-compatible with live and preview callers. The surface is
-        // passive in both: it must never paint a local response lens around editable content.
-        _ = interactive
-
-        // Configure the persistent surface once. Resizing must not select a different
-        // material, blending mode, or corner treatment. AppKit handles Reduce Transparency and
-        // Increase Contrast for the HUD, and SwiftUI does for the Dark material.
-        glassClip.frame = bounds
-        glassClip.autoresizingMask = [.width, .height]
-        glassClip.wantsLayer = true
-        glassClip.layer?.cornerRadius = Self.cornerRadius
-        glassClip.layer?.cornerCurve = Self.cornerCurve
-        glassClip.layer?.masksToBounds = true
-        addSubview(glassClip)
-        darkBackdrop.sizingOptions = []
-        darkBackdrop.frame = bounds
-        darkBackdrop.autoresizingMask = [.width, .height]
-        materialView.frame = bounds
-        materialView.autoresizingMask = [.width, .height]
-        materialView.material = .hudWindow
-        materialView.blendingMode = .behindWindow
-        materialView.state = .active
-        glassClip.addSubview(materialView)
-        rim.frame = bounds
-        rim.autoresizingMask = [.width, .height]
-        addSubview(rim)
-        updateSurfaceForAppearance()
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func layout() {
-        super.layout()
-        glassClip.frame = bounds
-        materialView.frame = glassClip.bounds
-        darkBackdrop.frame = glassClip.bounds
-        rim.frame = bounds
-        // Detached previews can resolve a new appearance without delivering the change
-        // callback before capture.
-        updateSurfaceForAppearance()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateSurfaceForAppearance()
-    }
-
-    private func updateSurfaceForAppearance() {
-        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        rim.update(
-            visible: isDark,
-            increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        )
-        // Install the hidden Dark backdrop on the first Light layout too. Leaving it out
-        // until the appearance becomes Dark means Light has no backdrop to reveal.
-        guard isDark != usesDarkBackdrop || darkBackdrop.superview == nil else { return }
-        usesDarkBackdrop = isDark
-        // Move content before hiding the HUD. Hiding an ancestor of the first responder
-        // makes the window take first responder and ends the edit. The HUD stays in the
-        // window: removing it does the same. An inactive effect does not sample, so it
-        // cannot draw a second background under the SwiftUI material or resample on
-        // every height step.
-        if let hostedContent { attach(hostedContent) }
-        if darkBackdrop.superview == nil {
-            glassClip.addSubview(darkBackdrop, positioned: .below, relativeTo: hostedContent)
-        }
-        darkBackdrop.isHidden = !isDark
-        materialView.isHidden = isDark
-        materialView.state = isDark ? .inactive : .active
-    }
-
-    func setContentView(_ view: NSView) {
-        hostedContent?.removeFromSuperview()
-        hostedContent = view
-        // Give content destination geometry before activating constraints: a detached
-        // preview has no window display cycle to expand a zero-sized effect view afterward,
-        // so it would otherwise settle at the search field's fitting height.
-        glassClip.frame = bounds
-        materialView.frame = bounds
-        darkBackdrop.frame = bounds
-        view.frame = bounds
-        view.translatesAutoresizingMaskIntoConstraints = false
-        attach(view)
-    }
-
-    /// Light content sits on the HUD so labels stay in its vibrancy hierarchy; Dark content
-    /// sits above the SwiftUI backdrop. Moving between visible parents keeps the field editor,
-    /// its selection, and marked text.
-    private func attach(_ view: NSView) {
-        let parent: NSView = usesDarkBackdrop ? glassClip : materialView
-        guard view.superview !== parent else { return }
-        parent.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: parent.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
-            view.topAnchor.constraint(equalTo: parent.topAnchor),
-            view.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
-        ])
-    }
-}
-
-/// The Dark one-point rim: neutral gray added to the surface beneath it with plus-lighter.
-/// A layer border shares its corner geometry with the glass clip's mask exactly.
-@MainActor
-final class LauncherGlassRimView: NSView {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.cornerRadius = LauncherLiquidGlassMetrics.cornerRadius
-        layer?.cornerCurve = LauncherLiquidGlassMetrics.cornerCurve
-        layer?.borderWidth = 1
-        layer?.masksToBounds = false
-        LauncherAdditiveInk.apply(true, to: self)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    func update(visible: Bool, increasedContrast: Bool) {
-        isHidden = !visible
-        let lift = CGFloat(increasedContrast
-            ? LauncherLiquidGlassMetrics.darkRimLiftIncreasedContrast
-            : LauncherLiquidGlassMetrics.darkRimLift)
-        let color = NSColor(srgbRed: lift, green: lift, blue: lift, alpha: 1).cgColor
-        if layer?.borderColor != color { layer?.borderColor = color }
-    }
-}
-
 private final class LauncherPanel: NSPanel {
     var onCommand: ((SearchFieldCommand) -> Void)?
     var numericShortcutLimit = LauncherNumericShortcut.maximum
@@ -1790,15 +1591,73 @@ private final class LauncherPanel: NSPanel {
     /// the backdrop blur, the shadow, and the shadow's rim to that shape, not to rounded
     /// content inside a rectangular window.
     var cornerMaskRadius: CGFloat? {
-        didSet {
-            guard cornerMaskRadius != oldValue else { return }
-            cornerMask = cornerMaskRadius.map(Self.roundedCornerMask(radius:))
-            let changed = NSSelectorFromString("_cornerMaskChanged")
-            if responds(to: changed) { _ = perform(changed) }
+        didSet { rebuildCornerMaskIfNeeded() }
+    }
+    /// Expanded Liquid Glass uses continuous corners; its compact ends and Minimal's
+    /// window outline are circular.
+    var cornerMaskContinuous = false {
+        didSet { rebuildCornerMaskIfNeeded() }
+    }
+    private var appliedCornerMask: LauncherWindowCornerMask.Key?
+    private var suppressCornerMaskRebuild = false
+    private var cornerMask: NSImage?
+    private var cornerMasks: [LauncherWindowCornerMask.Key: NSImage] = [:]
+    private var cornerMaskOrder: [LauncherWindowCornerMask.Key] = []
+
+    func setCornerMask(radius: CGFloat?, continuous: Bool) {
+        suppressCornerMaskRebuild = true
+        cornerMaskContinuous = continuous
+        cornerMaskRadius = radius
+        suppressCornerMaskRebuild = false
+        // Height and display scale can change even while the nominal radius stays fixed.
+        rebuildCornerMaskIfNeeded()
+    }
+
+    private func rebuildCornerMaskIfNeeded() {
+        guard !suppressCornerMaskRebuild else { return }
+        let key = cornerMaskRadius.map {
+            LauncherWindowCornerMask.key(radius: $0, continuous: cornerMaskContinuous,
+                                         height: frame.height, scale: backingScaleFactor)
+        }
+        guard key != appliedCornerMask else { return }
+        appliedCornerMask = key
+        if let key, let radius = cornerMaskRadius {
+            if let cached = cornerMasks[key] {
+                cornerMask = cached
+            } else {
+                let mask = LauncherWindowCornerMask.image(
+                    radius: radius, continuous: cornerMaskContinuous,
+                    height: frame.height, scale: backingScaleFactor)
+                // Spring frames can produce many transient radii and short heights. Keep
+                // their cache bounded instead of retaining a new bitmap on every resize.
+                if cornerMaskOrder.count == 16 {
+                    cornerMasks.removeValue(forKey: cornerMaskOrder.removeFirst())
+                }
+                cornerMaskOrder.append(key)
+                cornerMasks[key] = mask
+                cornerMask = mask
+            }
+        } else {
+            cornerMask = nil
+        }
+        let changed = NSSelectorFromString("_cornerMaskChanged")
+        if responds(to: changed) { _ = perform(changed) }
+        invalidateShadow()
+    }
+
+    /// Asks WindowServer for Spotlight's deep shadow where the system supports it.
+    var usesDeepShadow: Bool {
+        get { deepShadow.load(ordering: .relaxed) }
+        set {
+            guard newValue != usesDeepShadow else { return }
+            if newValue { Self.installDeepShadow() }
+            deepShadow.store(newValue, ordering: .relaxed)
             invalidateShadow()
         }
     }
-    private var cornerMask: NSImage?
+    /// AppKit calls the shadow method directly, outside Swift's actor checks, so the flag it
+    /// reads is atomic.
+    private let deepShadow = Atomic<Bool>(false)
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -1811,11 +1670,13 @@ private final class LauncherPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if let forward = LauncherCategoryShortcut.direction(for: event) {
-            onCommand?(.cycleCategory(forward: forward))
+        if event.type == .leftMouseDown, onPotentialMove?(event) == true {
             return
         }
-        if event.type == .leftMouseDown, onPotentialMove?(event) == true {
+        // Handled before the field editor or the window's key-view loop sees it: Control-Tab
+        // would otherwise move focus out of the search field.
+        if let forward = LauncherCategoryShortcut.direction(for: event) {
+            onCommand?(.cycleCategory(forward: forward))
             return
         }
         super.sendEvent(event)
@@ -1835,17 +1696,41 @@ private final class LauncherPanel: NSPanel {
         return implementation(window, selector)
     }
 
-    /// A stretchable mask: the corners keep their arc and the edges stretch.
-    private static func roundedCornerMask(radius: CGFloat) -> NSImage {
-        let side = radius * 2 + 1
-        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-            return true
+    /// PRIVATE: WindowServer takes the window's shadow type from `-[NSWindow shadowOptions]`,
+    /// which Spotlight's own window overrides. AppKit answers 2 for a borderless window with
+    /// a shadow, a token shadow, and 1 for a titled window: the deep shadow Spotlight's
+    /// capsule uses. (0 is no shadow and 4 a small one; 3 is rejected, and 5, 6, 7, and 9 crash.)
+    /// This was measured only on macOS 27, so the method is added only there, only once
+    /// Liquid Glass is applied, and only when AppKit implements it with the expected
+    /// signature. Otherwise it returns AppKit's own answer.
+    private nonisolated static let deepShadowOptions: UInt64 = 1
+    private nonisolated static let shadowOptionsSelector = NSSelectorFromString("shadowOptions")
+    private static var didInstallDeepShadow = false
+
+    private static func installDeepShadow() {
+        guard #available(macOS 27, *), !didInstallDeepShadow else { return }
+        didInstallDeepShadow = true
+        guard let inherited = class_getInstanceMethod(NSPanel.self, shadowOptionsSelector),
+              let types = method_getTypeEncoding(inherited),
+              String(cString: types) == "Q16@0:8" else { return }
+        let shadowOptions: @convention(block) @Sendable (LauncherPanel) -> UInt64 = { panel in
+            panel.deepShadow.load(ordering: .relaxed)
+                ? deepShadowOptions
+                : systemShadowOptions(for: panel)
         }
-        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
-        image.resizingMode = .stretch
-        return image
+        class_addMethod(
+            LauncherPanel.self,
+            shadowOptionsSelector,
+            imp_implementationWithBlock(shadowOptions),
+            types
+        )
+    }
+
+    private nonisolated static func systemShadowOptions(for window: NSWindow) -> UInt64 {
+        guard let method = class_getInstanceMethod(NSPanel.self, shadowOptionsSelector) else { return 0 }
+        typealias Function = @convention(c) (AnyObject, Selector) -> UInt64
+        let implementation = unsafeBitCast(method_getImplementation(method), to: Function.self)
+        return implementation(window, shadowOptionsSelector)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -1857,9 +1742,8 @@ private final class LauncherPanel: NSPanel {
             onCommand?(.preferences)
             return true
         }
-        // The launcher holds keyboard focus while another app stays frontmost, so Command-Q
-        // typed here would quit Broccoli instead of the app the user sees. It closes the
-        // launcher; the Quit Broccoli action and the Settings app menu still quit.
+        // Command-Q closes the launcher rather than terminating the background utility.
+        // The Quit Broccoli action and the Settings app menu still quit.
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            event.charactersIgnoringModifiers?.lowercased() == "q" {
             onCommand?(.dismiss)
@@ -1950,16 +1834,34 @@ enum LauncherApplicationLocation {
 final class ResultRowView: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("BroccoliResultRow")
     static let statusIconSize = LauncherLiquidGlassMetrics.statusIconSize
+    private(set) var clipboardItemID: String?
+
+    /// Settings artwork and file thumbnails can carry different transparent margins.
+    /// Measure each source once; live rows and previews reuse the same bounded result.
+    private static let liquidNativeIcons: NSCache<NSImage, NSImage> = {
+        let cache = NSCache<NSImage, NSImage>()
+        cache.countLimit = 128
+        cache.totalCostLimit = 4 * 1_024 * 1_024
+        return cache
+    }()
+
+    private enum IconNormalization: Equatable {
+        case legacy
+        case liquidSymbol
+        case liquidArtwork
+    }
 
     private let iconSlot = NSLayoutGuide()
-    private let resultIcon = ResultIconView()
+    /// Liquid Glass's rounded selection band, which fills the result row.
     private let selectionBand = ResultSelectionBandView()
     private var selectionBandTopConstraint: NSLayoutConstraint!
     private var selectionBandBottomConstraint: NSLayoutConstraint!
+    private let resultIcon = ResultIconView()
     private let settingsBadge = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let shortcutLabel = NSTextField(labelWithString: "")
+    /// Made the first time this row is a result Tab acts on, so other rows carry no extra views.
     private var tabHint: LauncherTabHintView?
     private let textGroupGuide = NSLayoutGuide()
     private var iconLeadingConstraint: NSLayoutConstraint!
@@ -1989,15 +1891,16 @@ final class ResultRowView: NSTableCellView {
     /// The hint this row shows while selected, or `nil` when Tab does nothing here.
     private var tabHintPhrase: String?
     private var selected = false
-    private(set) var clipboardItemID: String?
     private var selectionColor = NSColor.controlAccentColor
     private var selectionBandInkBlend: LauncherInkBlend?
+    /// The theme this row last configured, so a later selection refresh can re-read the band.
     private var bandTheme: LauncherThemeDescriptor?
+    /// The panel installs this so the band follows the coordinator's flag at paint time.
     var selectionBandColor: ((LauncherThemeDescriptor) -> NSColor)?
-    private var selectionRecolorsContent = true
-    private var titleTextColor = NSColor.labelColor
     private var selectedTextColor = NSColor.alternateSelectedControlTextColor
     private var selectedShortcutTextColor = NSColor.alternateSelectedControlTextColor
+    private var selectionRecolorsContent = true
+    private var titleTextColor = NSColor.labelColor
     private var subtitleTextColor = NSColor.secondaryLabelColor
     private var shortcutTextColor = NSColor.tertiaryLabelColor
     private var usesFullWidthSelectionBackground = false
@@ -2027,7 +1930,8 @@ final class ResultRowView: NSTableCellView {
         NSLayoutConstraint.activate([
             selectionBand.leadingAnchor.constraint(equalTo: leadingAnchor),
             selectionBand.trailingAnchor.constraint(equalTo: trailingAnchor),
-            selectionBandTopConstraint, selectionBandBottomConstraint,
+            selectionBandTopConstraint,
+            selectionBandBottomConstraint,
         ])
         resultIcon.translatesAutoresizingMaskIntoConstraints = false
         resultIcon.imageScaling = .scaleProportionallyUpOrDown
@@ -2126,8 +2030,6 @@ final class ResultRowView: NSTableCellView {
         updateColors()
     }
 
-    required init?(coder: NSCoder) { nil }
-
     private func installedTabHint() -> LauncherTabHintView {
         if let tabHint { return tabHint }
         let hint = LauncherTabHintView()
@@ -2147,6 +2049,8 @@ final class ResultRowView: NSTableCellView {
         tabHint = hint
         return hint
     }
+
+    required init?(coder: NSCoder) { nil }
 
     /// Every Minimal result icon shares one box. Separate canvases made Settings tiles,
     /// app icons, and SF Symbols look like different sizes in the same list.
@@ -2170,8 +2074,7 @@ final class ResultRowView: NSTableCellView {
         }
     }
 
-    /// Every Liquid row reserves one 50-point icon column. Symbol plates fill that column,
-    /// the same way Minimal's plate fills its icon body.
+    /// Every Liquid row reserves one icon column; the visible body is inset within it.
     static func liquidDrawingCanvasSize(for kind: SearchKind) -> CGFloat {
         _ = kind
         return LauncherLiquidGlassMetrics.resultIconSize
@@ -2185,9 +2088,12 @@ final class ResultRowView: NSTableCellView {
     private static func normalizedIcon(
         _ source: NSImage,
         canvasSize: CGFloat,
-        opticalSize: CGFloat
+        opticalSize: CGFloat,
+        normalization: IconNormalization = .legacy
     ) -> NSImage {
-        let samplePixels = 96
+        // Native artwork keeps its aspect ratio, so measure beyond the 90-pixel Retina
+        // output; coarse source-edge rounding otherwise makes its body visibly smaller.
+        let samplePixels = normalization == .liquidArtwork ? 192 : 96
         guard let bitmap = NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: samplePixels,
@@ -2222,10 +2128,18 @@ final class ResultRowView: NSTableCellView {
         var minY = samplePixels
         var maxX = -1
         var maxY = -1
+        // This bitmap is nonplanar, eight-bit RGBA. Reading its alpha bytes avoids a
+        // color-space conversion per pixel in Liquid Glass icon measurements.
+        let measuredPixels = normalization == .legacy ? nil : bitmap.bitmapData
         for y in 0..<samplePixels {
             for x in 0..<samplePixels {
-                guard let color = bitmap.colorAt(x: x, y: y), color.alphaComponent > 0.08
-                else { continue }
+                let alpha: CGFloat
+                if let measuredPixels {
+                    alpha = CGFloat(measuredPixels[y * bitmap.bytesPerRow + x * 4 + 3]) / 255
+                } else {
+                    alpha = bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0
+                }
+                guard alpha > 0.08 else { continue }
                 minX = min(minX, x)
                 minY = min(minY, y)
                 maxX = max(maxX, x)
@@ -2239,7 +2153,10 @@ final class ResultRowView: NSTableCellView {
         let scaleY = measured.size.height / CGFloat(samplePixels)
         let crop = NSRect(
             x: CGFloat(minX) * scaleX,
-            y: CGFloat(minY) * scaleY,
+            // Bitmap scanlines start at the top; NSImage source rectangles start at
+            // the bottom. Preserve Minimal's existing rendering while correcting the
+            // Liquid Glass crop for asymmetric symbols and native artwork.
+            y: CGFloat(normalization == .legacy ? minY : samplePixels - maxY - 1) * scaleY,
             width: CGFloat(maxX - minX + 1) * scaleX,
             height: CGFloat(maxY - minY + 1) * scaleY
         )
@@ -2247,7 +2164,11 @@ final class ResultRowView: NSTableCellView {
         // appearance symbol, taller than a wide symbol in the same list.
         let heightFit = opticalSize / crop.height
         let matchedWidth = crop.width * heightFit
-        let fit = matchedWidth <= canvasSize ? heightFit : canvasSize / crop.width
+        let maximumWidth = normalization == .liquidSymbol
+            ? min(canvasSize, LauncherLiquidGlassMetrics.resultIconBody) : canvasSize
+        let fit = normalization == .liquidArtwork
+            ? opticalSize / max(crop.width, crop.height)
+            : (matchedWidth <= maximumWidth ? heightFit : maximumWidth / crop.width)
         let drawnSize = NSSize(width: crop.width * fit, height: crop.height * fit)
         let destination = NSRect(
             x: (canvasSize - drawnSize.width) / 2,
@@ -2271,6 +2192,18 @@ final class ResultRowView: NSTableCellView {
         return normalized
     }
 
+    private static func liquidNativeIcon(_ source: NSImage) -> NSImage {
+        if let cached = liquidNativeIcons.object(forKey: source) { return cached }
+        let image = normalizedIcon(
+            source,
+            canvasSize: LauncherLiquidGlassMetrics.resultIconSize,
+            opticalSize: LauncherLiquidGlassMetrics.resultIconBody,
+            normalization: .liquidArtwork
+        )
+        liquidNativeIcons.setObject(image, forKey: source, cost: Int(image.size.width * image.size.height * 16))
+        return image
+    }
+
     /// Both launcher designs draw SF Symbol results on the rounded Settings plate, with the
     /// glyph centered. The plate is the theme's own icon size; the corner and colors are shared.
     private static func tiledSymbol(
@@ -2278,12 +2211,14 @@ final class ResultRowView: NSTableCellView {
         canvasSize: CGFloat,
         tileSize: CGFloat,
         glyphSize: CGFloat,
-        isDark: Bool
+        isDark: Bool,
+        normalization: IconNormalization = .legacy
     ) -> NSImage {
         let glyph = normalizedIcon(
             source,
             canvasSize: canvasSize,
-            opticalSize: glyphSize
+            opticalSize: glyphSize,
+            normalization: normalization
         )
         let tinted = NSImage(size: NSSize(width: canvasSize, height: canvasSize), flipped: false) { rect in
             let drawn = glyph.copy() as? NSImage ?? glyph
@@ -2321,12 +2256,21 @@ final class ResultRowView: NSTableCellView {
         return image
     }
 
-    static func displayedIcon(_ icon: NSImage, for entry: SearchEntry, theme: LauncherThemeDescriptor) -> NSImage {
+    private static func usesCompactStatusIcon(for entry: SearchEntry, theme: LauncherThemeDescriptor) -> Bool {
+        entry.iconKey == "status:no-results" || (theme.design == .liquidGlass && entry.kind == .status)
+    }
+
+    /// The image a row shows for `icon`: SF Symbols on the shared plate, status symbols
+    /// compact, and native artwork fitted to its design's visible body. The search field's
+    /// trailing icon shows the same image.
+    static func displayedIcon(
+        _ icon: NSImage,
+        for entry: SearchEntry,
+        theme: LauncherThemeDescriptor
+    ) -> NSImage {
         let usesMinimalLayout = theme.design == .minimal
         let usesLiquidGlassLayout = theme.design == .liquidGlass
-        let isNoResults = entry.iconKey == "status:no-results"
-        let usesCompactStatusIcon = isNoResults
-            || (usesLiquidGlassLayout && entry.kind == .status)
+        let usesCompactStatusIcon = usesCompactStatusIcon(for: entry, theme: theme)
         let templatePointSize: CGFloat = if usesCompactStatusIcon {
             Self.statusIconSize
         } else if usesMinimalLayout {
@@ -2357,7 +2301,8 @@ final class ResultRowView: NSTableCellView {
             Self.normalizedIcon(
                 configuredIcon,
                 canvasSize: Self.statusIconSize,
-                opticalSize: Self.statusIconSize
+                opticalSize: Self.statusIconSize,
+                normalization: usesLiquidGlassLayout ? .liquidSymbol : .legacy
             )
         } else if usesSharedSymbolPlate {
             Self.tiledSymbol(
@@ -2366,12 +2311,13 @@ final class ResultRowView: NSTableCellView {
                     ? Self.liquidIconSize(for: entry.kind)
                     : Self.minimalIconCanvasSize(for: entry.kind),
                 tileSize: usesLiquidGlassLayout
-                    ? LauncherLiquidGlassMetrics.resultIconSize
+                    ? LauncherLiquidGlassMetrics.resultIconBody
                     : LauncherMinimalMetrics.resultIconBody,
                 glyphSize: usesLiquidGlassLayout
                     ? LauncherLiquidGlassMetrics.resultSymbolGlyphSize
                     : LauncherMinimalMetrics.resultSymbolGlyphSize,
-                isDark: theme.isDark
+                isDark: theme.isDark,
+                normalization: usesLiquidGlassLayout ? .liquidSymbol : .legacy
             )
         } else if usesMinimalLayout {
             Self.normalizedIcon(
@@ -2379,6 +2325,8 @@ final class ResultRowView: NSTableCellView {
                 canvasSize: Self.minimalIconCanvasSize(for: entry.kind),
                 opticalSize: Self.minimalOpticalIconSize(for: entry.kind)
             )
+        } else if usesLiquidGlassLayout && (entry.kind == .systemSetting || entry.kind == .file) {
+            Self.liquidNativeIcon(configuredIcon)
         } else {
             configuredIcon
         }
@@ -2398,8 +2346,7 @@ final class ResultRowView: NSTableCellView {
         else { clipboardItemID = nil }
         let usesMinimalLayout = theme.design == .minimal
         let usesLiquidGlassLayout = theme.design == .liquidGlass
-        let usesCompactStatusIcon = result.entry.iconKey == "status:no-results"
-            || (usesLiquidGlassLayout && result.entry.kind == .status)
+        let usesCompactStatusIcon = Self.usesCompactStatusIcon(for: result.entry, theme: theme)
         resultIcon.symbolConfiguration = nil
         resultIcon.contentTintColor = nil
         resultIcon.image = Self.displayedIcon(icon, for: result.entry, theme: theme)
@@ -2427,10 +2374,8 @@ final class ResultRowView: NSTableCellView {
         if let tabHintPhrase {
             let hint = installedTabHint()
             hint.phrase = tabHintPhrase
-            hint.apply(theme.tabHintInk)
         }
         subtitleLabel.isHidden = !showsSubtitle
-        shortcutLabel.isHidden = !reservesShortcutColumn
         titleTopConstraint.isActive = false
         subtitleTopConstraint.isActive = false
         subtitleBottomConstraint.isActive = false
@@ -2441,30 +2386,27 @@ final class ResultRowView: NSTableCellView {
         subtitleBottomConstraint.isActive = showsSubtitle
         textGroupCenterConstraint.isActive = showsSubtitle
         titleCenterConstraint.isActive = !showsSubtitle
-        titleToShortcutConstraint.isActive = reservesShortcutColumn
-        subtitleToShortcutConstraint.isActive = reservesShortcutColumn
-        titleToEdgeConstraint.isActive = !reservesShortcutColumn
-        subtitleToEdgeConstraint.isActive = !reservesShortcutColumn
         shortcutLabel.stringValue = shortcut ?? ""
         bandTheme = theme
-        selectionColor = theme.selectionColor
+        selectedTextColor = theme.selectedTextColor
+        selectedShortcutTextColor = theme.selectedShortcutTextColor
         selectionRecolorsContent = theme.selectionRecolorsContent
         titleTextColor = theme.resultTitleColor
+        subtitleTextColor = theme.resultSubtitleColor
+        shortcutTextColor = theme.resultShortcutColor
+        usesFullWidthSelectionBackground = theme.design == .minimal
         selectionBandTopConstraint.constant = theme.resultSelectionVerticalInset
         selectionBandBottomConstraint.constant = -theme.resultSelectionVerticalInset
         selectionBand.layer?.cornerRadius = theme.resultSelectionCornerRadius
         selectionBand.layer?.cornerCurve = LauncherLiquidGlassMetrics.resultSelectionCornerCurve
-        selectedTextColor = theme.selectedTextColor
-        selectedShortcutTextColor = theme.selectedShortcutTextColor
-        subtitleTextColor = theme.resultSubtitleColor
-        shortcutTextColor = theme.resultShortcutColor
-        usesFullWidthSelectionBackground = theme.design == .minimal
         let minimalIconSize = LauncherMinimalMetrics.resultIconBox
         let minimalSlotSize = LauncherMinimalMetrics.resultIconBox
         iconLeadingConstraint.constant = usesLiquidGlassLayout
-            ? 8
+            ? LauncherLiquidGlassMetrics.resultIconSlotLeadingInset
             : (usesMinimalLayout ? LauncherMinimalMetrics.resultIconSlotLeadingInset : 4)
-        let trailingInset = usesMinimalLayout ? LauncherMinimalMetrics.resultTrailingInset : 12
+        let trailingInset = usesMinimalLayout
+            ? LauncherMinimalMetrics.resultTrailingInset
+            : (usesLiquidGlassLayout ? LauncherLiquidGlassMetrics.resultTrailingInset : 12)
         shortcutTrailingConstraint.constant = -trailingInset
         titleToEdgeConstraint.constant = -trailingInset
         subtitleToEdgeConstraint.constant = -trailingInset
@@ -2489,7 +2431,7 @@ final class ResultRowView: NSTableCellView {
             ? LauncherMinimalMetrics.resultSettingsBadgeSize
             : LauncherLiquidGlassMetrics.resultSettingsBadgeSize
         titleLeadingConstraint.constant = usesLiquidGlassLayout
-            ? 10
+            ? LauncherLiquidGlassMetrics.resultTitleSpacingAfterIconSlot
             : (
                 usesMinimalLayout
                     ? LauncherMinimalMetrics.resultTitleSpacingAfterIconSlot
@@ -2511,13 +2453,12 @@ final class ResultRowView: NSTableCellView {
         textGroupCenterConstraint.constant = opticalLift
         titleCenterConstraint.constant = opticalLift
         shortcutCenterConstraint.constant = opticalLift
-        layer?.cornerRadius = 0
         layer?.borderWidth = 0
         layer?.borderColor = nil
         trailingContent = nil
         setSelected(selected)
+        // VoiceOver reads the entry's own title, so an application is not announced as “.app”.
         setAccessibilityLabel(result.entry.title)
-        setAccessibilityHelp(subtitleLabel.stringValue)
     }
 
     func setShortcutBadge(_ text: String?) {
@@ -2535,17 +2476,16 @@ final class ResultRowView: NSTableCellView {
         setAccessibilityLabel(nil)
     }
 
+    var isShowingSettingsBadge: Bool { !settingsBadge.isHidden }
     var selectionBandView: NSView { selectionBand }
     var tabHintView: LauncherTabHintView? { tabHint }
     var isShowingTabHint: Bool { tabHint?.isHidden == false }
 
-    var isShowingSettingsBadge: Bool { !settingsBadge.isHidden }
-
     func setSelected(_ selected: Bool) {
-        self.selected = selected
         resolveSelectionColor()
-        updateTrailingContent()
+        self.selected = selected
         updateSelectionBackground()
+        updateTrailingContent()
         updateColors()
     }
 
@@ -2564,6 +2504,7 @@ final class ResultRowView: NSTableCellView {
         ))
     }
 
+    /// The selected row Tab acts on ends with the hint in place of its numeric shortcut.
     private func updateTrailingContent() {
         let next: TrailingContent = if selected, tabHintPhrase != nil {
             .tabHint
@@ -2734,6 +2675,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private let iconCache: IconCache
     private let themeController = LauncherThemeController()
     private let environmentProvider: @MainActor () -> LauncherAppearanceEnvironment
+    private let requestApplicationActivation: @MainActor () -> Void
     private var needsPresentationIconRefresh = false
     /// AppKit's first table display is slow enough to postpone the first Minimal expansion.
     /// It is paid once while the compact bar is already visible.
@@ -2750,9 +2692,11 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         }
     }
     private var retainedContentView: NSView?
-    private var categoryChips = LauncherCategoryChips.none
     private var results: [RankedResult] = []
+    /// The chips above the rows. The coordinator owns the filter; this is what it last showed.
+    private var categoryChips = LauncherCategoryChips.none
     private var inlineSuggestion: RankedResult?
+    private var searchFieldIconMemo: (source: NSImage, kind: SearchKind, isDark: Bool, image: NSImage)?
     private var confirmationEntryID: String?
     private var isProgrammaticallyHiding = false
     private var pendingAppearance: LauncherAppearancePreferences?
@@ -2768,6 +2712,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     /// result viewport so a single Finder/application result is never hidden in the header.
     private var liquidResultsExpanded = false
     private var arrowRepeatGate = LauncherArrowRepeatGate()
+    /// Programmatic selection must not look like a click on the row.
+    private var isApplyingSelection = false
     /// The newest committed geometry whose motion has not started yet. Result changes coalesce
     /// here so a burst of keystrokes schedules one transition instead of one per key.
     private var pendingExpansionTarget: NSRect?
@@ -2779,14 +2725,14 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private var expansionFlush: DispatchWorkItem?
     private var resizeAnimation: LauncherPanelResizeAnimation?
     private let expansionAnimationDuration: (@MainActor () -> TimeInterval)?
-    /// Last sampled motion duration. apply() must not sample the environment on every
-    /// keystroke; this refreshes wherever the environment is already being read.
+    /// Last sampled motion setting: zero when motion is off. Minimal eases over this
+    /// duration; Liquid Glass runs its springs whenever it is nonzero. apply() must not sample
+    /// the environment on every keystroke; this refreshes wherever the environment is
+    /// already being read.
     private var cachedExpansionAnimationDuration: TimeInterval = 0
     /// Used so a new query can pin the table to the top without wiping the user's scroll
     /// offset on every result delivery for the same query.
-    private var searchFieldIconMemo: (source: NSImage, kind: SearchKind, isDark: Bool, image: NSImage)?
     private var lastAppliedQuery: String?
-    private var isApplyingSelection = false
     /// True while Window Server is tracking a chrome-initiated `performDrag(with:)`.
     /// AppKit may swallow the matching mouse-up, so monitors and a button-state poll
     /// both call `finishNativeWindowDrag()`.
@@ -2804,23 +2750,29 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     var onDidHide: (() -> Void)?
     var onDismiss: (() -> Void)?
     var onCancel: (() -> Void)?
+    /// Escape. Without it, Escape behaves as `onCancel`.
     var onEscape: (() -> Void)?
-    var onCategorySelected: ((LauncherResultCategory) -> Void)?
-    var onCycleCategory: ((Bool) -> Void)?
     var onReveal: ((RankedResult) -> Void)?
     var onPreferences: (() -> Void)?
     var onSelectionChanged: (() -> Void)?
+    /// Liquid Glass reads this while painting the band. The coordinator owns the value.
     var selectionUsesAccentBand: () -> Bool = { false }
+    /// An arrow or a row click. The coordinator records that the selection is now the user's.
     var onUserDirectedSelection: (() -> Void)?
     var onOriginCommitted: ((Double, Double) -> Void)?
+    var onCategorySelected: ((LauncherResultCategory) -> Void)?
+    var onCycleCategory: ((Bool) -> Void)?
 
     init(
         environmentProvider: @escaping @MainActor () -> LauncherAppearanceEnvironment = { .current },
-        expansionAnimationDuration: (@MainActor () -> TimeInterval)? = nil
+        expansionAnimationDuration: (@MainActor () -> TimeInterval)? = nil,
+        iconCache: IconCache? = nil,
+        requestApplicationActivation: @escaping @MainActor () -> Void = {}
     ) {
         self.environmentProvider = environmentProvider
+        self.requestApplicationActivation = requestApplicationActivation
         self.expansionAnimationDuration = expansionAnimationDuration
-        iconCache = IconCache()
+        self.iconCache = iconCache ?? IconCache()
         preparedResultRows = (0..<Self.maximumPreparedResultRows).map { _ in
             let row = ResultRowView()
             row.identifier = ResultRowView.identifier
@@ -2840,11 +2792,16 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             visibleResultCount: theme.visibleResultCount
         )
         super.init()
+        for row in preparedResultRows {
+            row.selectionBandColor = { [weak self] theme in
+                self?.selectionBandColor(for: theme) ?? theme.selectionColor
+            }
+        }
         cachedExpansionAnimationDuration = effectiveExpansionAnimationDuration
         configurePanel()
         configureContent()
+        self.iconCache.onIconLoaded = { [weak self] key in self?.reloadVisibleIcon(for: key) }
         categoryBar.onSelect = { [weak self] category in self?.onCategorySelected?(category) }
-        iconCache.onIconLoaded = { [weak self] key in self?.reloadVisibleIcon(for: key) }
     }
 
     var isVisible: Bool { panel.isVisible }
@@ -2860,6 +2817,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         panel.contentView != nil && panel.contentView === retainedContentView
     }
     var isSearchSurfaceWindowBacked: Bool { liquidGlassSurface.window === panel }
+    var usesDeepWindowShadow: Bool { panel.usesDeepShadow }
     var isResultViewportVisible: Bool { !scrollView.isHidden }
     /// Rows still in the table, including surplus kept only so a shrink can clip them.
     var mountedResultRowCount: Int { tableView.numberOfRows }
@@ -2867,12 +2825,12 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     var isExpansionAnimationInFlight: Bool {
         resizeAnimation != nil || pendingExpansionTarget != nil
     }
-    var showsCategoryChips: Bool { theme.showsCategoryChips }
-    var displayedCategoryChips: LauncherCategoryChips { categoryChips }
-    var categoryChipBarView: LauncherCategoryChipBar { categoryBar }
-    var isCategoryRowVisible: Bool { !categoryBar.isHidden }
+    /// True while Liquid Glass's appearance pop is still moving the panel's sides.
+    var isAppearMotionInFlight: Bool { false }
+    /// The display-refresh clock runs only while a spring is moving.
+    var isMotionClockRunning: Bool { false }
+    var windowCornerMaskRadius: CGFloat? { panel.cornerMaskRadius }
     var listedResultIDs: [String] { results.map(\.entry.id) }
-    var searchFieldView: NSTextField { searchField }
     var selectedResultRow: Int { tableView.selectedRow }
     var resultsScrollOffset: CGFloat { scrollView.contentView.bounds.origin.y }
     var resultsVisibleRect: NSRect { tableView.visibleRect }
@@ -2885,6 +2843,12 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             LauncherInlineSuggestionManager.displayText(for: $0, query: searchField.stringValue)
         }
     }
+    var searchFieldView: LauncherNativeSearchField { nativeSearchField }
+    /// Whether the current design narrows a search with category chips.
+    var showsCategoryChips: Bool { theme.showsCategoryChips }
+    var displayedCategoryChips: LauncherCategoryChips { categoryChips }
+    var categoryChipBarView: LauncherCategoryChipBar { categoryBar }
+    var isCategoryRowVisible: Bool { !categoryBar.isHidden }
     var currentPanelHeight: CGFloat {
         max(0, panel.frame.height)
     }
@@ -2933,13 +2897,14 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         }
         applyWindowBackdropBlur()
         headerSeparator.color = theme.headerSeparatorColor
+        categoryBar.configure(categoryChips, theme: theme)
         LauncherNativeSearchFieldStyle.apply(
             to: nativeSearchField,
             metrics: theme.searchMetrics,
             iconColor: theme.searchIconColor,
             placeholderColor: theme.searchPlaceholderColor
         )
-        applyAdditiveInk()
+        applyInkBlend()
         updateModeChrome()
         nativeSearchField.needsDisplay = true
         iconCache.prewarm(
@@ -3009,7 +2974,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         cachedExpansionAnimationDuration = effectiveExpansionAnimationDuration
         panel.appearance = theme.appearance
         panel.hasShadow = theme.hasShadow
-        panel.cornerMaskRadius = theme.windowCornerMaskRadius
+        panel.usesDeepShadow = theme.usesDeepWindowShadow
         if panel.hasShadow { panel.invalidateShadow() }
         applyWindowBackdropBlur()
         tableView.rowHeight = theme.rowHeight
@@ -3028,6 +2993,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             height: height
         )
         panel.setFrame(preparedFrame, display: false)
+        syncWindowCornerMask()
         configureContent()
         if panel.isVisible { position(on: panel.screen) }
     }
@@ -3083,16 +3049,18 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     static let automatedTestOrigin = NSPoint(x: -16_000, y: -16_000)
 
     func show(on screen: NSScreen?) {
-        present(on: screen, origin: nil)
+        present(on: screen, origin: nil, animatesAppearance: true, activatesApplication: true)
     }
 
     /// Presents a real key window off-screen so tests can use the field editor without
     /// placing the launcher on the developer's desktop.
-    func showForAutomatedTests() {
-        present(on: nil, origin: Self.automatedTestOrigin)
+    func showForAutomatedTests(animatesAppearance: Bool = false, activatesApplication: Bool = false) {
+        present(on: nil, origin: Self.automatedTestOrigin, animatesAppearance: animatesAppearance,
+                activatesApplication: activatesApplication)
     }
 
-    private func present(on screen: NSScreen?, origin: NSPoint?) {
+    private func present(on screen: NSScreen?, origin: NSPoint?, animatesAppearance: Bool,
+                         activatesApplication: Bool) {
         NSAnimationContext.beginGrouping()
         NSAnimationContext.current.duration = 0
         NSAnimationContext.current.allowsImplicitAnimation = false
@@ -3118,6 +3086,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         inlineSuggestion = nil
         updateInlineSuggestionPresentation()
         tableView.reloadData()
+        updateSearchFieldResult()
         resetTableScrollPosition()
         updateResultsGeometry()
         resizePanel(to: desiredPanelHeight, display: false)
@@ -3130,17 +3099,22 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         } else {
             position(on: screen ?? NSScreen.main ?? NSScreen.screens.first)
         }
+        _ = animatesAppearance
         panel.ignoresMouseEvents = false
         panel.acceptsMouseMovedEvents = true
         panel.contentView?.layoutSubtreeIfNeeded()
         panel.contentView?.displayIfNeeded()
+        if theme.surface == .glass { liquidGlassSurface.finishAppearanceFade() }
         if panel.hasShadow { panel.invalidateShadow() }
+        // Being key inside an inactive app is not sufficient evidence that WindowServer
+        // moved keyboard ownership away from the previous app. Request app activation too;
+        // applicationDidBecomeActive reasserts this responder when the handoff completes.
+        if activatesApplication { requestApplicationActivation() }
         panel.makeKeyAndOrderFront(nil)
         focusSearchField(movingCaretToEnd: true)
         warmFirstExpansionDisplay()
-        // Menu tracking and Space transitions can delay key-window commitment even for a
-        // non-activating panel. Reassert the field editor on the next AppKit turn without
-        // changing which application is active.
+        // Menu tracking, Space transitions, and application activation can delay key-window
+        // commitment. Reassert the field editor on the next AppKit turn as well.
         DispatchQueue.main.async { [weak self] in
             self?.restoreSearchFocusIfVisible()
         }
@@ -3231,8 +3205,13 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         if notify { onDismiss?() }
     }
 
-    func apply(_ results: [RankedResult], preservingSelection: Bool = false,
-               categoryChips: LauncherCategoryChips = .none) {
+    /// `categoryChips` are the main Liquid Glass search's category filter, already applied
+    /// to `results` by the coordinator.
+    func apply(
+        _ results: [RankedResult],
+        preservingSelection: Bool = false,
+        categoryChips: LauncherCategoryChips = .none
+    ) {
         // Search completions can arrive inside another AppKit animation context. All row,
         // glass, and window changes belong to one nonanimated update, including selection.
         NSAnimationContext.beginGrouping()
@@ -3252,9 +3231,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         } else {
             nil
         }
-        inlineSuggestion = currentMode == .main
-            ? LauncherInlineSuggestionManager.suggestion(from: results)
-            : nil
+        inlineSuggestion = LauncherInlineSuggestionManager.suggestion(from: results)
         let listedResults = results.filter {
             $0.entry.id != inlineSuggestion?.entry.id
         }
@@ -3273,8 +3250,12 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         let nextResults = suppressesEmptyMainResults ? [] : visibleResults
         let mountedResults = self.results + rowsHeldForClip
         let canClipRows = panel.isVisible && cachedExpansionAnimationDuration > 0
-        let keepsEmptyCategory = theme.showsCategoryChips && currentMode == .main
-            && categoryChips.active != nil && !categoryChips.isEmpty
+        // A narrowed category with no rows keeps the chips over an empty list. It is not
+        // a collapse, so the mounted rows are not held for the window edge to clip.
+        let keepsEmptyCategory = theme.showsCategoryChips
+            && currentMode == .main
+            && categoryChips.active != nil
+            && !categoryChips.isEmpty
         let retainsRows = canClipRows && !mountedResults.isEmpty && nextResults.isEmpty && !keepsEmptyCategory
         holdsRowsForCollapse = retainsRows
         if retainsRows, !rowsHeldForClip.isEmpty {
@@ -3290,12 +3271,14 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         updateInlineSuggestionPresentation()
         if retainsRows {
             // Leave the mounted rows in place. The shrinking window clips them, and the
-            // table is cleared when that motion ends.
+            // table is cleared when that motion ends. The chips above them stay as well.
             updateLiquidPresentationState()
         } else {
             self.results = nextResults
             self.categoryChips = theme.showsCategoryChips && currentMode == .main
-                && (!nextResults.isEmpty || keepsEmptyCategory) ? categoryChips : .none
+                && (!nextResults.isEmpty || keepsEmptyCategory)
+                ? categoryChips
+                : .none
             categoryBar.configure(self.categoryChips, theme: theme)
             updateLiquidPresentationState()
             if !self.results.contains(where: { $0.entry.id == confirmationEntryID }) {
@@ -3411,9 +3394,6 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         let view = preparedResultRows[row]
         let isHeldRow = !results.indices.contains(row)
         let icon = iconCache.image(for: result.entry, context: iconContext)
-        view.selectionBandColor = { [weak self] theme in
-            self?.selectionBandColor(for: theme) ?? theme.selectionColor
-        }
         view.configure(
             result: result,
             icon: icon,
@@ -3445,6 +3425,23 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             refreshSelectionAppearance()
         }
         return true
+    }
+
+    func tableView(
+        _ tableView: NSTableView,
+        selectionIndexesForProposedSelection proposedSelectionIndexes: IndexSet
+    ) -> IndexSet {
+        guard let row = proposedSelectionIndexes.first,
+              proposedSelectionIndexes.count == 1,
+              results.indices.contains(row),
+              results[row].entry.kind != .status else {
+            return proposedSelectionIndexes
+        }
+        noteUserDirectedSelection()
+        if tableView.selectedRow == row {
+            refreshSelectionAppearance()
+        }
+        return proposedSelectionIndexes
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -3523,9 +3520,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         panel.appearance = theme.appearance
         panel.hasShadow = theme.hasShadow
         panel.animationBehavior = .none
-        // Like Spotlight, the launcher accepts keyboard focus without activating Broccoli.
-        // This prevents the previously active app's field editor from receiving characters
-        // while macOS completes an asynchronous application-activation transition.
+        // The panel can claim key status immediately, while the explicit activation request
+        // on presentation completes the keyboard handoff from the previous application.
         panel.becomesKeyOnlyIfNeeded = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         // Resignation is handled explicitly by windowDidResignKey. Automatic panel hiding can
@@ -3563,10 +3559,10 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         host.translatesAutoresizingMaskIntoConstraints = true
         host.autoresizingMask = [.width, .height]
         if theme.surface == .glass {
-            // The window shadow follows the composited window contents. The glass surface
-            // clips everything it draws to its rounded outline, so rectangular corner pixels
-            // never reach WindowServer. Clipping the host as well would antialias that edge
-            // a second time and thin the Dark rim along the arcs.
+            // The window shadow follows the composited window contents. The glass and its
+            // content clip keep everything inside the rounded outline, so rectangular corner
+            // pixels never reach WindowServer. Clipping the host as well would antialias the
+            // glass's own edge a second time.
             host.wantsLayer = true
         }
 
@@ -3661,14 +3657,15 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         content.addSubview(scrollView)
         categoryBar.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(categoryBar)
-        categoryBar.configure(categoryChips, theme: theme)
-        categoryBar.isHidden = !presentsCategoryRow
         let resultsChrome: NSView = scrollView
         let hasResults = presentsResultViewport
         let resultInsets = theme.resultVerticalInsets(resultCount: hasResults ? results.count : 0)
         let resultsTopConstraint = resultsChrome.topAnchor.constraint(
             equalTo: content.topAnchor,
-            constant: theme.resultsTopOffset(resultCount: hasResults ? results.count : 0, showsCategoryRow: presentsCategoryRow)
+            constant: theme.resultsTopOffset(
+                resultCount: hasResults ? results.count : 0,
+                showsCategoryRow: presentsCategoryRow
+            )
         )
         let resultsBottomConstraint = resultsChrome.bottomAnchor.constraint(
             equalTo: content.bottomAnchor,
@@ -3683,10 +3680,6 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             equalToConstant: theme.searchHeight - theme.searchControlVerticalInset * 2)
         searchHeightConstraint.identifier = "Broccoli.searchHeight"
         var constraints = [
-            categoryBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            categoryBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            categoryBar.topAnchor.constraint(equalTo: content.topAnchor, constant: theme.searchHeight),
-            categoryBar.heightAnchor.constraint(equalToConstant: LauncherLiquidGlassMetrics.categoryRowHeight),
             searchChrome.trailingAnchor.constraint(
                 equalTo: content.trailingAnchor,
                 constant: -theme.searchHorizontalInset
@@ -3695,7 +3688,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             // not require separate icon, placeholder, or baseline corrections.
             searchChrome.centerYAnchor.constraint(
                 equalTo: content.topAnchor,
-                constant: theme.searchHeight / 2
+                constant: theme.searchCenterY
             ),
             searchHeightConstraint,
             resultsChrome.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: theme.resultHorizontalInset),
@@ -3705,7 +3698,14 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
                 equalTo: content.leadingAnchor,
                 constant: theme.searchLeadingInset
             ),
+            // The chips scroll under the panel's own edges, so the bar spans its full width.
+            categoryBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            categoryBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            categoryBar.topAnchor.constraint(equalTo: content.topAnchor, constant: theme.searchHeight),
+            categoryBar.heightAnchor.constraint(equalToConstant: LauncherLiquidGlassMetrics.categoryRowHeight),
         ]
+        categoryBar.isHidden = !presentsCategoryRow
+        categoryBar.configure(categoryChips, theme: theme)
         constraints.append(resultsChrome.trailingAnchor.constraint(
             equalTo: content.trailingAnchor,
             constant: -theme.resultHorizontalInset
@@ -3740,7 +3740,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         }
         contentConstraints = constraints
         NSLayoutConstraint.activate(contentConstraints)
-        applyAdditiveInk()
+        applyInkBlend()
         updateModeChrome()
         updateInlineSuggestionPresentation()
         tableView.rowHeight = theme.rowHeight
@@ -3803,10 +3803,10 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             onExecute?(results[row])
         case .cancel:
             if let onEscape { onEscape() } else { handle(.dismiss) }
-        case .cycleCategory(let forward):
-            onCycleCategory?(forward)
         case .dismiss:
             if let onCancel { onCancel() } else { dismiss() }
+        case .cycleCategory(let forward):
+            onCycleCategory?(forward)
         }
     }
 
@@ -3827,32 +3827,32 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         }
     }
 
-    private func applyAdditiveInk() {
-        LauncherAdditiveInk.apply(theme.usesAdditiveInk, to: nativeSearchField)
-        LauncherAdditiveInk.apply(theme.usesAdditiveInk, to: headerSeparator)
+    private func applyInkBlend() {
+        nativeSearchField.setInkBlend(
+            field: theme.searchFieldInkBlend,
+            accessories: theme.searchAccessoryInkBlend,
+            accessoryCeiling: theme.searchAccessoryInkCeiling
+        )
         nativeSearchField.setCompletionInk(theme.searchCompletionInk)
+        LauncherInkBlend.apply(theme.headerSeparatorInkBlend, to: headerSeparator)
         updateSearchFieldResult()
     }
 
     private func updateModeChrome() {
         let placeholder: String
-        let accessibilityLabel: String
         switch currentMode {
         case .main:
             nativeSearchField.setScope(nil)
             // Minimal's collapsed bar is only the caret. The words appear when typing.
             placeholder = theme.design == .minimal ? "" : "Search Broccoli"
-            accessibilityLabel = "Search Broccoli"
         case .fileSearch:
             nativeSearchField.setScope("Files")
             placeholder = "Search names and paths"
-            accessibilityLabel = "Search Files"
         case .clipboard:
             nativeSearchField.setScope("Clipboard")
             placeholder = "Filter history"
-            accessibilityLabel = "Search Clipboard History"
         }
-        searchField.setAccessibilityLabel(accessibilityLabel)
+        searchField.setAccessibilityLabel(currentMode.searchTitle)
         if placeholder.isEmpty {
             nativeSearchField.setCenteredPlaceholder(nil)
         } else {
@@ -3927,21 +3927,24 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         }
         if theme.design == .liquidGlass,
            currentMode == .main,
-           !presentsResultViewport, !presentsCategoryRow {
+           !presentsResultViewport,
+           !presentsCategoryRow {
             return theme.searchHeight
         }
         return theme.panelHeight(resultCount: results.count, showsCategoryRow: presentsCategoryRow)
-    }
-
-    private var presentsCategoryRow: Bool {
-        guard theme.showsCategoryChips, !categoryChips.isEmpty else { return false }
-        return holdsRowsForCollapse || presentsResultViewport || categoryChips.active != nil
     }
 
     private var presentsResultViewport: Bool {
         guard !results.isEmpty else { return false }
         guard theme.design == .liquidGlass, currentMode == .main else { return true }
         return liquidResultsExpanded
+    }
+
+    /// The chips show with the rows they narrow, stay while a collapse clips both, and
+    /// stay above an empty list when the active category has no rows.
+    private var presentsCategoryRow: Bool {
+        guard theme.showsCategoryChips, !categoryChips.isEmpty else { return false }
+        return holdsRowsForCollapse || presentsResultViewport || categoryChips.active != nil
     }
 
     private func updateLiquidPresentationState() {
@@ -4029,9 +4032,11 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         let hasResults = holdsRowsForCollapse || presentsResultViewport
         let insets = theme.resultVerticalInsets(resultCount: hasResults ? results.count : 0)
         resultsTopConstraint?.constant = theme.resultsTopOffset(
-            resultCount: hasResults ? results.count : 0, showsCategoryRow: presentsCategoryRow)
-        categoryBar.isHidden = !presentsCategoryRow
+            resultCount: hasResults ? results.count : 0,
+            showsCategoryRow: presentsCategoryRow
+        )
         resultsBottomConstraint?.constant = -insets.bottom
+        categoryBar.isHidden = !presentsCategoryRow
         if holdsRowsForCollapse {
             if resultsMotionHeightConstraint?.isActive == false, !scrollView.isHidden {
                 setResultsViewportMotionHeight(scrollView.frame.height)
@@ -4065,7 +4070,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     private func updateHeaderSeparatorVisibility() {
         headerSeparator.isHidden = !theme.shouldShowHeaderSeparator(
-            hasResults: holdsRowsForCollapse || presentsResultViewport,
+            hasResults: holdsRowsForCollapse || presentsResultViewport || presentsCategoryRow,
             selectedRow: tableView.selectedRow
         )
         updateHeaderSeparatorFade()
@@ -4171,6 +4176,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     /// Reduce Motion (sampled through the controller's environment) collapses the motion to
     /// the instant commit; an injected duration overrides both for deterministic tests.
+    /// Liquid Glass runs its springs whenever this is nonzero.
     private var effectiveExpansionAnimationDuration: TimeInterval {
         expansionAnimationDuration?()
             ?? (environmentProvider().reducesMotion
@@ -4185,8 +4191,25 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         applyPanelGeometry(frame, display: display) {
             scrollView.alphaValue = 1
             scrollView.isHidden = !presentsResultViewport
+            categoryBar.isHidden = !presentsCategoryRow
         }
         if shapeChanged && panel.hasShadow { panel.invalidateShadow() }
+    }
+
+    /// The compact capsule has circular ends; expanded glass uses continuous corners.
+    /// Keep the content clip and window silhouette on the same geometry.
+    private func syncWindowCornerMask() {
+        let liquidGlass = theme.design == .liquidGlass
+        let radius: CGFloat?
+        if liquidGlass {
+            radius = LauncherLiquidGlassMetrics.surfaceCornerRadius(forHeight: panel.frame.height)
+        } else if let base = theme.windowCornerMaskRadius {
+            radius = min(base, panel.frame.height / 2)
+        } else {
+            radius = nil
+        }
+        panel.setCornerMask(radius: radius, continuous: liquidGlass
+                            && LauncherLiquidGlassMetrics.surfaceCornerCurve(forHeight: panel.frame.height) == .continuous)
     }
 
     /// One nonanimated geometry transaction, shared by the instant commit and every step of
@@ -4205,6 +4228,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             // setFrame(display: true) draws immediately, before our glass layout finishes.
             // Commit the new geometry first; draw and refresh the native shadow afterward.
             if frame != panel.frame { panel.setFrame(frame, display: false, animate: false) }
+            // Keep the mask on the surface's current corner geometry, including short
+            // spring frames, before asking WindowServer to redraw the shadow.
+            syncWindowCornerMask()
             let contentFrame = NSRect(origin: .zero, size: panel.frame.size)
             retainedContentView?.frame = contentFrame
             // Autoresizing only fires when the superview frame actually changes. Force
@@ -4218,6 +4244,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             panel.contentView?.layoutSubtreeIfNeeded()
             updateHeaderSeparatorFade()
             beforeDisplay()
+            // Geometry and its clip commit together. Let AppKit paint on its normal
+            // display pass so a motion callback does not block input on synchronous drawing.
             if display && panel.isVisible { panel.displayIfNeeded() }
         }
     }
@@ -4246,6 +4274,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             categoryBar.configure(categoryChips, theme: theme)
             confirmationEntryID = nil
             tableView.reloadData()
+            updateSearchFieldResult()
         } else {
             reloadResultsPreservingSelection(selectedID)
         }
@@ -4254,8 +4283,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     /// Reloads the table without letting the accent selection drop out and return.
     private func reloadResultsPreservingSelection(_ entryID: String?) {
+        let row = LauncherSelection.preferredRow(preservingEntryID: entryID, in: results)
         performAutomaticSelectionChange {
-            let row = LauncherSelection.preferredRow(preservingEntryID: entryID, in: results)
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0
                 context.allowsImplicitAnimation = false
@@ -4276,8 +4305,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
                 }
                 refreshSelectionAppearance()
             }
-
         }
+        // The same row index can now hold a different result, which the table does not
+        // report as a selection change.
         updateSearchFieldResult()
     }
 
@@ -4307,6 +4337,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         change()
     }
 
+    /// Minimal and Increase Contrast already paint the accent. Liquid Glass stays on the
+    /// theme's neutral band until the coordinator says the user moved the highlight.
     private func selectionBandColor(for theme: LauncherThemeDescriptor) -> NSColor {
         guard theme.design == .liquidGlass,
               !theme.environment.increasesContrast,

@@ -1,6 +1,5 @@
 @preconcurrency import AppKit
 import BroccoliCore
-import SwiftUI
 
 /// Minimal keeps its authored controls and typography in a 550-point shell.
 /// The live panel and Settings preview share these metrics so text, icons, rows,
@@ -160,34 +159,56 @@ enum LauncherMinimalMetrics {
 }
 
 /// The first "Liquid Glass" group in the Figma file is authored at 900 × 75 points. The live
-/// launcher deliberately keeps its established 640 × 58 footprint, so every internal measure
-/// is reduced by the same vertical scale. This preserves the designed optical rhythm instead
-/// of mixing the old 58-point shell with unscaled icon, type, and inset values.
+/// launcher keeps Spotlight's measured 640 × 57 footprint, so every internal measure is
+/// reduced by the same vertical scale. This preserves the designed optical rhythm instead
+/// of mixing the 57-point shell with unscaled icon, type, and inset values.
 enum LauncherLiquidGlassMetrics {
     static let figmaSearchHeight: CGFloat = 75
     static let figmaSearchVerticalInset: CGFloat = 16
-    static let figmaSeparatorTopInset: CGFloat = 73
-    static let figmaSeparatorHorizontalInset: CGFloat = 25
     static let figmaSeparatorThickness: CGFloat = 1
     static let figmaSeparatorAngleDegrees: CGFloat = 0
 
     static let width: CGFloat = 640
-    static let searchHeight: CGFloat = 58
+    static let searchHeight: CGFloat = 57
+    /// Spotlight result icons repeat every 112 pixels in a 2× capture.
+    static let rowHeight: CGFloat = 56
     static let scale = searchHeight / figmaSearchHeight
-    // Preserve the search capsule's curvature when rows expand the same glass surface.
-    static let cornerRadius = searchHeight / 2
-    // The glass clip and the Dark rim share this curve, so the rim follows the clipped edge.
-    static let cornerCurve: CALayerCornerCurve = .continuous
+    /// Spotlight's compact capsule has round ends. A half-height continuous curve
+    /// narrows into a point at each end instead of meeting with a smooth tangent.
+    static let cornerRadius: CGFloat = 27.5
+    /// Spotlight's expanded corner, measured on the 2× captures from 18 Oct 2026: a
+    /// continuous curve of 27.5 pt, top and bottom.
+    static let expandedCornerRadius: CGFloat = 27.5
+    static let expandedCornerCurve: CALayerCornerCurve = .continuous
+    static let cornerCurve: CALayerCornerCurve = .circular
+
+    static func surfaceCornerRadius(forHeight height: CGFloat) -> CGFloat {
+        let radius = height > searchHeight ? expandedCornerRadius : cornerRadius
+        return min(radius, max(0, height) / 2)
+    }
+
+    static func surfaceCornerCurve(forHeight height: CGFloat) -> CALayerCornerCurve {
+        height > searchHeight ? expandedCornerCurve : cornerCurve
+    }
+
     static let searchFontSize: CGFloat = 26
+    /// The clear button's side. The magnifier's side uses `searchLeadingInset`.
     static let searchHorizontalInset: CGFloat = 20
+    /// Distance from the bar's left edge to the field, which puts the magnifier's ink
+    /// 22.5 points from that edge, as in Spotlight.
+    static let searchLeadingInset: CGFloat = 22
     static let searchVerticalInset = figmaSearchVerticalInset * scale
+    /// Spotlight sets its query's cap height one point above the bar's center: 18 points
+    /// above the caps and 20 below the baseline. The magnifier, query, caret, scope token,
+    /// and clear button rise together by this much.
+    static let searchOpticalLift: CGFloat = 1
     // Spotlight's magnifier has slightly more optical height than its 26-point query. Give the
     // symbol a real 28-point canvas instead of asking a 26-point bitmap to scale past its bounds
     // (which was clamped and therefore produced no visible size change).
     static let searchSymbolSize: CGFloat = 28
     static let searchSymbolPointSize: CGFloat = 27.8
-    static let searchTextHorizontalOffset: CGFloat = -10
-    static let searchSymbolTextGap: CGFloat = searchHorizontalInset
+    static let searchTextHorizontalOffset: CGFloat = -6.5
+    static let searchSymbolTextGap: CGFloat = 20
     // The output canvas now carries the intended optical size directly, so no ineffective
     // post-render enlargement is needed and the magnifier handle remains safely inside it.
     static let searchSymbolDrawingScale: CGFloat = 1
@@ -199,18 +220,59 @@ enum LauncherLiquidGlassMetrics {
     /// height. Measured on the rendered field, not derived, because the button inset is
     /// AppKit's.
     static let searchSymbolVerticalOffset: CGFloat = 0.5
-    static let resultIconSize: CGFloat = 50
+    /// Spotlight's selection band is inset this far from the panel's left and right edges.
+    static let resultSelectionHorizontalInset: CGFloat = 10
+    /// The results viewport's inset. `NSTableView`'s full-width cell inset makes up the rest
+    /// of the band's inset, so each row cell spans exactly the band's width.
+    static let resultHorizontalInset =
+        resultSelectionHorizontalInset - LauncherMinimalMetrics.resultTableHorizontalInset
+    /// Spotlight's selection band fills its 56-point result row.
+    static let resultSelectionHeight: CGFloat = 56
+    static let resultSelectionVerticalInset = (rowHeight - resultSelectionHeight) / 2
+    /// Spotlight's band corners fit a circular arc of this radius.
+    static let resultSelectionCornerRadius: CGFloat = 18
+    static let resultSelectionCornerCurve: CALayerCornerCurve = .circular
+    /// Spotlight adds 35 per channel over both (32,32,32) and (55,57,57) Dark
+    /// surfaces. Add opaque neutral gray with plus-lighter so the lift stays constant.
+    static let darkSelectionLift: CGFloat = 35.0 / 255
+    /// Light keeps its measured black overlay until equivalent paired evidence is available.
+    static let lightSelectionOpacity: CGFloat = 0.11
+    /// Spotlight's app icons show a 36.5-point body, which macOS draws inside a 45-point
+    /// canvas. Symbol plates match that visible body within the same column.
+    static let resultIconSize: CGFloat = 45
     static let resultIconBody: CGFloat = 36.5
+    /// Spotlight's app-icon body starts this far from the panel's left edge.
+    static let resultIconVisibleLeadingInset: CGFloat = 17.5
+    /// Spotlight's result titles start this far from the panel's left edge.
+    static let resultTitleLeadingInset: CGFloat = 71.5
+    /// A 17-point title label draws its first letter this far after its alignment rect's
+    /// leading edge.
+    static let resultTitleInkInset: CGFloat = 1
+    /// Shortcuts, and titles in rows without one, end this far from the panel's right edge.
+    static let resultContentTrailingInset: CGFloat = 28
+    /// Leading edge of the icon column inside a row cell, on a Retina pixel. AppKit would round
+    /// the exact 3.25 to 3.5; 3 puts the app-icon body within a quarter point of
+    /// `resultIconVisibleLeadingInset`.
+    static let resultIconSlotLeadingInset =
+        ((resultIconVisibleLeadingInset - resultSelectionHorizontalInset - (resultIconSize - resultIconBody) / 2)
+            * 2).rounded(.down) / 2
+    /// Gap between the icon column and the title label that puts the title's first letter on
+    /// `resultTitleLeadingInset`.
+    static let resultTitleSpacingAfterIconSlot =
+        resultTitleLeadingInset - resultTitleInkInset - resultSelectionHorizontalInset
+            - resultIconSlotLeadingInset - resultIconSize
+    static let resultTrailingInset = resultContentTrailingInset - resultSelectionHorizontalInset
     static let resultActionIconOpticalSize: CGFloat = 30
     static let resultClipboardIconOpticalSize: CGFloat = 48
-    /// The Settings plate created for Minimal, at this column's size. The glyph keeps
+    /// The Settings plate created for Minimal, at this body's size. The glyph keeps
     /// the same share of the plate.
     static let resultSymbolGlyphSize: CGFloat =
         LauncherMinimalMetrics.resultSymbolGlyphSize
-            * resultIconSize
+            * resultIconBody
             / LauncherMinimalMetrics.resultIconBody
-    // The System Settings icon that marks a Settings pane result, at its bottom-right corner.
-    static let resultSettingsBadgeSize: CGFloat = 20
+    // The System Settings icon that marks a Settings pane result, at its bottom-right corner:
+    // two-fifths of the icon column.
+    static let resultSettingsBadgeSize: CGFloat = 18
     static let statusIconSize: CGFloat = 22
     // Keep result selection bars clear of both the header rule and the rounded lower edge.
     // Matching top and bottom insets preserves the panel's rhythm at every result count.
@@ -219,33 +281,64 @@ enum LauncherLiquidGlassMetrics {
     // Enlarge the invisible native field equally above and below the authored inset. This
     // provides font-rendering headroom without changing either centered midY.
     static let searchControlVerticalOutset: CGFloat = 8
-    static let separatorTopInset = figmaSeparatorTopInset * scale
-    static let separatorHorizontalInset = figmaSeparatorHorizontalInset * scale
+    /// Spotlight's header rule starts 56 points below the panel's top edge, on the bar's last
+    /// point, and stops 20 points short of each side.
+    static let separatorTopInset: CGFloat = 56
+    static let separatorHorizontalInset: CGFloat = 20
     // A one-point divider stays one Retina point after the surrounding geometry is resized.
     static let separatorThickness = figmaSeparatorThickness
     static let separatorAngleDegrees = figmaSeparatorAngleDegrees
 
-    /// Dark keeps the backdrop's hue by darkening SwiftUI's regular material with neutral black
-    /// instead of blending toward gray. Every Dark ink below is a neutral lift added to the
-    /// surface (plus-lighter), so its color comes from the wallpaper; the rim is half the
-    /// placeholder and magnifier lift.
-    static let darkMaterial: Material = .regularMaterial
-    static let darkShadeOpacity: Double = 0.36
-    static let darkRimLift: Double = 0.125
-    static let darkRimLiftIncreasedContrast: Double = 0.22
-    static let darkInkLift: CGFloat = 0.50
+    /// Spotlight's surface, measured against it. `.clear` draws a rim far brighter than
+    /// Spotlight's.
+    static let glassStyle: NSGlassEffectView.Style = .regular
+    /// Untinted Light glass measured 8 to 10 luminance darker than Spotlight's fill; this
+    /// tint closes that gap to within 6 per channel.
+    static let lightGlassTint = NSColor(white: 1, alpha: 0.12)
+    /// Keep Dark's native adaptive material. A constant tint changes its translucency
+    /// and cannot reproduce Spotlight over different desktop content.
+    static let darkGlassTint: NSColor? = nil
+
+    static func glassTint(isDark: Bool) -> NSColor? {
+        isDark ? darkGlassTint : lightGlassTint
+    }
+
+    /// The results island covers this much of the bar island's lower edge, where the bar's
+    /// glass draws its bottom rim: 1.5 points of rim and the start of its glow.
+    static let barRimCover: CGFloat = 2
+    /// Inside that edge the results island fades out over this distance, so the two islands'
+    /// glass blends instead of tracing the bar's ends. Wider reaches the query's line.
+    static let islandBlend: CGFloat = 16
+    /// The bar's glass reaches this far under the results island's opaque edge, so
+    /// antialiasing never leaves a crack between the islands.
+    static let islandSeamOverlap: CGFloat = 0.5
+
+    /// Every Dark ink is a neutral lift added to the glass (plus-lighter), so its color
+    /// comes from the wallpaper. The placeholder, magnifier, and clear button match
+    /// Spotlight's +125 per channel.
+    static let darkInkLift: CGFloat = 0.49
+    /// Spotlight's placeholder, magnifier, and clear button stop brightening at this gray:
+    /// over bright glass they measured a neutral (242,242,242), min(fill + 125, 242) per
+    /// channel. Glyph copies in this gray take the darker of themselves and what is beneath.
+    static let darkInkCeiling: CGFloat = 242.0 / 255
     static let darkQueryLift: CGFloat = 0.88
     static let darkRuleLift: CGFloat = 0.12
+    /// Light placeholder, magnifier, and clear button: black at this opacity subtracted from
+    /// the glass (plus-darker), which matches Spotlight's −124 per channel on clean stems and
+    /// keeps the wallpaper's hue.
+    static let lightInkOpacity: CGFloat = 0.485
+    /// Light typed query: black at this opacity subtracted from the glass, Spotlight's
+    /// fill − 179 per channel, the same hue-carrying ink as its result titles.
+    static let lightQueryOpacity: CGFloat = 0.70
+    /// Light header rule: Spotlight's rule is 25 below the fill.
+    static let lightRuleOpacity: CGFloat = 0.125
+    /// Spotlight's Dark result titles are pure white.
+    static let darkResultTitleColor = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+
     /// Spotlight shows the selected result's icon at the field's trailing end, in place of
     /// the clear button. Its body measured 26 to 26.4 points against the same artwork drawn
     /// in a 32-point icon at 25.6, so the icon is 32.5 points. It is centered 36 points
     /// from the panel's right edge: 16 points inside the clear button's trailing edge.
-    static let resultSelectionVerticalInset: CGFloat = 0
-    static let resultSelectionCornerRadius: CGFloat = 18
-    static let resultSelectionCornerCurve: CALayerCornerCurve = .circular
-    static let darkSelectionLift: CGFloat = 35.0 / 255
-    static let darkResultTitleColor = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-    static let resultSelectionHorizontalInset: CGFloat = 10
     static let searchResultIconSize: CGFloat = 32.5
     static let searchResultIconCenterInset: CGFloat = 16
     /// Spotlight centers the trailing icon and the completion highlight 28 points below the
@@ -265,11 +358,8 @@ enum LauncherLiquidGlassMetrics {
     static let lightCompletionInkOpacity: CGFloat = 0.50
     static let darkCompletionInkLift: CGFloat = darkInkLift
 
-    /// rounded up to a Retina pixel (27.5 points), 18 points tall with 5-point circular
-    /// corners, and starts 7.5 points after the phrase's advance.
     /// Spotlight's category chips sit 10 points below the header rule and 11 above the first
     /// selection band: 39 points more than the results keep below the rule without them.
-    static let lightSelectionOpacity: CGFloat = 0.11
     static let categoryRowHeight: CGFloat = 39
     static let categoryChipTopInset: CGFloat = 10
     static let categoryChipHeight: CGFloat = 26
@@ -316,9 +406,12 @@ enum LauncherLiquidGlassMetrics {
     static let lightTabHintKeycapOpacity: CGFloat = 35.0 / 255
 }
 
-/// Motion for the launcher's height change while a search is showing. Opening and closing
-/// stay instant. Reduce Motion replaces these with the instant commit. Minimal is the
-/// quicker of the two so a changing result count does not linger.
+/// Motion for the launcher's height change while a search is showing, and Liquid Glass's
+/// appearance. Dismissal is instant, and so is Minimal's appearance. Reduce Motion replaces
+/// all of it with the instant commit.
+///
+/// The Liquid Glass values were measured from a 60 fps recording of Spotlight on macOS 27,
+/// by tracking the 1-pixel contact line outside its glass rim in every frame.
 enum LauncherMotionMetrics {
     static let liquidGlassExpansionAnimationDuration: TimeInterval = 0.18
     static let minimalExpansionAnimationDuration: TimeInterval = 0.08
@@ -394,14 +487,30 @@ struct LauncherThemeDescriptor {
     let showsShortcuts: Bool
     let originX: CGFloat
     let originY: CGFloat
+    /// How many complete rows fit in the viewport. Minimal uses the stored preference
+    /// (3...10). Liquid Glass uses that preference capped at `liquidGlassVisibleResultCap`.
+    /// Panel height and the result table both read this value.
     let visibleResultCount: Int
 
+    /// Liquid Glass shows at most this many rows at once. Extra matches still scroll.
+    static let liquidGlassVisibleResultCap = 7
+
+    static func visibleResultCount(for design: LauncherDesign, preference: Int) -> Int {
+        switch design {
+        case .liquidGlass: min(preference, liquidGlassVisibleResultCap)
+        case .minimal: preference
+        }
+    }
+
     var iconContext: IconRenderContext {
-        environment.iconContext(mode: isDark ? .dark : .light,
+        // Native artwork follows macOS, independently of the launcher's color override.
+        environment.iconContext(mode: .system,
             pointSize: design == .liquidGlass ? LauncherLiquidGlassMetrics.resultIconSize : LauncherMinimalMetrics.resultNativeIconSize)
     }
 
-    var drawingAppearance: NSAppearance { iconContext.drawingAppearance }
+    var drawingAppearance: NSAppearance {
+        environment.iconContext(mode: isDark ? .dark : .light, pointSize: 40).drawingAppearance
+    }
 
     /// The color a Minimal surface draws in place of its material. `nil` shows the material.
     var surfaceFill: NSColor? {
@@ -416,13 +525,14 @@ struct LauncherThemeDescriptor {
         surface == .blurredFill ? LauncherMinimalMetrics.darkBackdropBlurRadius : 0
     }
 
-    /// Radius of the window's own rounded shape. `nil` keeps AppKit's shape.
-    var windowCornerMaskRadius: CGFloat? {
-        switch design {
-        case .minimal: cornerRadius
-        case .liquidGlass: nil
-        }
-    }
+    /// Radius of the window's own rounded shape. `nil` keeps AppKit's shape. Liquid Glass
+    /// needs it as well: without a window shape, WindowServer traces the expanded panel's
+    /// shadow and contact line as a rectangle with square or stepped corners.
+    var windowCornerMaskRadius: CGFloat? { cornerRadius }
+
+    /// Liquid Glass asks for Spotlight's deep window shadow where the system supports it.
+    /// Minimal keeps the system's borderless shadow.
+    var usesDeepWindowShadow: Bool { design == .liquidGlass && hasShadow }
 
     var resultSubtitleColor: NSColor {
         switch design {
@@ -446,8 +556,8 @@ struct LauncherThemeDescriptor {
     var searchPlaceholderColor: NSColor {
         switch design {
         case .liquidGlass:
-            // Device ink, not a catalog color. Semantic labels still pick up wallpaper chroma
-            // through HUD even when vibrancy is off. This is the same ink as the glyph.
+            // The magnifier's ink and blend. No catalog color or vibrancy setting reproduces
+            // Spotlight's placeholder over glass.
             return searchIconColor
         case .minimal:
             return .placeholderTextColor
@@ -459,7 +569,16 @@ struct LauncherThemeDescriptor {
     var searchLeadingInset: CGFloat {
         switch design {
         case .minimal: LauncherMinimalMetrics.searchLeadingInset
-        case .liquidGlass: searchHorizontalInset
+        case .liquidGlass: LauncherLiquidGlassMetrics.searchLeadingInset
+        }
+    }
+
+    /// Where the search field's center sits, measured down from the panel's top edge.
+    /// Everything in the field is positioned from that center.
+    var searchCenterY: CGFloat {
+        switch design {
+        case .minimal: searchHeight / 2
+        case .liquidGlass: searchHeight / 2 - LauncherLiquidGlassMetrics.searchOpticalLift
         }
     }
 
@@ -490,12 +609,34 @@ struct LauncherThemeDescriptor {
         case .liquidGlass:
             return isDark
                 ? Self.additiveLift(LauncherLiquidGlassMetrics.darkQueryLift)
-                : searchIconColor
+                : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: LauncherLiquidGlassMetrics.lightQueryOpacity)
         }
     }
 
-    /// Dark Liquid Glass ink is opaque neutral gray composited additively over the surface.
-    var usesAdditiveInk: Bool { design == .liquidGlass && isDark }
+    /// The blend for the whole search field, including the typed query and caret. Dark
+    /// Liquid Glass ink is opaque neutral gray added to the glass; Light ink is translucent
+    /// black subtracted from it.
+    var searchFieldInkBlend: LauncherInkBlend? {
+        guard design == .liquidGlass else { return nil }
+        return isDark ? .plusLighter : .plusDarker
+    }
+
+    /// The blend for the placeholder, magnifier, and clear button.
+    var searchAccessoryInkBlend: LauncherInkBlend? {
+        guard design == .liquidGlass else { return nil }
+        return isDark ? .plusLighter : .plusDarker
+    }
+
+    /// The brightest the placeholder, magnifier, and clear button may draw. `nil` leaves
+    /// their blended ink uncapped.
+    var searchAccessoryInkCeiling: NSColor? {
+        guard design == .liquidGlass, isDark else { return nil }
+        return Self.additiveLift(LauncherLiquidGlassMetrics.darkInkCeiling)
+    }
+
+    var headerSeparatorInkBlend: LauncherInkBlend? {
+        design == .liquidGlass && isDark ? .plusLighter : nil
+    }
 
     /// Liquid Glass shows the selected result's icon and title completion in the search
     /// field, as Spotlight does. Minimal keeps the plain field.
@@ -527,7 +668,7 @@ struct LauncherThemeDescriptor {
         case .liquidGlass:
             return isDark
                 ? Self.additiveLift(LauncherLiquidGlassMetrics.darkInkLift)
-                : NSColor(calibratedWhite: 0, alpha: 1)
+                : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: LauncherLiquidGlassMetrics.lightInkOpacity)
         case .minimal:
             return isDark
                 ? NSColor.white.withAlphaComponent(0.85)
@@ -539,7 +680,7 @@ struct LauncherThemeDescriptor {
         if design == .liquidGlass {
             return isDark
                 ? Self.additiveLift(LauncherLiquidGlassMetrics.darkRuleLift)
-                : searchIconColor.withAlphaComponent(0.25)
+                : NSColor(calibratedWhite: 0, alpha: LauncherLiquidGlassMetrics.lightRuleOpacity)
         }
         if isDark {
             let alpha = environment.increasesContrast
@@ -605,13 +746,25 @@ struct LauncherThemeDescriptor {
         }
     }
 
-    func displayedResultCount(for resultCount: Int) -> Int {
-        min(max(0, resultCount), visibleResultCount)
+    /// Space the selection band leaves above and below itself inside a row.
+    var resultSelectionVerticalInset: CGFloat {
+        switch design {
+        case .minimal: 0
+        case .liquidGlass: LauncherLiquidGlassMetrics.resultSelectionVerticalInset
+        }
     }
 
-    func resultVerticalInsets(resultCount: Int) -> (top: CGFloat, bottom: CGFloat) {
-        guard displayedResultCount(for: resultCount) > 0 else { return (0, 0) }
-        return (resultTopInset, resultBottomInset)
+    /// Whether a selected row trades its title, subtitle, shortcut, and symbol colors for the
+    /// selected text colors. Liquid Glass's neutral band keeps the row's own colors, as
+    /// Spotlight's does; its Increase Contrast accent band does not.
+    var selectionRecolorsContent: Bool {
+        design == .minimal || environment.increasesContrast
+    }
+
+    /// Only the neutral Dark band adds to the glass. Keep this blend on its own view so
+    /// selection does not brighten the row's text or artwork. Accent bands blend normally.
+    var selectionBandInkBlend: LauncherInkBlend? {
+        design == .liquidGlass && isDark && !environment.increasesContrast ? .plusLighter : nil
     }
 
     var resultTitleColor: NSColor {
@@ -672,22 +825,27 @@ struct LauncherThemeDescriptor {
             )
     }
 
-
-
-
-
-    var resultSelectionVerticalInset: CGFloat {
-        switch design {
-        case .minimal: 0
-        case .liquidGlass: LauncherLiquidGlassMetrics.resultSelectionVerticalInset
-        }
+    func displayedResultCount(for resultCount: Int) -> Int {
+        min(max(0, resultCount), visibleResultCount)
     }
 
-    var selectionBandInkBlend: LauncherInkBlend? {
-        design == .liquidGlass && isDark && !environment.increasesContrast ? .plusLighter : nil
+    func resultVerticalInsets(resultCount: Int) -> (top: CGFloat, bottom: CGFloat) {
+        guard displayedResultCount(for: resultCount) > 0 else { return (0, 0) }
+        return (resultTopInset, resultBottomInset)
     }
 
-    var selectionRecolorsContent: Bool { design == .minimal || environment.increasesContrast }
+    func panelHeight(resultCount: Int, showsCategoryRow: Bool = false) -> CGFloat {
+        // The window grows in complete viewport rows so query changes do not leave an empty
+        // band or make the launcher jump. Extra matches stay in the document and scroll
+        // inside that fixed viewport. Status messages occupy the same row as ordinary
+        // results; geometry depends on count, never result kind.
+        // NSTableView reserves its vertical intercell spacing after every row, including the
+        // last one. Keep the visual bottom inset outside the scroll viewport so a short list
+        // still sizes the viewport to its document, and a long list scrolls in complete rows.
+        let insets = resultVerticalInsets(resultCount: resultCount)
+        return searchHeight + categoryRowHeight(resultCount: resultCount, showsCategoryRow: showsCategoryRow)
+            + insets.top + resultsViewportHeight(resultCount: resultCount) + insets.bottom
+    }
 
     /// Liquid Glass narrows a search by result category with a row of chips under the rule.
     var showsCategoryChips: Bool { design == .liquidGlass }
@@ -724,19 +882,6 @@ struct LauncherThemeDescriptor {
             : LauncherCategoryChipInk(
                 fill: NSColor(white: isDark ? 1 : 0, alpha: isDark ? LauncherLiquidGlassMetrics.darkActiveCategoryChipFillOpacity : LauncherLiquidGlassMetrics.lightSelectionOpacity),
                 fillBlend: nil, label: label, labelBlend: nil)
-    }
-
-    func panelHeight(resultCount: Int, showsCategoryRow: Bool = false) -> CGFloat {
-        // The window grows in complete viewport rows so query changes do not leave an empty
-        // band or make the launcher jump. Extra matches stay in the document and scroll
-        // inside that fixed viewport. Status messages occupy the same row as ordinary
-        // results; geometry depends on count, never result kind.
-        // NSTableView reserves its vertical intercell spacing after every row, including the
-        // last one. Keep the visual bottom inset outside the scroll viewport so a short list
-        // still sizes the viewport to its document, and a long list scrolls in complete rows.
-        let insets = resultVerticalInsets(resultCount: resultCount)
-        return searchHeight + categoryRowHeight(resultCount: resultCount, showsCategoryRow: showsCategoryRow) + insets.top
-            + resultsViewportHeight(resultCount: resultCount) + insets.bottom
     }
 
     func resultsDocumentHeight(resultCount: Int) -> CGFloat {
@@ -817,7 +962,8 @@ final class LauncherThemeController {
                 showsShortcuts: preferences.showsShortcuts,
                 originX: CGFloat(preferences.originX),
                 originY: CGFloat(preferences.originY),
-                visibleResultCount: preferences.visibleResultCount
+                visibleResultCount: LauncherThemeDescriptor.visibleResultCount(
+                    for: preferences.design, preference: preferences.visibleResultCount)
             )
         case .liquidGlass:
             return LauncherThemeDescriptor(
@@ -827,34 +973,38 @@ final class LauncherThemeController {
                 width: LauncherLiquidGlassMetrics.width,
                 cornerRadius: LauncherLiquidGlassMetrics.cornerRadius,
                 searchHeight: LauncherLiquidGlassMetrics.searchHeight,
-                // Search and results remain equal-height bands. Insets live outside the table
-                // viewport so they create breathing room without stretching any result row.
-                rowHeight: LauncherLiquidGlassMetrics.searchHeight,
+                // Results keep Spotlight's 56-point pitch independently of the search capsule.
+                rowHeight: LauncherLiquidGlassMetrics.rowHeight,
                 searchFontSize: LauncherLiquidGlassMetrics.searchFontSize,
                 searchHorizontalInset: LauncherLiquidGlassMetrics.searchHorizontalInset,
                 searchVerticalInset: LauncherLiquidGlassMetrics.searchVerticalInset,
-                resultHorizontalInset: 10,
+                resultHorizontalInset: LauncherLiquidGlassMetrics.resultHorizontalInset,
                 resultTopInset: LauncherLiquidGlassMetrics.resultTopInset,
                 resultBottomInset: LauncherLiquidGlassMetrics.resultBottomInset,
                 rowSpacing: 0,
                 surface: .glass,
                 appearance: appearance,
                 backgroundColor: dark ? NSColor(calibratedWhite: 0.035, alpha: 0.99) : NSColor(calibratedWhite: 0.99, alpha: 0.99),
-                selectionColor: contrast ? .controlAccentColor : (dark
-                    ? NSColor(srgbRed: LauncherLiquidGlassMetrics.darkSelectionLift,
-                              green: LauncherLiquidGlassMetrics.darkSelectionLift,
-                              blue: LauncherLiquidGlassMetrics.darkSelectionLift, alpha: 1)
-                    : NSColor(white: 0, alpha: LauncherLiquidGlassMetrics.lightSelectionOpacity)),
+                // Increase Contrast keeps the solid accent band and its selected text colors.
+                selectionColor: contrast
+                    ? .controlAccentColor
+                    : (dark
+                        ? NSColor(
+                            srgbRed: LauncherLiquidGlassMetrics.darkSelectionLift,
+                            green: LauncherLiquidGlassMetrics.darkSelectionLift,
+                            blue: LauncherLiquidGlassMetrics.darkSelectionLift, alpha: 1)
+                        : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: LauncherLiquidGlassMetrics.lightSelectionOpacity)),
                 selectedTextColor: .alternateSelectedControlTextColor,
                 selectedShortcutTextColor: .alternateSelectedControlTextColor,
-                // Glass supplies the backdrop; the floating panel also needs a native window
-                // shadow to remain distinguishable over bright application backgrounds.
+                // The glass brings no shadow of its own. The native window shadow, tracing
+                // the capsule, draws the contact line and the rim at the capsule's ends.
                 hasShadow: true,
                 showsSubtitles: preferences.showsSubtitles,
                 showsShortcuts: preferences.showsShortcuts,
                 originX: CGFloat(preferences.originX),
                 originY: CGFloat(preferences.originY),
-                visibleResultCount: preferences.visibleResultCount
+                visibleResultCount: LauncherThemeDescriptor.visibleResultCount(
+                    for: preferences.design, preference: preferences.visibleResultCount)
             )
         }
     }
