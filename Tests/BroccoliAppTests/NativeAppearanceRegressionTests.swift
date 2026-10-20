@@ -6,7 +6,50 @@ import XCTest
 
 @MainActor
 final class NativeAppearanceRegressionTests: XCTestCase {
-    func testLiquidSurfaceMaterialAcrossAppearanceAndAccessibilityMatrix() throws {
+    func testLauncherOverridesKeepSystemArtworkWhileChangingSurfaceAppearance() throws {
+        // An adaptive source makes a wrong appearance visible in the resulting pixels,
+        // without depending on which icon renditions this version of macOS ships.
+        let adaptiveIcon = NSImage(size: NSSize(width: 40, height: 40), flipped: false) { rect in
+            let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            (dark ? NSColor.blue : NSColor.red).setFill()
+            rect.fill()
+            return true
+        }
+        for systemAppearance in [LauncherPreviewResolvedAppearance.light, .dark] {
+            for contrast in [false, true] {
+                let environment = LauncherAppearanceEnvironment(
+                    reducesTransparency: false, increasesContrast: contrast,
+                    resolvedAppearance: systemAppearance, backingScale: 2)
+                for design in LauncherDesign.allCases {
+                    var fingerprints: Set<Int> = []
+                    for mode in [LauncherAppearanceMode.system, .light, .dark] {
+                        var preferences = LauncherAppearancePreferences.defaults(design: design)
+                        preferences.mode = mode
+                        let theme = LauncherThemeController().descriptor(for: preferences, environment: environment)
+                        XCTAssertEqual(theme.iconContext.appearance, systemAppearance)
+                        XCTAssertEqual(theme.iconContext.increasesContrast, contrast)
+                        XCTAssertEqual(theme.iconContext.backingScale, 2)
+                        let expectedDark = mode == .system ? systemAppearance == .dark : mode == .dark
+                        XCTAssertEqual(theme.isDark, expectedDark)
+                        XCTAssertEqual(theme.drawingAppearance.bestMatch(from: [.aqua, .darkAqua]),
+                                       expectedDark ? .darkAqua : .aqua)
+                        let key = LauncherPreviewCacheKey(design: design, appearance: mode, environment: environment)
+                        XCTAssertEqual(key.iconContext, theme.iconContext, "Preview and launcher share native artwork")
+
+                        var icon: MaterializedSystemSettingsIcon?
+                        theme.iconContext.drawingAppearance.performAsCurrentDrawingAppearance {
+                            icon = SystemSettingsNativeIconResolver.materializeImage(
+                                adaptiveIcon, pointSize: theme.iconContext.pointSize, backingScale: 2)
+                        }
+                        fingerprints.insert(try XCTUnwrap(icon).fingerprint)
+                    }
+                    XCTAssertEqual(fingerprints.count, 1, "Launcher overrides must preserve native icon pixels")
+                }
+            }
+        }
+    }
+
+    func testLiquidSurfaceGlassAcrossAppearanceAndAccessibilityMatrix() throws {
         _ = NSApplication.shared
         for dark in [false, true] {
             for transparency in [false, true] {
@@ -22,24 +65,31 @@ final class NativeAppearanceRegressionTests: XCTestCase {
                         XCTAssertEqual(theme.isDark, dark)
                         XCTAssertEqual(theme.surface, .glass)
                         XCTAssertTrue(theme.hasShadow)
-                        XCTAssertEqual(theme.iconContext.pointSize, 50)
-                        let surface = LauncherLiquidGlassSurfaceView()
+                        XCTAssertEqual(theme.iconContext.pointSize, 45)
+                        let surface = LauncherLiquidGlassSurfaceView(
+                            frame: NSRect(x: 0, y: 0, width: theme.width, height: theme.searchHeight))
                         surface.appearance = theme.drawingAppearance
                         surface.layoutSubtreeIfNeeded()
-                        // One visible backdrop carries the whole surface in every appearance and
-                        // accessibility combination: the HUD in Light, the SwiftUI material in
-                        // Dark. Each adapts to Reduce Transparency and Increase Contrast itself.
-                        let material = try XCTUnwrap(surface.glassClip.subviews.compactMap { $0 as? NSVisualEffectView }.first)
-                        let backdrop = try XCTUnwrap(surface.glassClip.subviews.first { $0 is NSHostingView<LauncherDarkGlassBackdrop> })
-                        XCTAssertEqual(material.isHidden, dark)
-                        XCTAssertEqual(backdrop.isHidden, !dark)
-                        XCTAssertEqual(surface.rim.isHidden, !dark)
-                        XCTAssertEqual(material.state, dark ? .inactive : .active)
-                        XCTAssertEqual(material.material, .hudWindow)
-                        XCTAssertEqual(material.blendingMode, .behindWindow)
-                        XCTAssertFalse(material.wantsLayer, "Layer-backing the HUD drops vibrancy for labels and the header rule")
-                        XCTAssertEqual(surface.glassClip.layer?.cornerRadius, LauncherLiquidGlassMetrics.cornerRadius)
-                        XCTAssertTrue(surface.glassClip.layer?.masksToBounds == true)
+                        // The persistent glass carries every appearance/accessibility
+                        // combination. Native accessibility material changes still need
+                        // live inspection; injecting these flags checks our policy only.
+                        surface.assertSpotlightGlass(dark: dark)
+                        XCTAssertEqual(theme.usesDeepWindowShadow, true)
+                        XCTAssertEqual(theme.searchFieldInkBlend, dark ? .plusLighter : .plusDarker)
+                        XCTAssertEqual(theme.searchAccessoryInkBlend, dark ? .plusLighter : .plusDarker)
+                        XCTAssertEqual(theme.searchAccessoryInkCeiling != nil, dark)
+                        // Spotlight's neutral band keeps row colors; Increase Contrast keeps
+                        // the solid accent band and the selected text colors.
+                        XCTAssertEqual(theme.selectionRecolorsContent, contrast)
+                        if contrast {
+                            XCTAssertTrue(theme.selectionColor.isEqual(NSColor.controlAccentColor))
+                            XCTAssertNil(theme.selectionBandInkBlend)
+                        } else {
+                            let band = try XCTUnwrap(theme.selectionColor.usingColorSpace(.sRGB))
+                            XCTAssertEqual(band.redComponent, dark ? 35.0 / 255 : 0, accuracy: 0.0001)
+                            XCTAssertEqual(band.alphaComponent, dark ? 1 : 0.11, accuracy: 0.0001)
+                            XCTAssertEqual(theme.selectionBandInkBlend, dark ? .plusLighter : nil)
+                        }
                         let minimal = LauncherThemeController().descriptor(
                             for: .defaults(design: .minimal), environment: environment)
                         let expectedMinimalSurface: LauncherThemeDescriptor.Surface =
@@ -115,18 +165,21 @@ final class NativeAppearanceRegressionTests: XCTestCase {
         _ = NSApplication.shared
         let result = LauncherPreviewFixture.standard.results[2]
         let row = ResultRowView()
-        let theme = LauncherThemeController().descriptor(for: .defaults(design: .liquidGlass))
+        // Increase Contrast keeps the accent band, a dynamic color.
+        let theme = LauncherThemeController().descriptor(
+            for: .defaults(design: .liquidGlass), reducedTransparency: false, increasedContrast: true)
         row.configure(result: result, icon: IconCache(startsNativeIconResolution: false).image(for: result.entry),
                       confirmation: false, row: 0, selected: true, theme: theme)
+        let band = row.selectionBandView
         for name in [NSAppearance.Name.aqua, .darkAqua, .accessibilityHighContrastDarkAqua] {
             row.appearance = NSAppearance(named: name)
             row.viewDidChangeEffectiveAppearance()
             row.effectiveAppearance.performAsCurrentDrawingAppearance {
-                XCTAssertEqual(row.layer?.backgroundColor, NSColor.controlAccentColor.cgColor)
+                XCTAssertEqual(band.layer?.backgroundColor, NSColor.controlAccentColor.cgColor)
             }
         }
         row.setSelected(false)
-        XCTAssertEqual(row.layer?.backgroundColor, NSColor.clear.cgColor)
+        XCTAssertEqual(band.layer?.backgroundColor, NSColor.clear.cgColor)
     }
 
     func testInteractivePreviewKeepsContentQuerySelectionAndFocusDuringAppearanceUpdate() throws {
@@ -224,25 +277,22 @@ final class NativeAppearanceRegressionTests: XCTestCase {
             XCTAssertEqual(bitmap.colorAt(x: pixels / 2, y: pixels / 2)?.alphaComponent ?? 0, 1, accuracy: 0.01)
         }
 
-        let plain = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: true
-        )
-        let systemMask = plain.value(forKey: "_cornerMask") as? NSImage
         panel.applyAppearance(.defaults(design: .liquidGlass))
-        let glassMask = window.value(forKey: "_cornerMask") as? NSImage
-        XCTAssertEqual(glassMask == nil, systemMask == nil, "Liquid Glass keeps AppKit's window shape")
-        XCTAssertEqual(glassMask?.size, systemMask?.size)
+        let glassMask = try XCTUnwrap(
+            window.value(forKey: "_cornerMask") as? NSImage,
+            "Without a window shape the expanded panel's shadow is traced with square corners"
+        )
+        let glassRadius = LauncherLiquidGlassMetrics.cornerRadius
+        let glassGeometry = LauncherWindowCornerMask.key(
+            radius: glassRadius, continuous: window.frame.height > LauncherLiquidGlassMetrics.searchHeight,
+            height: window.frame.height,
+            scale: window.backingScaleFactor)
+        XCTAssertEqual(glassMask.size, glassGeometry.size)
+        XCTAssertEqual(glassMask.capInsets.top, glassGeometry.capInsets.top)
+        XCTAssertEqual(glassMask.capInsets.left, glassGeometry.capInsets.left)
     }
 
     func testLiquidPanelWindowBoundaryMatchesSurfaceAcrossExpansion() throws {
-        func shadowValue(_ parameters: NSDictionary, _ key: String) -> Double {
-            if let number = parameters[key] as? NSNumber { return number.doubleValue }
-            if let text = parameters[key] as? String { return Double(text) ?? -1 }
-            return -1
-        }
         _ = NSApplication.shared
         let panel = LauncherPanelController(expansionAnimationDuration: { 0 })
         let window = panel.visibilityIsolationWindow
@@ -263,47 +313,29 @@ final class NativeAppearanceRegressionTests: XCTestCase {
                 XCTAssertEqual(surface.frame, root.bounds, "The shadow window must not surround an inset second surface rectangle")
                 XCTAssertEqual(window.frame.size, surface.frame.size)
                 XCTAssertEqual(surface.frame.width, LauncherLiquidGlassMetrics.width)
-                XCTAssertEqual(surface.layer?.shadowOpacity ?? 0, 0, "Only the native window supplies the added shadow")
-                let material = try XCTUnwrap(surface.glassClip.subviews.compactMap { $0 as? NSVisualEffectView }.first)
+                for glass in [surface.glass] {
+                    XCTAssertTrue(glass.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == (mode == .dark ? .darkAqua : .aqua))
+                }
+                surface.assertSpotlightGlass(dark: mode == .dark)
                 let boundary = try XCTUnwrap(root.layer)
-                let clip = try XCTUnwrap(surface.glassClip.layer)
-                XCTAssertEqual(surface.glassClip.frame, surface.bounds)
-                XCTAssertTrue(clip.masksToBounds, "The surface must not paint a rectangular corner beyond its outline")
-                XCTAssertEqual(clip.cornerRadius, LauncherLiquidGlassMetrics.cornerRadius)
-                XCTAssertEqual(clip.cornerCurve, .continuous)
-                XCTAssertFalse(material.wantsLayer)
-                XCTAssertNil(material.maskImage, "A second mask on the HUD antialiases the outline twice")
-                // Only the glass clip antialiases the outline. A second clip on the same edge
-                // thins the rim along the arcs and leaves a visible step where each arc begins.
+                let clip = try XCTUnwrap(surface.contentHost.layer)
+                // The glass draws its own edge. The only other rounded clip is the content's,
+                // and the window boundary does not clip a second time.
                 XCTAssertFalse(boundary.masksToBounds)
                 let clippingLayers = ([boundary] + descendants(root).compactMap(\.layer)).filter {
-                    $0.masksToBounds && $0.cornerRadius == LauncherLiquidGlassMetrics.cornerRadius
+                    $0.masksToBounds && $0.cornerRadius == clip.cornerRadius
                 }
-                XCTAssertEqual(clippingLayers.count, 1)
-                let rim = try XCTUnwrap(surface.rim.layer)
-                XCTAssertEqual(surface.rim.frame, surface.bounds)
-                XCTAssertEqual(surface.rim.isHidden, mode == .light)
-                XCTAssertFalse(rim.masksToBounds)
-                XCTAssertEqual(rim.cornerRadius, clip.cornerRadius)
-                XCTAssertEqual(rim.cornerCurve, clip.cornerCurve)
-                XCTAssertEqual(rim.borderWidth, 1)
-                XCTAssertTrue(LauncherAdditiveInk.isApplied(to: surface.rim))
+                XCTAssertEqual(clippingLayers, [clip])
                 XCTAssertEqual(boundary.borderWidth, 0)
                 XCTAssertEqual(boundary.shadowOpacity, 0, "Retain AppKit's window shadow, without a second layer shadow")
                 try assertTransparentWindowCorners(root: boundary, clip: clip)
             }
         }
-        let glassShadow = try XCTUnwrap(window.value(forKey: "shadowParameters") as? NSDictionary)
-        XCTAssertEqual(shadowValue(glassShadow, "com.apple.WindowShadowDensityActive"), 0.3)
-        XCTAssertEqual(shadowValue(glassShadow, "com.apple.WindowShadowRimStyleHardActive"), 1)
         panel.applyAppearance(.defaults(design: .minimal))
         XCTAssertTrue(window.hasShadow)
-        let minimalShadow = try XCTUnwrap(window.value(forKey: "shadowParameters") as? NSDictionary)
-        XCTAssertEqual(minimalShadow, glassShadow, "Minimal keeps the system's borderless shadow")
-        XCTAssertEqual(shadowValue(minimalShadow, "com.apple.WindowShadowDensityActive"), 0.3)
-        XCTAssertEqual(shadowValue(minimalShadow, "com.apple.WindowShadowRimStyleHardActive"), 1)
         let minimalRoot = try XCTUnwrap(window.contentView)
         minimalRoot.layoutSubtreeIfNeeded()
+        XCTAssertTrue(descendants(minimalRoot).filter { $0 is NSGlassEffectView }.isEmpty)
         let minimalSurface = try XCTUnwrap(
             descendants(minimalRoot).compactMap { $0 as? LauncherMinimalMaterialSurfaceView }.first
         )
@@ -331,6 +363,80 @@ final class NativeAppearanceRegressionTests: XCTestCase {
         )
     }
 
+    /// Spotlight's deep shadow comes from the window's private shadow type. Only Liquid Glass
+    /// asks for it, only on macOS 27 and later, and Minimal keeps the system's borderless
+    /// shadow even after Liquid Glass has installed the override.
+    func testOnlyLiquidGlassAsksForSpotlightsDeepWindowShadow() throws {
+        // Dispatch as AppKit's own message send does. Key-value coding caches a class's
+        // accessor, so it would keep answering with AppKit's method after the override is added.
+        func shadowOptions(_ window: NSWindow) throws -> UInt64 {
+            let selector = NSSelectorFromString("shadowOptions")
+            let implementation = try XCTUnwrap(class_getMethodImplementation(object_getClass(window), selector))
+            typealias Function = @convention(c) (AnyObject, Selector) -> UInt64
+            return unsafeBitCast(implementation, to: Function.self)(window, selector)
+        }
+        _ = NSApplication.shared
+        let plain = BroccoliAppTestWindows.panel(
+            size: NSSize(width: 100, height: 100),
+            styleMask: [.borderless, .nonactivatingPanel]
+        )
+        plain.hasShadow = true
+        let systemOptions = try shadowOptions(plain)
+        XCTAssertEqual(systemOptions, 2, "A borderless window with a shadow gets the token shadow")
+
+        let panel = LauncherPanelController(expansionAnimationDuration: { 0 })
+        let window = panel.visibilityIsolationWindow
+        panel.applyAppearance(.defaults(design: .minimal))
+        XCTAssertFalse(panel.usesDeepWindowShadow)
+        XCTAssertEqual(try shadowOptions(window), systemOptions)
+        let minimalShadow = window.value(forKey: "shadowParameters") as? NSDictionary
+
+        for mode in [LauncherAppearanceMode.light, .dark] {
+            var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
+            preferences.mode = mode
+            panel.applyAppearance(preferences)
+            XCTAssertTrue(window.hasShadow)
+            XCTAssertTrue(panel.usesDeepWindowShadow)
+            if #available(macOS 27, *) {
+                XCTAssertEqual(try shadowOptions(window), 1, "Spotlight's deep shadow")
+            } else {
+                XCTAssertEqual(try shadowOptions(window), systemOptions)
+            }
+        }
+
+        panel.applyAppearance(.defaults(design: .minimal))
+        XCTAssertTrue(window.hasShadow)
+        XCTAssertFalse(panel.usesDeepWindowShadow)
+        XCTAssertEqual(try shadowOptions(window), systemOptions, "Minimal keeps the system's borderless shadow")
+        XCTAssertEqual(window.value(forKey: "shadowParameters") as? NSDictionary, minimalShadow)
+        window.hasShadow = false
+        XCTAssertEqual(try shadowOptions(window), 0, "The override still defers to AppKit without a shadow")
+        window.hasShadow = true
+        XCTAssertEqual(try shadowOptions(plain), systemOptions, "Other windows are unaffected")
+    }
+
+    /// The glass fades its content after an appearance change, even while the launcher is
+    /// hidden. Opening the launcher stays instant: it does not inherit that fade.
+    func testPresentationDoesNotInheritTheGlassAppearanceFade() async throws {
+        _ = NSApplication.shared
+        let panel = LauncherPanelController(expansionAnimationDuration: { 0 })
+        var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
+        preferences.mode = .light
+        panel.applyAppearance(preferences, force: true)
+        panel.showForAutomatedTests()
+        panel.dismiss(notify: false)
+        preferences.mode = .dark
+        panel.applyAppearance(preferences)
+        // The glass adds its fade on a later turn.
+        try await Task.sleep(for: .milliseconds(50))
+        let root = try XCTUnwrap(panel.visibilityIsolationWindow.contentView)
+        let surface = try XCTUnwrap(descendants(root).compactMap { $0 as? LauncherLiquidGlassSurfaceView }.first)
+        panel.showForAutomatedTests()
+        defer { panel.dismiss(notify: false) }
+        XCTAssertNil(surface.contentHost.layer?.animation(forKey: kCATransition))
+        XCTAssertTrue(surface.contentHost.layer?.animationKeys()?.isEmpty ?? true)
+    }
+
     func testVisibleExpansionPreservesCompactSurfaceConfigurationAndFocus() async throws {
         _ = NSApplication.shared
         let panel = LauncherPanelController(expansionAnimationDuration: { 0 })
@@ -342,15 +448,15 @@ final class NativeAppearanceRegressionTests: XCTestCase {
         panel.setMode(.main, initialQuery: "screen")
         panel.apply([])
         let window = panel.visibilityIsolationWindow
+        XCTAssertTrue(window.isKeyWindow, "The glass shows its full treatment only in a key window")
         let root = try XCTUnwrap(window.contentView)
         root.layoutSubtreeIfNeeded()
-        let originalMaterial = try XCTUnwrap(descendants(root).compactMap { $0 as? NSVisualEffectView }.first)
         let surface = try XCTUnwrap(descendants(root).compactMap { $0 as? LauncherLiquidGlassSurfaceView }.first)
-        let compactRadius = LauncherLiquidGlassMetrics.cornerRadius
+        let glass = surface.glass
+        let content = surface.contentHost.subviews.first
+        let glasses = Set([ObjectIdentifier(glass)])
         let responder = window.firstResponder
         let fixtures = LauncherPreviewFixture.standard.results
-        XCTAssertEqual(surface.glassClip.layer?.cornerRadius, compactRadius)
-        XCTAssertFalse(originalMaterial.wantsLayer)
 
         for mode in [LauncherAppearanceMode.light, .dark, .light] {
             preferences.mode = mode
@@ -359,27 +465,18 @@ final class NativeAppearanceRegressionTests: XCTestCase {
                 panel.apply(results)
                 try await Task.sleep(for: .milliseconds(10))
                 root.layoutSubtreeIfNeeded()
-                let materials = descendants(root).compactMap { $0 as? NSVisualEffectView }
-                let material = try XCTUnwrap(materials.first)
-                XCTAssertEqual(materials.count, 1)
                 XCTAssertTrue(window.contentView === root)
-                XCTAssertTrue(material === originalMaterial, "Expansion must retain the compact bar's native surface")
-                XCTAssertFalse(material.wantsLayer, "Showing results must not layer-back the HUD")
-                XCTAssertEqual(surface.glassClip.layer?.cornerRadius, compactRadius, "Showing results must not tighten the corners")
-                XCTAssertEqual(surface.rim.layer?.cornerRadius, compactRadius)
-                XCTAssertEqual(material.material, .hudWindow)
-                XCTAssertEqual(material.blendingMode, .behindWindow)
-                XCTAssertEqual(material.alphaValue, 1)
-                XCTAssertEqual(material.isHidden, mode == .dark)
-                XCTAssertEqual(material.state, mode == .dark ? .inactive : .active)
-                XCTAssertEqual(material.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]),
-                               mode == .dark ? .darkAqua : .aqua)
-                let backdrops = descendants(root).filter { $0 is NSHostingView<LauncherDarkGlassBackdrop> }
-                XCTAssertEqual(backdrops.count, 1)
-                XCTAssertEqual(backdrops.first?.isHidden, mode != .dark)
-                let field = try XCTUnwrap(descendants(root).compactMap { $0 as? NSSearchField }.first)
-                XCTAssertEqual(LauncherAdditiveInk.isApplied(to: field), mode == .dark)
+                XCTAssertEqual(Set(descendants(root).filter { $0 is NSGlassEffectView }.map(ObjectIdentifier.init)), glasses,
+                               "Expansion must retain the compact bar's visible glass")
+                XCTAssertTrue(surface.glass === glass)
+                XCTAssertTrue(surface.contentHost.subviews.first === content)
+                surface.assertSpotlightGlass(dark: mode == .dark, "\(mode) \(results.count)")
+                let field = try XCTUnwrap(descendants(root).compactMap { $0 as? LauncherNativeSearchField }.first)
+                XCTAssertEqual(LauncherInkBlend.applied(to: field), mode == .dark ? .plusLighter : .plusDarker)
+                XCTAssertNil(field.accessoryInkBlend)
+                XCTAssertEqual(field.accessoryInkCeilingView.isHidden, mode != .dark)
                 XCTAssertTrue(window.firstResponder === responder)
+                XCTAssertTrue(window.isKeyWindow)
                 XCTAssertEqual(panel.query, "screen")
                 XCTAssertEqual(root.layer?.borderWidth, 0)
                 XCTAssertEqual(root.layer?.backgroundColor?.alpha ?? 0, 0)
@@ -413,7 +510,7 @@ final class NativeAppearanceRegressionTests: XCTestCase {
         XCTAssertEqual(pixels[((height / 2) * width + width / 2) * 4 + 3], 255)
     }
 
-    func testSurfaceHasOneNativeBoundaryAcrossAppearanceScaleAndExpansion() throws {
+    func testSurfaceRetainsItsGlassAcrossAppearanceScaleAndExpansion() throws {
         _ = NSApplication.shared
         for dark in [false, true] {
             for contrast in [false, true] {
@@ -421,43 +518,19 @@ final class NativeAppearanceRegressionTests: XCTestCase {
                     let environment = LauncherAppearanceEnvironment(
                         reducesTransparency: false, increasesContrast: contrast,
                         resolvedAppearance: dark ? .dark : .light, backingScale: scale)
-                    let surface = LauncherLiquidGlassSurfaceView(frame: NSRect(x: 0, y: 0, width: 160, height: 58))
+                    let height = LauncherLiquidGlassMetrics.searchHeight
+                    let surface = LauncherLiquidGlassSurfaceView(frame: NSRect(x: 0, y: 0, width: 160, height: height))
                     surface.appearance = environment.iconContext(mode: .system, pointSize: 40).drawingAppearance
+                    let glass = surface.glass
                     let content = NSView()
                     surface.setContentView(content)
-                    for height: CGFloat in [58, 200, 58] {
+                    for height: CGFloat in [height, 200, height] {
                         surface.frame.size.height = height
                         surface.layoutSubtreeIfNeeded()
-                        // Exactly one visible backdrop. Stacking a second material is what
-                        // flattened the surface and produced a hard rim.
-                        let clip = surface.glassClip
-                        let material = try XCTUnwrap(clip.subviews.compactMap { $0 as? NSVisualEffectView }.first)
-                        let backdrop = try XCTUnwrap(clip.subviews.first { $0 is NSHostingView<LauncherDarkGlassBackdrop> })
-                        XCTAssertEqual(
-                            clip.subviews.filter { !$0.isHidden && $0 !== content }.count, 1,
-                            "Only one backdrop may sample")
-                        XCTAssertEqual(material.isHidden, dark)
-                        XCTAssertEqual(backdrop.isHidden, !dark)
-                        XCTAssertEqual(material.state, dark ? .inactive : .active)
-                        XCTAssertEqual(clip.frame, surface.bounds)
-                        XCTAssertEqual(material.frame, surface.bounds)
-                        XCTAssertEqual(backdrop.frame, surface.bounds)
-                        XCTAssertFalse(material.wantsLayer)
-                        XCTAssertEqual(clip.layer?.cornerRadius, LauncherLiquidGlassMetrics.cornerRadius)
-                        XCTAssertTrue(clip.layer?.masksToBounds == true)
-                        XCTAssertEqual(surface.rim.frame, surface.bounds)
-                        XCTAssertEqual(surface.rim.isHidden, !dark)
-                        let lift = CGFloat(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-                            ? LauncherLiquidGlassMetrics.darkRimLiftIncreasedContrast
-                            : LauncherLiquidGlassMetrics.darkRimLift)
-                        if dark {
-                            XCTAssertEqual(surface.rim.layer?.borderColor,
-                                           NSColor(srgbRed: lift, green: lift, blue: lift, alpha: 1).cgColor)
-                        }
+                        XCTAssertTrue(surface.glass === glass)
+                        surface.assertSpotlightGlass(dark: dark, "contrast \(contrast) scale \(scale)")
                         XCTAssertEqual(content.convert(content.bounds, to: surface), surface.bounds)
-                        XCTAssertEqual(content.superview === material, !dark)
-                        XCTAssertEqual(material.material, .hudWindow)
-                        XCTAssertEqual(material.blendingMode, .behindWindow)
+                        XCTAssertTrue(content.superview === surface.contentHost)
                     }
                 }
             }

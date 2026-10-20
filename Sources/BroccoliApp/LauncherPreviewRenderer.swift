@@ -10,7 +10,7 @@ struct LauncherPreviewCacheKey: Equatable, Hashable, Sendable {
     let increasesContrast: Bool
     let reducesMotion: Bool
     let backingScale: CGFloat
-    let resolvedSystemAppearance: LauncherPreviewResolvedAppearance?
+    let resolvedSystemAppearance: LauncherPreviewResolvedAppearance
     let iconContext: IconRenderContext
 
     init(
@@ -19,14 +19,15 @@ struct LauncherPreviewCacheKey: Equatable, Hashable, Sendable {
         environment: LauncherPreviewEnvironment
     ) {
         self.design = design
-        iconContext = environment.iconContext(mode: appearance,
+        iconContext = environment.iconContext(mode: .system,
             pointSize: design == .liquidGlass ? LauncherLiquidGlassMetrics.resultIconSize : LauncherMinimalMetrics.resultNativeIconSize)
         self.appearance = appearance
         reducesTransparency = environment.reducesTransparency
         increasesContrast = environment.increasesContrast
         reducesMotion = environment.reducesMotion
         backingScale = environment.backingScale
-        resolvedSystemAppearance = appearance == .system ? environment.resolvedAppearance : nil
+        // Even a forced Light/Dark preview follows macOS for its native artwork.
+        resolvedSystemAppearance = environment.resolvedAppearance
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -37,6 +38,7 @@ struct LauncherPreviewCacheKey: Equatable, Hashable, Sendable {
             && lhs.reducesMotion == rhs.reducesMotion
             && lhs.backingScale == rhs.backingScale
             && lhs.resolvedSystemAppearance == rhs.resolvedSystemAppearance
+            && lhs.iconContext == rhs.iconContext
     }
 
     func hash(into hasher: inout Hasher) {
@@ -47,6 +49,7 @@ struct LauncherPreviewCacheKey: Equatable, Hashable, Sendable {
         hasher.combine(reducesMotion)
         hasher.combine(backingScale)
         hasher.combine(resolvedSystemAppearance)
+        hasher.combine(iconContext)
     }
 }
 
@@ -229,7 +232,9 @@ final class LauncherPreviewRenderer: ObservableObject {
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.iconProvider.refreshPreparedIcons() }
+            MainActor.assumeIsolated {
+                        self?.iconProvider.refreshPreparedIcons()
+            }
         }
         effectiveAppearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor [weak self] in self?.refreshEnvironment() }
@@ -295,16 +300,16 @@ final class LauncherPreviewIconProvider {
         didSet { productionIconCache.onIconLoaded = { [weak self] in self?.onIconLoaded?($0) } }
     }
 
-    func searchFieldIcon(for entry: SearchEntry, context: IconRenderContext? = nil) -> NSImage? {
-        productionIconCache.searchFieldIcon(for: entry, context: context)
-    }
-
     func image(for entry: SearchEntry, context: IconRenderContext? = nil) -> NSImage {
         productionIconCache.image(for: entry, context: context)
     }
 
     func systemSettingsBadge(for paneIcon: NSImage, context: IconRenderContext? = nil) -> NSImage? {
         productionIconCache.systemSettingsBadge(for: paneIcon, context: context)
+    }
+
+    func searchFieldIcon(for entry: SearchEntry, context: IconRenderContext? = nil) -> NSImage? {
+        productionIconCache.searchFieldIcon(for: entry, context: context)
     }
 
     func prepare(_ entries: [SearchEntry], context: IconRenderContext) {
@@ -345,6 +350,10 @@ final class LauncherPreviewContentView: NSView,
     private let preparedRows: [ResultRowView]
     private var displayedResults: [RankedResult]
     private var selectedRow = 0
+    private var contentWidthConstraint: NSLayoutConstraint?
+    private var contentHeightConstraint: NSLayoutConstraint?
+    private var resultsTopConstraint: NSLayoutConstraint?
+    private var resultsBottomConstraint: NSLayoutConstraint?
 
     /// The launcher's height for the fixture, chips included where the design shows them.
     static func nativeHeight(descriptor: LauncherThemeDescriptor, fixture: LauncherPreviewFixture) -> CGFloat {
@@ -374,8 +383,11 @@ final class LauncherPreviewContentView: NSView,
         self.iconProvider = iconProvider
         isInteractive = interactive
         searchField = LauncherNativeSearchField()
-        displayedResults = fixture.results
-        selectedRow = LauncherSelection.preferredRow(preservingEntryID: nil, in: fixture.results) ?? -1
+        // Static artwork keeps its explicit fixture. An editable empty Liquid Glass query
+        // starts with the same compact search capsule as the live main launcher.
+        displayedResults = interactive && descriptor.design == .liquidGlass
+            && !LauncherSearchFieldAccessoryPolicy.hasVisibleQuery(fixture.query) ? [] : fixture.results
+        selectedRow = LauncherSelection.preferredRow(preservingEntryID: nil, in: displayedResults) ?? -1
         preparedRows = fixture.results.map { _ in ResultRowView() }
         let size = NSSize(
             width: descriptor.width,
@@ -392,7 +404,6 @@ final class LauncherPreviewContentView: NSView,
 
     func updateAppearance(_ next: LauncherThemeDescriptor) {
         descriptor = next
-        categoryBar.configure(categoryChips, theme: next)
         appearance = next.drawingAppearance
         searchField.textColor = next.searchTextColor
         if let editor = searchField.currentEditor() as? NSTextView {
@@ -406,9 +417,23 @@ final class LauncherPreviewContentView: NSView,
                 fill: next.surfaceFill)
         }
         headerSeparator.color = next.headerSeparatorColor
-        applyAdditiveInk()
+        categoryBar.configure(categoryChips, theme: next)
+        if let nativeSearchField = searchField as? LauncherNativeSearchField {
+            LauncherNativeSearchFieldStyle.apply(
+                to: nativeSearchField,
+                metrics: next.searchMetrics,
+                iconColor: next.searchIconColor,
+                placeholderColor: next.searchPlaceholderColor
+            )
+            nativeSearchField.isEditable = isInteractive
+            nativeSearchField.isSelectable = isInteractive
+            nativeSearchField.focusRingType = isInteractive ? .default : .none
+        }
+        applyInkBlend()
         iconProvider.prepare(fixture.results.map(\.entry), context: iconContext)
         refreshIcons()
+        updateSurfaceGeometry()
+        needsLayout = true
         needsDisplay = true
     }
 
@@ -416,6 +441,7 @@ final class LauncherPreviewContentView: NSView,
         for row in displayedResults.indices {
             _ = tableView(tableView, viewFor: tableView.tableColumns.first, row: row)
         }
+        updateSearchFieldResult()
     }
 
     /// The same selected-result icon and completion the launcher's field shows.
@@ -465,7 +491,23 @@ final class LauncherPreviewContentView: NSView,
 
     override func layout() {
         super.layout()
+        updateSurfaceGeometry()
         layoutTableDocument()
+    }
+
+    /// The Settings stage keeps its fixture size. Only the persistent launcher inside it
+    /// changes height, growing downward from the same search-field position.
+    private func updateSurfaceGeometry() {
+        guard let surface = subviews.first else { return }
+        let height = descriptor.panelHeight(
+            resultCount: displayedResults.count, showsCategoryRow: !categoryChips.isEmpty)
+        contentWidthConstraint?.constant = bounds.width
+        contentHeightConstraint?.constant = height
+        resultsTopConstraint?.constant = descriptor.resultsTopOffset(
+            resultCount: displayedResults.count, showsCategoryRow: !categoryChips.isEmpty)
+        resultsBottomConstraint?.constant = -descriptor.resultVerticalInsets(resultCount: displayedResults.count).bottom
+        let frame = NSRect(x: bounds.minX, y: bounds.maxY - height, width: bounds.width, height: height)
+        if surface.frame != frame { surface.frame = frame }
     }
 
     var interactiveQuery: String { searchField.stringValue }
@@ -479,6 +521,7 @@ final class LauncherPreviewContentView: NSView,
     func setInteractiveQuery(_ query: String) {
         guard isInteractive else { return }
         searchField.stringValue = query
+        (searchField as? LauncherNativeSearchField)?.noteQueryChanged()
         updateInteractiveResults()
     }
 
@@ -494,6 +537,8 @@ final class LauncherPreviewContentView: NSView,
         tableView.selectRowIndexes(IndexSet(integer: next), byExtendingSelection: false)
         refreshRows()
         updateHeaderSeparatorVisibility()
+        updateSearchFieldResult()
+        tableView.scrollRowToVisible(next)
         return true
     }
 
@@ -535,8 +580,9 @@ final class LauncherPreviewContentView: NSView,
         // the production surface size explicitly so AppKit cannot collapse the preview to the
         // native search field's fitting height before the surface gets its first layout pass.
         // These preview-only axes do not participate in the live panel's surface hierarchy.
-        content.widthAnchor.constraint(equalToConstant: frame.width).isActive = true
-        content.heightAnchor.constraint(equalToConstant: frame.height).isActive = true
+        contentWidthConstraint = content.widthAnchor.constraint(equalToConstant: frame.width)
+        contentHeightConstraint = content.heightAnchor.constraint(equalToConstant: frame.height)
+        NSLayoutConstraint.activate([contentWidthConstraint!, contentHeightConstraint!])
 
         let surface: NSView
         switch descriptor.surface {
@@ -558,7 +604,7 @@ final class LauncherPreviewContentView: NSView,
 
         surface.frame = bounds
         surface.translatesAutoresizingMaskIntoConstraints = true
-        surface.autoresizingMask = [.width, .height]
+        surface.autoresizingMask = []
         addSubview(surface)
 
         searchField.translatesAutoresizingMaskIntoConstraints = false
@@ -576,7 +622,10 @@ final class LauncherPreviewContentView: NSView,
                 iconColor: descriptor.searchIconColor,
                 placeholderColor: descriptor.searchPlaceholderColor
             )
+            // Installing the shared cell cleared the query; restoring it must also hide the
+            // placeholder and show the clear button.
             nativeSearchField.stringValue = fixture.query
+            (nativeSearchField as? LauncherNativeSearchField)?.noteQueryChanged()
         } else {
             searchField.font = descriptor.searchMetrics.font
         }
@@ -605,7 +654,7 @@ final class LauncherPreviewContentView: NSView,
             ),
             searchChrome.centerYAnchor.constraint(
                 equalTo: content.topAnchor,
-                constant: descriptor.searchHeight / 2
+                constant: descriptor.searchCenterY
             ),
             searchChrome.heightAnchor.constraint(
                 equalToConstant:
@@ -652,6 +701,14 @@ final class LauncherPreviewContentView: NSView,
         categoryBar.isHidden = categoryChips.isEmpty
         let resultsChrome: NSView = scrollView
         let resultInsets = descriptor.resultVerticalInsets(resultCount: displayedResults.count)
+        let resultsTop = resultsChrome.topAnchor.constraint(
+            equalTo: content.topAnchor,
+            constant: descriptor.resultsTopOffset(
+                resultCount: displayedResults.count, showsCategoryRow: !categoryChips.isEmpty))
+        let resultsBottom = resultsChrome.bottomAnchor.constraint(
+            equalTo: content.bottomAnchor, constant: -resultInsets.bottom)
+        resultsTopConstraint = resultsTop
+        resultsBottomConstraint = resultsBottom
         constraints += [
             categoryBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             categoryBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
@@ -661,14 +718,8 @@ final class LauncherPreviewContentView: NSView,
                 equalTo: content.leadingAnchor,
                 constant: descriptor.resultHorizontalInset
             ),
-            resultsChrome.topAnchor.constraint(
-                equalTo: content.topAnchor,
-                constant: descriptor.resultsTopOffset(resultCount: displayedResults.count, showsCategoryRow: !categoryChips.isEmpty)
-            ),
-            resultsChrome.bottomAnchor.constraint(
-                equalTo: content.bottomAnchor,
-                constant: -resultInsets.bottom
-            ),
+            resultsTop,
+            resultsBottom,
         ]
 
         constraints.append(resultsChrome.trailingAnchor.constraint(
@@ -705,7 +756,8 @@ final class LauncherPreviewContentView: NSView,
         }
 
         NSLayoutConstraint.activate(constraints)
-        applyAdditiveInk()
+        updateSurfaceGeometry()
+        applyInkBlend()
         tableView.reloadData()
         if selectedRow >= 0 {
             tableView.selectRowIndexes(IndexSet(integer: selectedRow), byExtendingSelection: false)
@@ -714,10 +766,16 @@ final class LauncherPreviewContentView: NSView,
         layoutTableDocument()
     }
 
-    private func applyAdditiveInk() {
-        LauncherAdditiveInk.apply(descriptor.usesAdditiveInk, to: searchField)
-        LauncherAdditiveInk.apply(descriptor.usesAdditiveInk, to: headerSeparator)
-        (searchField as? LauncherNativeSearchField)?.setCompletionInk(descriptor.searchCompletionInk)
+    private func applyInkBlend() {
+        if let nativeSearchField = searchField as? LauncherNativeSearchField {
+            nativeSearchField.setInkBlend(
+                field: descriptor.searchFieldInkBlend,
+                accessories: descriptor.searchAccessoryInkBlend,
+                accessoryCeiling: descriptor.searchAccessoryInkCeiling
+            )
+            nativeSearchField.setCompletionInk(descriptor.searchCompletionInk)
+        }
+        LauncherInkBlend.apply(descriptor.headerSeparatorInkBlend, to: headerSeparator)
         updateSearchFieldResult()
     }
 
@@ -757,6 +815,7 @@ final class LauncherPreviewContentView: NSView,
         selectedRow = tableView.selectedRow
         refreshRows()
         updateHeaderSeparatorVisibility()
+        updateSearchFieldResult()
         layoutTableDocument()
     }
 
@@ -773,14 +832,13 @@ final class LauncherPreviewContentView: NSView,
     }
 
     private func updateInteractiveResults() {
-        displayedResults = LauncherPreviewInteraction.results(
-            matching: searchField.stringValue,
-            in: fixture
-        )
+        displayedResults = descriptor.design == .liquidGlass
+            && !LauncherSearchFieldAccessoryPolicy.hasVisibleQuery(searchField.stringValue)
+            ? [] : LauncherPreviewInteraction.results(matching: searchField.stringValue, in: fixture)
         let hasResults = !displayedResults.isEmpty
+        scrollView.isHidden = !hasResults
         categoryBar.configure(categoryChips, theme: descriptor)
         categoryBar.isHidden = categoryChips.isEmpty
-        scrollView.isHidden = !hasResults
         selectedRow = LauncherSelection.preferredRow(preservingEntryID: nil, in: displayedResults) ?? -1
         updateHeaderSeparatorVisibility()
         tableView.reloadData()
@@ -790,7 +848,13 @@ final class LauncherPreviewContentView: NSView,
             tableView.deselectAll(nil)
         }
         refreshRows()
+        updateSearchFieldResult()
+        updateSurfaceGeometry()
+        needsLayout = true
+        layoutSubtreeIfNeeded()
         layoutTableDocument()
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     private func updateHeaderSeparatorVisibility() {
@@ -806,7 +870,6 @@ final class LauncherPreviewContentView: NSView,
             (tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ResultRowView)?
                 .setSelected(row == selectedRow)
         }
-        updateSearchFieldResult()
     }
 
 }

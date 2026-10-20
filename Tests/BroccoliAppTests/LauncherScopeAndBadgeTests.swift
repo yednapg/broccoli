@@ -175,6 +175,7 @@ final class LauncherScopeAndBadgeTests: XCTestCase {
 
         controller.apply([noFiles])
 
+        XCTAssertEqual(controller.inlineSuggestionText, "— No files found")
         XCTAssertTrue(controller.listedResultIDs.isEmpty)
         XCTAssertFalse(controller.isResultViewportVisible)
         XCTAssertEqual(

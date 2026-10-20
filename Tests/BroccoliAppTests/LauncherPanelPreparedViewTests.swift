@@ -83,12 +83,12 @@ final class LauncherPanelPreparedViewTests: XCTestCase {
                     let surface = try XCTUnwrap(root.subviews.first as? LauncherLiquidGlassSurfaceView)
                     XCTAssertEqual(surface.frame, root.bounds)
                     XCTAssertEqual(root.frame.size, window.frame.size)
-                    XCTAssertEqual(surface.glassClip.frame, surface.bounds)
-                    XCTAssertTrue(surface.glassClip.layer?.masksToBounds == true)
-                    XCTAssertEqual(surface.glassClip.layer?.cornerRadius, theme.cornerRadius)
-                    XCTAssertEqual(surface.rim.frame, surface.bounds)
-                    XCTAssertTrue(surface.glassClip.layer?.animationKeys()?.isEmpty ?? true,
-                                  "The glass clip must not lag behind the resized glass")
+                    surface.assertSpotlightGlass(dark: mode == .dark)
+                    XCTAssertEqual(surface.glass.cornerRadius, surface.isExpanded
+                        ? LauncherLiquidGlassMetrics.expandedCornerRadius : theme.cornerRadius)
+                    XCTAssertFalse(surface.glass.isHidden)
+                    XCTAssertTrue(surface.contentHost.layer?.animationKeys()?.isEmpty ?? true,
+                                  "The content clip must not lag behind the resized glass")
                 }
             }
             controller.dismiss(notify: false)
@@ -361,6 +361,56 @@ final class LauncherPanelPreparedViewTests: XCTestCase {
         XCTAssertFalse(controller.isVisible)
         XCTAssertTrue(didHide)
         XCTAssertFalse(requestedPreviousApplicationRestore)
+    }
+
+    func testPresentationRequestsActivationAndKeepsTheSearchEditorReady() throws {
+        _ = NSApplication.shared
+        for design in LauncherDesign.allCases {
+            for mode in [LauncherAppearanceMode.light, .dark] {
+                var activationRequests = 0
+                let controller = LauncherPanelController(requestApplicationActivation: {
+                    activationRequests += 1
+                })
+                var preferences = LauncherAppearancePreferences.defaults(design: design)
+                preferences.mode = mode
+                controller.applyAppearance(preferences)
+                controller.showForAutomatedTests(activatesApplication: true)
+                defer { controller.dismiss(notify: false) }
+                XCTAssertEqual(activationRequests, 1)
+                let window = controller.visibilityIsolationWindow
+                XCTAssertTrue(window.isKeyWindow)
+                let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+                editor.insertText("focus fixture", replacementRange: NSRange(location: 0, length: 0))
+                XCTAssertEqual(controller.query, "focus fixture")
+                editor.setSelectedRange(NSRange(location: 2, length: 3))
+                // The application-activation callback arrives after presentation. It must keep the
+                // same editable search session and its current selection, rather than resetting it.
+                controller.restoreSearchFocusIfVisible()
+                XCTAssertTrue(window.firstResponder === editor)
+                XCTAssertEqual(controller.query, "focus fixture")
+                XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 3))
+                for nextMode in [LauncherAppearanceMode.dark, .light, .dark] {
+                    preferences.mode = nextMode
+                    controller.applyAppearance(preferences)
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    XCTAssertTrue(window.isKeyWindow)
+                    XCTAssertTrue(window.firstResponder === editor,
+                                  "Changing glass style must keep the live editor")
+                    XCTAssertEqual(controller.query, "focus fixture")
+                    XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 3))
+                }
+            }
+        }
+    }
+
+    func testDelayedActivationDoesNotReopenADismissedLauncher() {
+        _ = NSApplication.shared
+        let controller = LauncherPanelController(requestApplicationActivation: {})
+        controller.showForAutomatedTests(activatesApplication: true)
+        controller.dismiss(notify: false)
+        controller.restoreSearchFocusIfVisible()
+        XCTAssertFalse(controller.isVisible)
+        XCTAssertFalse(controller.isKeyWindow)
     }
 
     func testRestoringVisibleSearchFocusPreservesTheMouseSelectedCaretPosition() throws {

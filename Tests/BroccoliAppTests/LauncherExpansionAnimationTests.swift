@@ -34,6 +34,10 @@ final class LauncherExpansionAnimationTests: XCTestCase {
         let top = window.frame.maxY
         let theme = LauncherThemeController().descriptor(for: .defaults(design: .liquidGlass))
         XCTAssertEqual(window.frame.height, theme.searchHeight)
+        let root = try XCTUnwrap(window.contentView)
+        let surface = try XCTUnwrap(root.subviews.first as? LauncherLiquidGlassSurfaceView)
+        let glass = surface.glass
+        let responder = window.firstResponder
 
         controller.setMode(.main, initialQuery: "fixture")
         controller.apply(LauncherPreviewFixture.standard.results)
@@ -50,17 +54,17 @@ final class LauncherExpansionAnimationTests: XCTestCase {
                        accuracy: 0.5)
         XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5,
                        "Growth must extend downward from the fixed top edge")
-        let root = try XCTUnwrap(window.contentView)
-        let surface = try XCTUnwrap(root.subviews.first as? LauncherLiquidGlassSurfaceView)
+        XCTAssertTrue(surface.glass === glass)
+        XCTAssertTrue(window.firstResponder === responder)
         XCTAssertEqual(surface.frame, root.bounds)
         XCTAssertEqual(root.frame.size, window.frame.size)
         XCTAssertTrue(root.layer?.animationKeys()?.isEmpty ?? true,
                       "No animations may linger after the motion completes")
-        let material = try XCTUnwrap(surface.glassClip.subviews.compactMap { $0 as? NSVisualEffectView }.first)
-        XCTAssertEqual(material.frame, surface.bounds)
-        XCTAssertFalse(material.wantsLayer)
-        XCTAssertEqual(surface.glassClip.frame, surface.bounds)
-        XCTAssertEqual(surface.glassClip.layer?.cornerRadius, LauncherLiquidGlassMetrics.cornerRadius)
+        XCTAssertEqual(surface.glass.frame, surface.bounds)
+        XCTAssertEqual(surface.glass.cornerRadius, LauncherLiquidGlassMetrics.expandedCornerRadius)
+        XCTAssertTrue(surface.isExpanded)
+        XCTAssertFalse(surface.glass.isHidden)
+        XCTAssertEqual(surface.contentHost.frame, surface.bounds)
     }
 
     func testNewResultsDuringAnimationConvergeToNewestTarget() async throws {

@@ -60,6 +60,7 @@ final class LauncherNoResultsLayoutTests: XCTestCase {
             catalogResults: [], calculatorEvaluation: .notExpression, hasVisibleQuery: true,
             noMatch: .webSearch(query: "unmatched", engine: .google), limit: 7)
         let normal = Array(LauncherPreviewFixture.standard.results.prefix(1))
+        let theme = LauncherThemeController().descriptor(for: preferences)
         var ordinaryWindowFrame: NSRect?
         var ordinaryRowFrame: NSRect?
         for results in [normal, google, normal, google] {
@@ -70,7 +71,7 @@ final class LauncherNoResultsLayoutTests: XCTestCase {
             let table = try XCTUnwrap(descendants(root).compactMap { $0 as? NSTableView }.first)
             let row = try XCTUnwrap(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
             row.layoutSubtreeIfNeeded()
-            let title = try XCTUnwrap(descendants(row).compactMap { $0 as? NSTextField }.first { $0.stringValue == results[0].entry.title })
+            let title = try XCTUnwrap(descendants(row).compactMap { $0 as? NSTextField }.first { $0.stringValue == theme.displayedTitle(for: results[0].entry) })
             let icon = try XCTUnwrap(descendants(row).compactMap { $0 as? NSImageView }.first)
             let rowBounds = row.convert(row.bounds, to: root)
             let titleBounds = title.convert(title.bounds, to: root)
@@ -83,9 +84,17 @@ final class LauncherNoResultsLayoutTests: XCTestCase {
                            "Changing a single result to a status message must not resize or move the window")
             XCTAssertEqual(rowBounds, try XCTUnwrap(ordinaryRowFrame),
                            "The status message must occupy the same native table row")
-            XCTAssertEqual(rowBounds.height, LauncherLiquidGlassMetrics.searchHeight,
-                           "Liquid Glass search and result bars must share one height")
-            XCTAssertEqual(titleBounds.midY, rowBounds.midY, accuracy: 0.5)
+            XCTAssertEqual(rowBounds.height, LauncherLiquidGlassMetrics.rowHeight,
+                           "Status and web rows use the shared result pitch, independently of the search bar")
+            if LauncherApplicationLocation.line(for: results[0].entry) == nil {
+                XCTAssertEqual(titleBounds.midY, rowBounds.midY, accuracy: 0.5)
+            } else {
+                let subtitle = try XCTUnwrap(descendants(row).compactMap { $0 as? NSTextField }.first {
+                    $0.stringValue == LauncherApplicationLocation.line(for: results[0].entry)
+                })
+                XCTAssertGreaterThan(titleBounds.midY, rowBounds.midY)
+                XCTAssertLessThan(subtitle.convert(subtitle.bounds, to: root).midY, rowBounds.midY)
+            }
             XCTAssertEqual(iconBounds.midY, rowBounds.midY, accuracy: 0.5)
             XCTAssertGreaterThanOrEqual(iconBounds.minY, rowBounds.minY)
             XCTAssertLessThanOrEqual(iconBounds.maxY, rowBounds.maxY)

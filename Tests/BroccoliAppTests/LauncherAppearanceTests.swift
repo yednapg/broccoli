@@ -16,9 +16,15 @@ final class LauncherAppearanceTests: XCTestCase {
                 var preferences = LauncherAppearancePreferences.defaults(design: design)
                 preferences.visibleResultCount = visibleCount
                 let descriptor = controller.descriptor(for: preferences)
+                let viewportCount = descriptor.visibleResultCount
+                XCTAssertEqual(
+                    viewportCount,
+                    LauncherThemeDescriptor.visibleResultCount(for: design, preference: visibleCount),
+                    "\(design) preference \(visibleCount)"
+                )
 
                 for resultCount in 0...(visibleCount + 2) {
-                    let displayedRows = min(resultCount, visibleCount)
+                    let displayedRows = min(resultCount, viewportCount)
                     let viewportHeight = CGFloat(displayedRows)
                         * (descriptor.rowHeight + descriptor.rowSpacing)
                     let documentHeight = CGFloat(resultCount)
@@ -45,7 +51,7 @@ final class LauncherAppearanceTests: XCTestCase {
                         documentHeight,
                         accuracy: 0.001
                     )
-                    if resultCount <= visibleCount {
+                    if resultCount <= viewportCount {
                         XCTAssertEqual(
                             descriptor.resultsViewportHeight(resultCount: resultCount),
                             descriptor.resultsDocumentHeight(resultCount: resultCount),
@@ -92,11 +98,20 @@ final class LauncherAppearanceTests: XCTestCase {
                     accuracy: 0.001,
                     "\(design) AppKit row geometry must match the document when it fills the viewport"
                 )
-                XCTAssertEqual(
-                    actualDocumentHeight,
-                    descriptor.resultsViewportHeight(resultCount: count),
-                    accuracy: 0.001
-                )
+                if count <= descriptor.visibleResultCount {
+                    XCTAssertEqual(
+                        actualDocumentHeight,
+                        descriptor.resultsViewportHeight(resultCount: count),
+                        accuracy: 0.001
+                    )
+                } else {
+                    XCTAssertEqual(descriptor.visibleResultCount, LauncherThemeDescriptor.liquidGlassVisibleResultCap)
+                    XCTAssertGreaterThan(
+                        descriptor.resultsDocumentHeight(resultCount: count),
+                        descriptor.resultsViewportHeight(resultCount: count),
+                        "\(design) keeps matches past the Liquid Glass row cap in the document"
+                    )
+                }
             }
         }
     }
@@ -164,7 +179,7 @@ final class LauncherAppearanceTests: XCTestCase {
         XCTAssertEqual(minimal.searchHeight, 55)
         XCTAssertEqual(minimal.cornerRadius, 3)
         XCTAssertEqual(minimal.windowCornerMaskRadius, 3)
-        XCTAssertNil(glass.windowCornerMaskRadius)
+        XCTAssertEqual(glass.windowCornerMaskRadius, LauncherLiquidGlassMetrics.cornerRadius)
         XCTAssertEqual(minimal.searchFontSize, 32)
         XCTAssertEqual(minimal.searchMetrics.fontWeight, .light)
         XCTAssertEqual(minimal.searchHorizontalInset, 12)
@@ -174,7 +189,18 @@ final class LauncherAppearanceTests: XCTestCase {
         XCTAssertEqual(minimal.searchLeadingInset, 9.5)
         XCTAssertTrue(minimal.searchMetrics.centersCaret)
         XCTAssertFalse(glass.searchMetrics.centersCaret)
-        XCTAssertEqual(glass.searchLeadingInset, glass.searchHorizontalInset)
+        // The magnifier's side sits two points further in than the clear button's side.
+        XCTAssertEqual(glass.searchLeadingInset, 22)
+        XCTAssertEqual(glass.searchHorizontalInset, 20)
+        XCTAssertEqual(glass.searchLeadingInset, LauncherLiquidGlassMetrics.searchLeadingInset)
+        // Liquid Glass lifts its search chrome one point above the bar's center; Minimal does not.
+        XCTAssertEqual(LauncherLiquidGlassMetrics.searchOpticalLift, 1)
+        XCTAssertEqual(glass.searchCenterY, glass.searchHeight / 2 - 1)
+        XCTAssertEqual(glass.searchCenterY, 27.5)
+        XCTAssertEqual(minimal.searchCenterY, minimal.searchHeight / 2)
+        XCTAssertEqual(minimal.searchCenterY, 27.5)
+        XCTAssertEqual(LauncherLiquidGlassMetrics.searchSymbolTextGap, 20)
+        XCTAssertEqual(LauncherLiquidGlassMetrics.searchTextHorizontalOffset, -6.5)
         XCTAssertEqual(LauncherMinimalMetrics.searchLineHeight, 38)
         XCTAssertEqual(minimal.searchVerticalInset, 8.5)
         XCTAssertEqual(minimal.searchHeight - minimal.searchVerticalInset * 2, 38)
@@ -188,7 +214,20 @@ final class LauncherAppearanceTests: XCTestCase {
         XCTAssertFalse(minimal.shouldShowHeaderSeparator(hasResults: false, selectedRow: 0))
         XCTAssertEqual(minimal.resultTableStyle, .fullWidth)
         XCTAssertEqual(glass.width, 640)
-        XCTAssertEqual(glass.searchHeight, 58)
+        XCTAssertEqual(glass.searchHeight, 57)
+        XCTAssertEqual(glass.cornerRadius, 27.5)
+        XCTAssertEqual(LauncherLiquidGlassMetrics.scale, 0.76, accuracy: 0.000001)
+        XCTAssertEqual(glass.searchVerticalInset, 12.16, accuracy: 0.000001)
+        XCTAssertEqual(glass.searchControlVerticalInset, 4.16, accuracy: 0.000001)
+        XCTAssertEqual(glass.headerSeparatorTopInset, 56)
+        XCTAssertEqual(glass.headerSeparatorLeadingInset, 20)
+        XCTAssertEqual(glass.headerSeparatorTrailingInset, 20)
+        // The one-point rule occupies the bar's last point.
+        XCTAssertLessThanOrEqual(
+            glass.headerSeparatorTopInset + glass.headerSeparatorThickness,
+            glass.searchHeight
+        )
+        XCTAssertGreaterThan(glass.headerSeparatorTopInset, glass.searchHeight - 2)
         XCTAssertEqual(
             glass.searchFontSize,
             LauncherLiquidGlassMetrics.searchFontSize,
@@ -214,12 +253,13 @@ final class LauncherAppearanceTests: XCTestCase {
             LauncherLiquidGlassMetrics.cornerRadius,
             accuracy: 0.001
         )
-        XCTAssertEqual(glass.rowHeight, glass.searchHeight)
+        XCTAssertEqual(glass.rowHeight, 56)
+        XCTAssertEqual(glass.searchHeight, 57)
         XCTAssertEqual(glass.resultTopInset, LauncherLiquidGlassMetrics.resultTopInset)
         XCTAssertEqual(glass.resultBottomInset, LauncherLiquidGlassMetrics.resultBottomInset)
         XCTAssertEqual(
             glass.panelHeight(resultCount: 1),
-            glass.searchHeight * 2
+            glass.searchHeight + glass.rowHeight
                 + LauncherLiquidGlassMetrics.resultTopInset
                 + LauncherLiquidGlassMetrics.resultBottomInset
         )
@@ -228,11 +268,12 @@ final class LauncherAppearanceTests: XCTestCase {
             glass.headerSeparatorTopInset + glass.headerSeparatorLayoutHeight
         )
         XCTAssertEqual(glass.rowSpacing, 0)
-        XCTAssertEqual(glass.cornerRadius, LauncherLiquidGlassMetrics.searchHeight / 2)
+        XCTAssertEqual(glass.cornerRadius, 27.5)
         XCTAssertTrue(glass.hasShadow)
         XCTAssertTrue(glass.showsHeaderSeparator)
-        XCTAssertEqual(glass.resultSelectionCornerRadius, 12)
+        XCTAssertEqual(glass.resultSelectionCornerRadius, 18)
         XCTAssertEqual(glass.resultTableStyle, .fullWidth)
+        XCTAssertEqual(minimal.resultSelectionVerticalInset, 0)
         for descriptor in [minimal, glass] {
             XCTAssertEqual(
                 descriptor.searchMetrics.emptyInsertionPointLeadingGap,
@@ -368,12 +409,13 @@ final class LauncherAppearanceTests: XCTestCase {
                 bounds: NSRect(
                     x: 0,
                     y: 0,
-                    width: descriptor.width - descriptor.searchHorizontalInset * 2,
+                    width: descriptor.width - descriptor.searchLeadingInset
+                        - descriptor.searchHorizontalInset,
                     height: fieldHeight
                 ),
                 metrics: descriptor.searchMetrics
             )
-            let shellToIcon = descriptor.searchHorizontalInset
+            let shellToIcon = descriptor.searchLeadingInset
                 + geometry.searchButtonRect.minX
             let iconToQuery = geometry.searchTextRect.minX
                 - geometry.searchButtonRect.maxX
@@ -398,16 +440,23 @@ final class LauncherAppearanceTests: XCTestCase {
             )
             if descriptor.searchMetrics.symbolSize > 0 {
                 XCTAssertEqual(
+                    shellToIcon,
+                    LauncherLiquidGlassMetrics.searchLeadingInset,
+                    accuracy: 0.001,
+                    "\(design.title) magnifier starts on its own leading inset"
+                )
+                XCTAssertEqual(
                     descriptor.searchMetrics.symbolTextGap,
-                    descriptor.searchHorizontalInset,
+                    LauncherLiquidGlassMetrics.searchSymbolTextGap,
                     accuracy: 0.001,
                     "\(design.title) must retain the requested nominal spacing"
                 )
                 XCTAssertEqual(
                     iconToQuery,
-                    shellToIcon + descriptor.searchMetrics.textLeadingCompensation,
+                    descriptor.searchMetrics.symbolTextGap
+                        + descriptor.searchMetrics.textLeadingCompensation,
                     accuracy: 0.001,
-                    "\(design.title) must apply only its requested ten-point diagnostic correction"
+                    "\(design.title) must apply only its requested text correction"
                 )
             } else {
                 XCTAssertEqual(
@@ -424,7 +473,7 @@ final class LauncherAppearanceTests: XCTestCase {
         }
     }
 
-    func testEveryThemeRendersTheExpectedGapAfterTenPointTextCorrection() throws {
+    func testEveryThemeRendersTheExpectedGapAfterItsTextCorrection() throws {
         _ = NSApplication.shared
         let controller = LauncherThemeController()
 
@@ -438,9 +487,10 @@ final class LauncherAppearanceTests: XCTestCase {
             window.appearance = NSAppearance(named: .darkAqua)
             window.backgroundColor = .black
             let field = LauncherNativeSearchField(frame: NSRect(
-                x: descriptor.searchHorizontalInset,
+                x: descriptor.searchLeadingInset,
                 y: descriptor.searchControlVerticalInset,
-                width: descriptor.width - descriptor.searchHorizontalInset * 2,
+                width: descriptor.width - descriptor.searchLeadingInset
+                    - descriptor.searchHorizontalInset,
                 height: descriptor.searchHeight - descriptor.searchControlVerticalInset * 2
             ))
             LauncherNativeSearchFieldStyle.apply(
@@ -488,11 +538,15 @@ final class LauncherAppearanceTests: XCTestCase {
                 let iconInk = try XCTUnwrap(
                     brightInkBounds(in: bitmap, constrainedTo: iconProbe)
                 )
+                // The magnifier's and the first letter's transparent side bearings add three
+                // points to the gap between their drawing boxes.
+                let canvasGap = descriptor.searchMetrics.symbolTextGap
+                    + descriptor.searchMetrics.textLeadingCompensation
                 XCTAssertEqual(
-                    iconInk.minX - 9.5,
                     textInk.minX - iconInk.maxX,
+                    canvasGap + 3,
                     accuracy: 0.25,
-                    "\(design.title) must preserve its measured ten-point text correction"
+                    "\(design.title) must preserve its measured text correction"
                 )
             } else {
                 XCTAssertNil((field.cell as? NSSearchFieldCell)?.searchButtonCell?.image)
@@ -502,7 +556,7 @@ final class LauncherAppearanceTests: XCTestCase {
         }
     }
 
-    func testLiquidGlassGeometryAndOpticalOverrides() {
+    func testLiquidGlassGeometryAndOpticalOverrides() throws {
         _ = NSApplication.shared
         let controller = LauncherThemeController()
         var lightPreferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
@@ -527,11 +581,10 @@ final class LauncherAppearanceTests: XCTestCase {
         }
 
         XCTAssertEqual(LauncherLiquidGlassMetrics.figmaSearchHeight, 75)
-        XCTAssertEqual(LauncherLiquidGlassMetrics.figmaSeparatorTopInset, 73)
 
         for descriptor in [light, dark] {
             XCTAssertEqual(descriptor.width, 640)
-            XCTAssertEqual(descriptor.searchHeight, 58)
+            XCTAssertEqual(descriptor.searchHeight, 57)
             XCTAssertEqual(
                 descriptor.searchFontSize,
                 26,
@@ -542,6 +595,8 @@ final class LauncherAppearanceTests: XCTestCase {
                 20,
                 accuracy: 0.001
             )
+            XCTAssertEqual(descriptor.searchLeadingInset, 22, accuracy: 0.001)
+            XCTAssertEqual(descriptor.searchCenterY, 27.5, accuracy: 0.001)
             XCTAssertEqual(
                 descriptor.searchVerticalInset,
                 16 * LauncherLiquidGlassMetrics.scale,
@@ -559,16 +614,10 @@ final class LauncherAppearanceTests: XCTestCase {
             )
             XCTAssertEqual(descriptor.searchMetrics.emptyInsertionPointLeadingGap, 1.5)
             XCTAssertTrue(descriptor.showsHeaderSeparator)
-            XCTAssertEqual(
-                descriptor.headerSeparatorTopInset,
-                73 * LauncherLiquidGlassMetrics.scale,
-                accuracy: 0.001
-            )
-            XCTAssertEqual(
-                descriptor.headerSeparatorLeadingInset,
-                25 * LauncherLiquidGlassMetrics.scale,
-                accuracy: 0.001
-            )
+            // Spotlight's rule: 56 points below the top edge and 20 points from each side.
+            XCTAssertEqual(descriptor.headerSeparatorTopInset, 56)
+            XCTAssertEqual(descriptor.headerSeparatorLeadingInset, 20)
+            XCTAssertEqual(descriptor.headerSeparatorTrailingInset, 20)
             XCTAssertEqual(descriptor.headerSeparatorThickness, 1)
             XCTAssertEqual(
                 descriptor.headerSeparatorAngleDegrees,
@@ -582,27 +631,34 @@ final class LauncherAppearanceTests: XCTestCase {
             bounds: NSRect(
                 x: 0,
                 y: 0,
-                width: light.width - light.searchHorizontalInset * 2,
+                width: light.width - light.searchLeadingInset - light.searchHorizontalInset,
                 height: fieldHeight
             ),
             metrics: light.searchMetrics
         )
         XCTAssertEqual(
-            light.searchHorizontalInset + geometry.searchButtonRect.minX,
-            20,
+            light.searchLeadingInset + geometry.searchButtonRect.minX,
+            22,
             accuracy: 0.001
         )
         XCTAssertEqual(
-            light.searchHorizontalInset + geometry.searchTextRect.minX,
-            light.searchHorizontalInset * 2
+            light.searchLeadingInset + geometry.searchTextRect.minX,
+            light.searchLeadingInset
                 + light.searchMetrics.symbolSize
+                + light.searchMetrics.symbolTextGap
                 + light.searchMetrics.textLeadingCompensation,
             accuracy: 0.001
         )
         XCTAssertEqual(
             geometry.searchTextRect.minX - geometry.searchButtonRect.maxX,
-            light.searchHorizontalInset + light.searchMetrics.textLeadingCompensation,
+            13.5,
             accuracy: 0.001
+        )
+        XCTAssertEqual(
+            light.searchLeadingInset + geometry.cancelButtonRect.maxX,
+            light.width - light.searchHorizontalInset - light.searchMetrics.cancelTrailingInset,
+            accuracy: 0.001,
+            "The clear button keeps its trailing inset when the magnifier moves in"
         )
         XCTAssertEqual(
             geometry.searchButtonRect.midY,
@@ -626,21 +682,35 @@ final class LauncherAppearanceTests: XCTestCase {
 
         for descriptor in [light, dark] {
             if descriptor.isDark {
-                // Opaque neutral lifts, composited additively so the surface supplies the hue.
-                XCTAssertTrue(descriptor.usesAdditiveInk)
+                // Opaque neutral lifts added to the glass (plus-lighter), so the wallpaper
+                // supplies the hue. The whole field, typed query and caret included, blends.
+                XCTAssertEqual(descriptor.searchFieldInkBlend, .plusLighter)
+                XCTAssertEqual(descriptor.searchAccessoryInkBlend, .plusLighter)
+                XCTAssertEqual(descriptor.headerSeparatorInkBlend, .plusLighter)
+                XCTAssertEqual(LauncherLiquidGlassMetrics.darkInkLift, 0.49)
                 let ink = LauncherLiquidGlassMetrics.darkInkLift
                 let query = LauncherLiquidGlassMetrics.darkQueryLift
                 let rule = LauncherLiquidGlassMetrics.darkRuleLift
                 assertColor(descriptor.searchIconColor, red: ink, green: ink, blue: ink, alpha: 1)
                 assertColor(descriptor.searchTextColor, red: query, green: query, blue: query, alpha: 1)
                 assertColor(descriptor.headerSeparatorColor, red: rule, green: rule, blue: rule, alpha: 1)
-                XCTAssertEqual(LauncherLiquidGlassMetrics.darkRimLift, Double(ink) / 4, accuracy: 0.001,
-                               "The rim is half as white as the earlier half-lift border")
+                // Spotlight's placeholder ink stops at a neutral 242 over bright glass.
+                XCTAssertEqual(LauncherLiquidGlassMetrics.darkInkCeiling, 242.0 / 255)
+                let ceiling = try XCTUnwrap(descriptor.searchAccessoryInkCeiling)
+                assertColor(ceiling, red: 242.0 / 255, green: 242.0 / 255, blue: 242.0 / 255, alpha: 1)
             } else {
-                XCTAssertFalse(descriptor.usesAdditiveInk)
-                XCTAssertEqual(descriptor.searchTextColor, descriptor.searchIconColor)
-                assertColor(descriptor.searchIconColor, red: 0, green: 0, blue: 0, alpha: 1)
-                assertColor(descriptor.headerSeparatorColor, red: 0, green: 0, blue: 0, alpha: 0.25)
+                // Black subtracted from the glass (plus-darker) for the whole field. The
+                // placeholder, magnifier, and clear button are lighter than the typed query.
+                XCTAssertEqual(descriptor.searchFieldInkBlend, .plusDarker)
+                XCTAssertEqual(descriptor.searchAccessoryInkBlend, .plusDarker)
+                XCTAssertNil(descriptor.headerSeparatorInkBlend)
+                XCTAssertNil(descriptor.searchAccessoryInkCeiling)
+                XCTAssertEqual(LauncherLiquidGlassMetrics.lightInkOpacity, 0.485)
+                XCTAssertEqual(LauncherLiquidGlassMetrics.lightQueryOpacity, 0.70)
+                XCTAssertEqual(LauncherLiquidGlassMetrics.lightRuleOpacity, 0.125)
+                assertColor(descriptor.searchIconColor, red: 0, green: 0, blue: 0, alpha: 0.485)
+                assertColor(descriptor.searchTextColor, red: 0, green: 0, blue: 0, alpha: 0.70)
+                assertColor(descriptor.headerSeparatorColor, red: 0, green: 0, blue: 0, alpha: 0.125)
             }
             XCTAssertEqual(descriptor.searchPlaceholderColor, descriptor.searchIconColor)
             XCTAssertEqual(descriptor.headerSeparatorAngleDegrees, 0)
@@ -1049,7 +1119,7 @@ final class LauncherAppearanceTests: XCTestCase {
             increasedContrast: false
         )
         let fieldSize = NSSize(
-            width: descriptor.width - descriptor.searchHorizontalInset * 2,
+            width: descriptor.width - descriptor.searchLeadingInset - descriptor.searchHorizontalInset,
             height: descriptor.searchHeight - descriptor.searchControlVerticalInset * 2
         )
         let window = BroccoliAppTestWindows.window(size: fieldSize)
@@ -1129,6 +1199,141 @@ final class LauncherAppearanceTests: XCTestCase {
         )
     }
 
+    /// Spotlight's measured bar: magnifier ink 22.5 points from the left edge, the first
+    /// letter 62.5 points from it, caps 18 points below the top and the baseline 20 above
+    /// the bottom. Measured from the rendered field in the live launcher, in bar coordinates.
+    func testLiquidSearchChromeSitsWhereSpotlightDrawsIt() throws {
+        _ = NSApplication.shared
+        var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
+        preferences.mode = .light
+        let theme = LauncherThemeController().descriptor(for: preferences)
+        let controller = LauncherPanelController(expansionAnimationDuration: { 0 })
+        controller.applyAppearance(preferences, force: true)
+        controller.showForAutomatedTests()
+        defer { controller.dismiss(notify: false) }
+        let content = try XCTUnwrap(controller.visibilityIsolationWindow.contentView)
+        let field = try XCTUnwrap(launcherSearchField(in: content))
+        controller.setMode(.main, initialQuery: "HE")
+        (field.currentEditor() as? NSTextView)?.insertionPointColor = .clear
+
+        // Light's magnifier and clear button are 45% black, so their edge threshold scales
+        // with that opacity.
+        let accessoryThreshold = 0.3 * LauncherLiquidGlassMetrics.lightInkOpacity
+        let icon = try XCTUnwrap(barInk(of: field, columns: field.searchButtonBounds, threshold: accessoryThreshold))
+        let letter = try XCTUnwrap(barInk(of: field, columns: NSRect(
+            x: field.searchTextBounds.minX, y: 0, width: 16, height: 0
+        )))
+        let clear = try XCTUnwrap(barInk(of: field, columns: field.cancelButtonBounds, threshold: accessoryThreshold))
+
+        XCTAssertEqual(icon.minX, 22.5, accuracy: 0.5, "Magnifier ink from the left edge")
+        XCTAssertEqual(letter.minX, 62.5, accuracy: 0.5, "First letter from the left edge")
+        XCTAssertEqual(letter.minX - icon.maxX, 17.5, accuracy: 0.5, "Magnifier to first letter")
+        XCTAssertEqual(theme.width - clear.maxX, 22, accuracy: 0.5, "The clear button does not move")
+        // The 57-point bar centers on 28.5. Caps and baseline sit one point higher.
+        let capTop = letter.minY
+        let belowBaseline = theme.searchHeight - letter.maxY
+        XCTAssertEqual(belowBaseline - capTop, 1.5, accuracy: 0.5, "Caps sit above the bar's center")
+        XCTAssertEqual(capTop, 18.5, accuracy: 0.5)
+        XCTAssertEqual(belowBaseline, 20, accuracy: 0.5)
+        XCTAssertEqual(
+            (icon.minY + icon.maxY) / 2,
+            theme.searchHeight / 2 - LauncherLiquidGlassMetrics.searchOpticalLift,
+            accuracy: 0.5,
+            "The magnifier rises with the query"
+        )
+        XCTAssertEqual(
+            (clear.minY + clear.maxY) / 2,
+            theme.searchHeight / 2 - LauncherLiquidGlassMetrics.searchOpticalLift,
+            accuracy: 0.5,
+            "The clear button rises with the query"
+        )
+    }
+
+    /// The Settings preview places the field exactly where the live launcher does, and
+    /// only Liquid Glass lifts it above the bar's center.
+    func testPreviewAndLiveLauncherPlaceTheSearchFieldIdentically() throws {
+        _ = NSApplication.shared
+        for design in LauncherDesign.allCases {
+            var preferences = LauncherAppearancePreferences.defaults(design: design)
+            preferences.mode = .light
+            let theme = LauncherThemeController().descriptor(for: preferences)
+            let controller = LauncherPanelController(expansionAnimationDuration: { 0 })
+            controller.applyAppearance(preferences, force: true)
+            controller.showForAutomatedTests()
+            defer { controller.dismiss(notify: false) }
+            let liveContent = try XCTUnwrap(controller.visibilityIsolationWindow.contentView)
+            let liveField = try XCTUnwrap(launcherSearchField(in: liveContent))
+
+            let preview = LauncherPreviewContentView(
+                descriptor: theme,
+                fixture: .init(query: "HE", results: []),
+                iconProvider: LauncherPreviewIconProvider()
+            )
+            let window = BroccoliAppTestWindows.window(size: preview.bounds.size)
+            window.contentView = preview
+            preview.prepareForCapture()
+            let previewField = try XCTUnwrap(preview.previewSearchField as? LauncherNativeSearchField)
+
+            let live = barFrame(of: liveField)
+            let previewed = barFrame(of: previewField)
+            XCTAssertEqual(previewed, live, design.title)
+            let lift: CGFloat = design == .liquidGlass ? LauncherLiquidGlassMetrics.searchOpticalLift : 0
+            XCTAssertEqual(live.midY, theme.searchHeight / 2 - lift, accuracy: 0.5, design.title)
+            let alignment = liveField.alignmentRect(forFrame: liveField.frame)
+            let containerWidth = try XCTUnwrap(liveField.superview).bounds.width
+            XCTAssertEqual(alignment.minX, theme.searchLeadingInset, design.title)
+            XCTAssertEqual(containerWidth - alignment.maxX, theme.searchHorizontalInset, design.title)
+            if design == .minimal {
+                XCTAssertEqual(live, NSRect(x: 7.5, y: 4.5, width: 532.5, height: 46), design.title)
+            }
+            window.orderOut(nil)
+        }
+    }
+
+    private func launcherSearchField(in view: NSView) -> LauncherNativeSearchField? {
+        if let field = view as? LauncherNativeSearchField { return field }
+        for child in view.subviews {
+            if let field = launcherSearchField(in: child) { return field }
+        }
+        return nil
+    }
+
+    /// A view's frame in its window, measured down from the window content's top edge.
+    private func barFrame(of view: NSView) -> NSRect {
+        let rect = view.convert(view.bounds, to: nil)
+        let top = view.window?.contentView?.bounds.maxY ?? 0
+        return NSRect(x: rect.minX, y: top - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    /// Ink the field draws within the given columns, in bar coordinates measured down from
+    /// the top. The field draws no background, so any opaque pixel is ink.
+    private func barInk(of field: NSView, columns: NSRect, threshold: CGFloat = 0.3) throws -> NSRect? {
+        field.window?.contentView?.layoutSubtreeIfNeeded()
+        let rep = try XCTUnwrap(field.bitmapImageRepForCachingDisplay(in: field.bounds))
+        field.cacheDisplay(in: field.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / field.bounds.width
+        let firstColumn = max(0, Int(columns.minX * scale))
+        let lastColumn = min(rep.pixelsWide, Int(columns.maxX * scale))
+        var minX = Int.max, maxX = Int.min, minY = Int.max, maxY = Int.min
+        for y in 0..<rep.pixelsHigh {
+            for x in firstColumn..<lastColumn {
+                guard let color = rep.colorAt(x: x, y: y), color.alphaComponent > threshold else { continue }
+                minX = min(minX, x)
+                maxX = max(maxX, x + 1)
+                minY = min(minY, y)
+                maxY = max(maxY, y + 1)
+            }
+        }
+        guard minX < maxX else { return nil }
+        let frame = barFrame(of: field)
+        return NSRect(
+            x: frame.minX + CGFloat(minX) / scale,
+            y: frame.minY + CGFloat(minY) / scale,
+            width: CGFloat(maxX - minX) / scale,
+            height: CGFloat(maxY - minY) / scale
+        )
+    }
+
     func testLiquidPlaceholderAndTypedQueryShareTheSameInkOrigin() throws {
         _ = NSApplication.shared
         var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
@@ -1139,7 +1344,7 @@ final class LauncherAppearanceTests: XCTestCase {
             increasedContrast: false
         )
         let fieldSize = NSSize(
-            width: descriptor.width - descriptor.searchHorizontalInset * 2,
+            width: descriptor.width - descriptor.searchLeadingInset - descriptor.searchHorizontalInset,
             height: descriptor.searchHeight - descriptor.searchControlVerticalInset * 2
         )
         let window = BroccoliAppTestWindows.window(size: fieldSize)
@@ -1823,7 +2028,7 @@ final class LauncherAppearanceTests: XCTestCase {
     func testLiquidSearchMagnifierTemplateRemainsStableAcrossExpansion() throws {
         _ = NSApplication.shared
         let surface = LauncherLiquidGlassSurfaceView(
-            frame: NSRect(x: 0, y: 0, width: 640, height: 58),
+            frame: NSRect(x: 0, y: 0, width: 640, height: LauncherLiquidGlassMetrics.searchHeight),
             interactive: false
         )
         let content = NSView(frame: surface.bounds)
@@ -1861,72 +2066,162 @@ final class LauncherAppearanceTests: XCTestCase {
         XCTAssertEqual(before, after, "The magnifier pixels must not change during expansion")
     }
 
-    func testLiquidSurfaceChangesBackdropOnlyWithAppearance() throws {
+    func testLiquidSurfaceChangesMaterialOnlyWithAppearance() throws {
+        let compactHeight = LauncherLiquidGlassMetrics.searchHeight
         let surface = LauncherLiquidGlassSurfaceView(
-            frame: NSRect(x: 0, y: 0, width: 640, height: 58),
+            frame: NSRect(x: 0, y: 0, width: 640, height: compactHeight),
             interactive: false
         )
-        let material = try XCTUnwrap(
-            surface.glassClip.subviews.compactMap { $0 as? NSVisualEffectView }.first
-        )
-
-        surface.appearance = NSAppearance(named: .aqua)
-        surface.layoutSubtreeIfNeeded()
-        XCTAssertEqual(material.material, .hudWindow)
-
-        surface.frame.size.height = 450
-        surface.layoutSubtreeIfNeeded()
-        XCTAssertEqual(
-            material.material,
-            .hudWindow,
-            "Showing results must not change the surface material"
-        )
-
+        let glass = surface.glass
         let content = NSView()
         surface.setContentView(content)
-        XCTAssertTrue(content.superview === material, "Light content stays in the HUD's vibrancy")
-        let backdrop = try XCTUnwrap(
-            surface.glassClip.subviews.first { $0 is NSHostingView<LauncherDarkGlassBackdrop> }
-        )
-        XCTAssertTrue(backdrop.isHidden)
-        XCTAssertTrue(surface.rim.isHidden, "Light has no rim")
-        XCTAssertEqual(material.state, .active)
-
-        for name in [NSAppearance.Name.darkAqua, .accessibilityHighContrastDarkAqua] {
+        for (name, dark) in [
+            (NSAppearance.Name.aqua, false), (.darkAqua, true),
+            (.accessibilityHighContrastDarkAqua, true), (.accessibilityHighContrastAqua, false), (.aqua, false),
+        ] {
             surface.appearance = NSAppearance(named: name)
-            for height: CGFloat in [58, 450, 58] {
+            for height: CGFloat in [compactHeight, 450, compactHeight] {
                 surface.frame.size.height = height
                 surface.layoutSubtreeIfNeeded()
-                XCTAssertTrue(surface.usesDarkBackdrop)
-                XCTAssertTrue(material.isHidden)
-                XCTAssertEqual(material.state, .inactive, "An inactive HUD does not sample a second background")
-                XCTAssertFalse(backdrop.isHidden)
-                XCTAssertFalse(surface.rim.isHidden)
-                XCTAssertEqual(backdrop.frame, surface.bounds)
-                XCTAssertEqual(surface.glassClip.layer?.cornerRadius, LauncherLiquidGlassMetrics.cornerRadius)
-                XCTAssertTrue(surface.glassClip.layer?.masksToBounds ?? false)
-                XCTAssertTrue(content.superview === surface.glassClip)
-                XCTAssertGreaterThan(
-                    try XCTUnwrap(surface.glassClip.subviews.firstIndex(of: content)),
-                    try XCTUnwrap(surface.glassClip.subviews.firstIndex(of: backdrop))
-                )
-                XCTAssertGreaterThan(
-                    try XCTUnwrap(surface.subviews.firstIndex(of: surface.rim)),
-                    try XCTUnwrap(surface.subviews.firstIndex(of: surface.glassClip)),
-                    "The rim draws above the clipped glass, outside its mask"
-                )
+                XCTAssertTrue(surface.glass === glass)
+                surface.assertSpotlightGlass(dark: dark, name.rawValue)
+                XCTAssertTrue(content.superview === surface.contentHost,
+                              "Content stays put, so the field editor and marked text survive")
             }
         }
+        // A changed appearance retints without waiting for a layout pass.
+        surface.appearance = NSAppearance(named: .darkAqua)
+        surface.assertSpotlightGlass(dark: true, "Appearance updates before the next layout")
+    }
 
-        surface.appearance = NSAppearance(named: .aqua)
-        surface.layoutSubtreeIfNeeded()
-        XCTAssertEqual(material.material, .hudWindow, "Returning to Light restores the HUD")
-        XCTAssertFalse(material.isHidden)
-        XCTAssertEqual(material.state, .active)
-        XCTAssertTrue(backdrop.isHidden)
-        XCTAssertTrue(content.superview === material)
-        XCTAssertFalse(material.wantsLayer)
-        XCTAssertNil(material.maskImage)
+    /// Spotlight's search ink blends with the glass: the whole field, typed query and caret
+    /// included, is plus-lighter in Dark and plus-darker in Light, so the placeholder,
+    /// magnifier, and clear button are not blended a second time inside it. Dark caps those
+    /// three with a darkened gray copy that sits above the field, outside the field's blend.
+    /// Minimal blends nothing.
+    func testSearchInkBlendsTheWholeFieldAndCapsDarkAccessories() throws {
+        _ = NSApplication.shared
+        for design in LauncherDesign.allCases {
+            for mode in [LauncherAppearanceMode.light, .dark] {
+                var preferences = LauncherAppearancePreferences.defaults(design: design)
+                preferences.mode = mode
+                let controller = LauncherPanelController(expansionAnimationDuration: { 0 })
+                controller.applyAppearance(preferences, force: true)
+                controller.showForAutomatedTests()
+                defer { controller.dismiss(notify: false) }
+                let window = controller.visibilityIsolationWindow
+                let root = try XCTUnwrap(window.contentView)
+                let field = try XCTUnwrap(launcherSearchField(in: root))
+                let label = "\(design.title) \(mode)"
+
+                controller.setMode(.main, initialQuery: "")
+                let liquid = design == .liquidGlass
+                let dark = mode == .dark
+                let fieldBlend: LauncherInkBlend? = liquid ? (dark ? .plusLighter : .plusDarker) : nil
+                XCTAssertEqual(LauncherInkBlend.applied(to: field), fieldBlend, label)
+                XCTAssertNil(field.placeholderInkBlend, "Never blended twice. \(label)")
+                XCTAssertNil(field.accessoryInkBlend, "Never blended twice. \(label)")
+                let cell = try XCTUnwrap(field.cell as? NSSearchFieldCell)
+                XCTAssertTrue(cell.cancelButtonCell?.isTransparent == true, "The accessory layer draws the clear button. \(label)")
+
+                let ceiling = field.accessoryInkCeilingView
+                if liquid && dark {
+                    root.layoutSubtreeIfNeeded()
+                    XCTAssertFalse(ceiling.isHidden, label)
+                    XCTAssertTrue(ceiling.superview === field.superview, "Outside the field's blend. \(label)")
+                    let siblings = try XCTUnwrap(field.superview).subviews
+                    XCTAssertEqual(siblings.firstIndex(of: ceiling), try XCTUnwrap(siblings.firstIndex(of: field)) + 1, label)
+                    XCTAssertEqual(ceiling.frame, field.frame, label)
+                    XCTAssertEqual(ceiling.layer?.compositingFilter as? String, "darkenBlendMode", label)
+                    XCTAssertNil(ceiling.hitTest(NSPoint(x: ceiling.frame.midX, y: ceiling.frame.midY)))
+                    let placeholder = try XCTUnwrap(field.accessoryInkCeilingPlaceholder, label)
+                    XCTAssertEqual(placeholder.string, field.centeredPlaceholderAttributedString?.string)
+                    let ink = try XCTUnwrap(placeholder.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+                    let gray = try XCTUnwrap(ink.usingColorSpace(.sRGB))
+                    XCTAssertEqual(gray.redComponent, 242.0 / 255, accuracy: 0.001, label)
+                    XCTAssertEqual(gray.blueComponent, 242.0 / 255, accuracy: 0.001, label)
+                    XCTAssertEqual(gray.alphaComponent, 1, label)
+                    XCTAssertFalse(field.accessoryInkCeilingShowsCancelButton, label)
+                } else {
+                    XCTAssertTrue(ceiling.isHidden, label)
+                }
+
+                controller.setMode(.main, initialQuery: "screen")
+                let editor = try XCTUnwrap(window.firstResponder as? NSTextView, label)
+                XCTAssertTrue(editor.isDescendant(of: field), label)
+                var blended: [NSView] = []
+                var view: NSView? = editor
+                while let current = view {
+                    if LauncherInkBlend.applied(to: current) != nil { blended.append(current) }
+                    view = current.superview
+                }
+                XCTAssertEqual(blended, liquid ? [field] : [], "The typed query blends with the field. \(label)")
+                XCTAssertFalse(field.accessoryInkLayerView.isDescendant(of: editor), label)
+                XCTAssertFalse(ceiling.isDescendant(of: field), label)
+                if liquid && dark {
+                    XCTAssertNil(field.accessoryInkCeilingPlaceholder, "The typed query is never capped. \(label)")
+                    XCTAssertTrue(field.accessoryInkCeilingShowsCancelButton, label)
+                }
+                if !liquid {
+                    let blendedViews = allDescendants(of: root).filter { LauncherInkBlend.applied(to: $0) != nil }
+                    XCTAssertTrue(blendedViews.isEmpty, "Minimal blends nothing. \(label)")
+                }
+            }
+        }
+    }
+
+    /// The accessory layer draws the magnifier at all times and the clear button only with a
+    /// query, as the transparent button cells would have.
+    func testAccessoryInkLayerDrawsMagnifierAndClearButtonWhereTheCellsTrack() throws {
+        _ = NSApplication.shared
+        var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
+        preferences.mode = .light
+        let descriptor = LauncherThemeController().descriptor(for: preferences)
+        let size = NSSize(
+            width: descriptor.width - descriptor.searchLeadingInset - descriptor.searchHorizontalInset,
+            height: descriptor.searchHeight - descriptor.searchControlVerticalInset * 2
+        )
+        let window = BroccoliAppTestWindows.window(size: size)
+        defer { window.orderOut(nil) }
+        let field = LauncherNativeSearchField(frame: NSRect(origin: .zero, size: size))
+        LauncherNativeSearchFieldStyle.apply(
+            to: field,
+            metrics: descriptor.searchMetrics,
+            iconColor: descriptor.searchIconColor,
+            placeholderColor: descriptor.searchPlaceholderColor
+        )
+        window.contentView = field
+        let layer = field.accessoryInkLayerView
+        func ink(in rect: NSRect) throws -> Int {
+            layer.needsDisplay = true
+            let rep = try XCTUnwrap(layer.bitmapImageRepForCachingDisplay(in: layer.bounds))
+            layer.cacheDisplay(in: layer.bounds, to: rep)
+            let scale = CGFloat(rep.pixelsWide) / layer.bounds.width
+            var count = 0
+            for y in Int(rect.minY * scale)..<Int(rect.maxY * scale) {
+                for x in Int(rect.minX * scale)..<Int(rect.maxX * scale) {
+                    if (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 { count += 1 }
+                }
+            }
+            return count
+        }
+        for query in ["", "screen", ""] {
+            field.stringValue = query
+            field.noteQueryChanged()
+            field.layoutSubtreeIfNeeded()
+            XCTAssertEqual(layer.frame, field.bounds)
+            XCTAssertGreaterThan(try ink(in: field.searchButtonBounds), 0, "The magnifier is always drawn")
+            if query.isEmpty {
+                XCTAssertEqual(try ink(in: field.cancelButtonBounds), 0, "No clear button without a query")
+            } else {
+                XCTAssertGreaterThan(try ink(in: field.cancelButtonBounds), 0)
+            }
+            XCTAssertEqual(try ink(in: field.searchTextBounds), 0, "The layer never draws the query")
+        }
+    }
+
+    private func allDescendants(of view: NSView) -> [NSView] {
+        view.subviews + view.subviews.flatMap { allDescendants(of: $0) }
     }
 
     func testLiquidHeaderSeparatorUsesSearchInkWithoutVibrancy() {
