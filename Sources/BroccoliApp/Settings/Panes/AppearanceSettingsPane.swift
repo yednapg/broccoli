@@ -48,15 +48,9 @@ struct AppearanceSettingsPane: View {
                 }
             }
             SpotlightSettingsCard("Result Details") {
-                SpotlightSettingsRow(
-                    title: "Show Subtitles",
-                    subtitle: preferences.appearance.design == .liquidGlass
-                        ? "Liquid Glass uses Spotlight-style single-line results"
-                        : nil
-                ) {
+                SpotlightSettingsRow(title: "Show Subtitles") {
                     Toggle("", isOn: appearanceBinding(\.showsSubtitles))
                         .labelsHidden()
-                        .disabled(preferences.appearance.design == .liquidGlass)
                         .settingsToggleAccessibility(
                             "Show Result Subtitles",
                             isOn: preferences.appearance.showsSubtitles

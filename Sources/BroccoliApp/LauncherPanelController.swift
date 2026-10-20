@@ -1901,6 +1901,49 @@ private final class LauncherResultsScrollView: NSScrollView {
     }
 }
 
+/// Spotlight's location line for an application, built from the path the catalog stored.
+/// A typical application at `/Applications/Safari.app` reads "Macintosh HD › Applications"
+/// when that volume's display name is Macintosh HD. No path is invented when the entry
+/// stores none. The live row and the Settings preview both use it.
+enum LauncherApplicationLocation {
+    static func line(for entry: SearchEntry) -> String? {
+        guard entry.kind == .application,
+              case .application(let path, _) = entry.target else { return nil }
+        return line(forCatalogPath: path)
+    }
+
+    static func line(forCatalogPath path: String) -> String? {
+        guard path.hasPrefix("/") else { return nil }
+        let file = URL(fileURLWithPath: path).standardizedFileURL
+        let parent = file.deletingLastPathComponent().standardizedFileURL
+        guard parent.path != file.path else { return nil }
+        let volume = volumeRoot(of: file)
+        let manager = FileManager.default
+        var folders: [String] = []
+        var current = parent
+        while current.path != volume.path {
+            let name = manager.displayName(atPath: current.path)
+            if !name.isEmpty { folders.append(name) }
+            let next = current.deletingLastPathComponent().standardizedFileURL
+            if next.path == current.path { break }
+            current = next
+        }
+        let volumeName = manager.displayName(atPath: volume.path)
+        let names = (volumeName.isEmpty ? [] : [volumeName]) + folders.reversed()
+        guard !names.isEmpty else { return nil }
+        return names.joined(separator: " › ")
+    }
+
+    /// `/Volumes/Name/…` lives on that volume. Every other absolute path lives on `/`.
+    private static func volumeRoot(of file: URL) -> URL {
+        let components = file.pathComponents
+        if components.count >= 3, components[1] == "Volumes" {
+            return URL(fileURLWithPath: "/Volumes/\(components[2])").standardizedFileURL
+        }
+        return URL(fileURLWithPath: "/")
+    }
+}
+
 /// The production launcher row used by both the live panel and its inert Settings preview.
 /// Keeping one implementation prevents screenshot and interactive previews from drifting away
 /// from the actual icon, typography, shortcut, selection, and accessibility treatment.
@@ -2358,18 +2401,20 @@ final class ResultRowView: NSTableCellView {
         resultIcon.contentTintColor = nil
         resultIcon.image = Self.displayedIcon(icon, for: result.entry, theme: theme)
         titleLabel.stringValue = theme.displayedTitle(for: result.entry)
+        let locationLine = usesLiquidGlassLayout
+            ? LauncherApplicationLocation.line(for: result.entry)
+            : nil
         subtitleLabel.stringValue = confirmation
             ? "Press Return again to confirm"
-            : result.entry.subtitle
-        // Tahoe Spotlight keeps Liquid Glass rows deliberately quiet: one centered title per
-        // result. Paths and categories made Broccoli look denser than the system surface and
-        // weakened the wallpaper-derived material. Confirmation remains visible because it is
-        // required interaction feedback rather than metadata.
-        let showsSubtitle = confirmation || (
-            theme.design != .liquidGlass
-                && theme.showsSubtitles
-                && !result.entry.subtitle.isEmpty
-        )
+            : (locationLine ?? result.entry.subtitle)
+        // Liquid Glass keeps one title for settings, actions, clipboard, and files.
+        // When subtitles are enabled, an application adds the location the catalog
+        // stored, stopping short of the shortcut column. Confirmation stays visible
+        // because it is required feedback rather than metadata.
+        let showsSubtitle = confirmation || {
+            if usesLiquidGlassLayout { return theme.showsSubtitles && locationLine != nil }
+            return theme.showsSubtitles && !result.entry.subtitle.isEmpty
+        }()
         let shortcut = LauncherNumericShortcut.label(
             forRow: shortcutSlot ?? row,
             visibleResultCount: theme.visibleResultCount
