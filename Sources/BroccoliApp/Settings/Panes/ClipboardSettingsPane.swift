@@ -7,6 +7,8 @@ struct ClipboardSettingsPane: View {
     @ObservedObject var preferences: AppPreferences
     let onClearClipboard: () -> Void
     let onNavigate: (SettingsDestination) -> Void
+    @ObservedObject var clipboardAccess: ClipboardHistoryAccess
+    let onUnlockClipboard: () -> Void
 
     @State private var confirmClearClipboard = false
     @State private var ignoredAppsDraft: [IgnoredApplicationDraft] = []
@@ -45,7 +47,12 @@ struct ClipboardSettingsPane: View {
 
             SpotlightSettingsCard("History") {
                 SpotlightSettingsRow(symbol: "clipboard", title: "Clipboard History", subtitle: "Store encrypted clipboard items on this Mac") {
-                    Toggle("", isOn: clipboardBinding(\.enabled))
+                    Toggle("", isOn: Binding(get: { preferences.clipboard.enabled }, set: { enabled in
+                        var value = preferences.clipboard
+                        value.enabled = enabled
+                        preferences.clipboard = value
+                        if enabled { onUnlockClipboard() }
+                    }))
                     .labelsHidden()
                     .settingsToggleAccessibility("Enable Clipboard History", isOn: preferences.clipboard.enabled)
                 }
@@ -67,6 +74,22 @@ struct ClipboardSettingsPane: View {
                     SettingsStatusAccessory(title: "10 MB")
                 }
                 .disabled(!preferences.clipboard.enabled)
+            }
+
+            if preferences.clipboard.enabled,
+               clipboardAccess.state == .requiresAuthorization || clipboardAccess.state == .unavailable || clipboardAccess.state == .unlocking {
+                SpotlightSettingsCard {
+                    SpotlightSettingsRow(
+                        symbol: "lock.fill",
+                        title: clipboardAccess.state == .unavailable ? "Clipboard History Is Unavailable" : "Unlock Clipboard History",
+                        subtitle: clipboardAccess.state == .unavailable
+                            ? "History is preserved. Try accessing its encryption key again."
+                            : "Allow Broccoli to access the encryption key for your saved history."
+                    ) {
+                        Button(clipboardAccess.state == .unlocking ? "Unlocking…" : "Unlock…", action: onUnlockClipboard)
+                            .disabled(clipboardAccess.state == .unlocking)
+                    }
+                }
             }
 
             SpotlightSettingsCard("Content Types") {

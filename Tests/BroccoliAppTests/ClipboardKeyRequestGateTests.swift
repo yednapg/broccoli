@@ -33,4 +33,20 @@ final class ClipboardKeyRequestGateTests: XCTestCase {
         XCTAssertFalse(gate.beginRequest(historyEnabled: false, historyRunning: false))
         XCTAssertTrue(gate.beginRequest(historyEnabled: true, historyRunning: false))
     }
+
+    func testExplicitRetryBypassesFailureButNotAnActiveRequest() {
+        var gate = ClipboardKeyRequestGate()
+        XCTAssertTrue(gate.beginRequest(historyEnabled: true, historyRunning: false))
+        gate.finish(succeeded: false)
+        XCTAssertTrue(gate.beginRequest(historyEnabled: true, historyRunning: false, userInitiated: true))
+        XCTAssertFalse(gate.beginRequest(historyEnabled: true, historyRunning: false, userInitiated: true))
+        gate.finish(succeeded: false)
+        XCTAssertFalse(gate.beginRequest(historyEnabled: true, historyRunning: false))
+    }
+
+    func testExplicitRetryStillRequiresEnabledAndStoppedHistory() {
+        var gate = ClipboardKeyRequestGate()
+        XCTAssertFalse(gate.beginRequest(historyEnabled: false, historyRunning: false, userInitiated: true))
+        XCTAssertFalse(gate.beginRequest(historyEnabled: true, historyRunning: true, userInitiated: true))
+    }
 }
