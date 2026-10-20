@@ -68,6 +68,15 @@ final class IconCache {
 
     var onIconLoaded: ((String) -> Void)?
     var onNativeIconLoaded: ((String, IconRenderContext) -> Void)?
+    var clipboardArtworkProvider: ClipboardArtworkProvider? {
+        willSet {
+            clipboardArtworkProvider?.onImageLoaded = nil
+            clipboardArtworkProvider?.update([])
+        }
+        didSet {
+            clipboardArtworkProvider?.onImageLoaded = { [weak self] key in self?.onIconLoaded?(key) }
+        }
+    }
 
     init(
         systemSettingsIconStore: SystemSettingsNativeIconStore = .shared,
@@ -164,6 +173,11 @@ final class IconCache {
         case .calculator:
             return Self.templateSymbol("function", description: "Calculator")
         case .clipboard:
+            if let provider = clipboardArtworkProvider {
+                let sourceIcon = provider.sourceApplication(for: entry).map { image(for: $0, context: context) }
+                if let thumbnail = provider.image(for: entry, context: context, sourceIcon: sourceIcon) { return thumbnail }
+                if let sourceIcon { return sourceIcon }
+            }
             return Self.templateSymbol("clipboard", description: "Clipboard")
         case .webSearch:
             return entry.iconKey == WebSearch.duckDuckGoIconKey ? Self.duckDuckGoLogo : Self.googleLogo
@@ -312,7 +326,8 @@ final class IconCache {
                 )
             }
         }
-        let prioritized = entries.filter { $0.kind == .application }
+        let sourceApplications = entries.compactMap { clipboardArtworkProvider?.sourceApplication(for: $0) }
+        let prioritized = (entries.filter { $0.kind == .application } + sourceApplications)
             .sorted { $0.isRunning && !$1.isRunning }
         for entry in prioritized.prefix(limit) {
             guard nativeCache.image(for: context.cacheKey(for: entry.iconKey)) == nil else { continue }
@@ -323,7 +338,8 @@ final class IconCache {
     /// Coalesce presentation/activation bursts. Keep cached artwork visible while native
     /// sources are sampled again, without polling or consulting private appearance settings.
     func refreshNativeIcons(_ entries: [SearchEntry], context: IconRenderContext) {
-        for entry in entries where entry.kind == .application || entry.kind == .systemSetting {
+        let sourceApplications = entries.compactMap { clipboardArtworkProvider?.sourceApplication(for: $0) }
+        for entry in entries + sourceApplications where entry.kind == .application || entry.kind == .systemSetting {
             refreshEntries[context, default: [:]][entry.iconKey] = entry
         }
         guard pendingRefresh == nil, !refreshEntries.isEmpty else { return }
@@ -533,7 +549,8 @@ final class IconCache {
     /// Fully resolved icons are never re-materialized, so presenting the launcher costs
     /// nothing when the drawing context has not changed.
     func refreshProvisionalIcons(_ entries: [SearchEntry], context: IconRenderContext) {
-        for entry in entries where entry.kind == .application {
+        let sourceApplications = entries.compactMap { clipboardArtworkProvider?.sourceApplication(for: $0) }
+        for entry in entries + sourceApplications where entry.kind == .application {
             let key = context.cacheKey(for: entry.iconKey)
             guard let cached = nativeCache.image(for: key), cached.isProvisional else { continue }
             loadApplicationIcon(
@@ -566,6 +583,10 @@ final class IconCache {
                 previousNativeKeys[path] = key
                 onIconLoaded?(path)
                 onNativeIconLoaded?(path, context)
+                for alias in clipboardArtworkProvider?.iconKeys(dependingOn: path) ?? [] {
+                    onIconLoaded?(alias)
+                    onNativeIconLoaded?(alias, context)
+                }
                 endApplicationIconLoadSignpost(for: key)
                 return
             }

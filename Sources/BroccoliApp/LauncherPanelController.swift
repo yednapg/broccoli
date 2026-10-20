@@ -1989,6 +1989,7 @@ final class ResultRowView: NSTableCellView {
     /// The hint this row shows while selected, or `nil` when Tab does nothing here.
     private var tabHintPhrase: String?
     private var selected = false
+    private(set) var clipboardItemID: String?
     private var selectionColor = NSColor.controlAccentColor
     private var selectionBandInkBlend: LauncherInkBlend?
     private var bandTheme: LauncherThemeDescriptor?
@@ -2393,6 +2394,8 @@ final class ResultRowView: NSTableCellView {
         theme: LauncherThemeDescriptor,
         shortcutSlot: Int? = nil
     ) {
+        if case .clipboardItem(let id) = result.entry.target { clipboardItemID = id }
+        else { clipboardItemID = nil }
         let usesMinimalLayout = theme.design == .minimal
         let usesLiquidGlassLayout = theme.design == .liquidGlass
         let usesCompactStatusIcon = result.entry.iconKey == "status:no-results"
@@ -2519,6 +2522,17 @@ final class ResultRowView: NSTableCellView {
 
     func setShortcutBadge(_ text: String?) {
         shortcutLabel.stringValue = text ?? ""
+    }
+
+    /// Prepared rows outlive their mounted table views. Purge deleted private content too.
+    func discardClipboardContent(except validIDs: Set<String>) {
+        guard let clipboardItemID, !validIDs.contains(clipboardItemID) else { return }
+        self.clipboardItemID = nil
+        resultIcon.image = nil
+        titleLabel.stringValue = ""
+        subtitleLabel.stringValue = ""
+        shortcutLabel.stringValue = ""
+        setAccessibilityLabel(nil)
     }
 
     var selectionBandView: NSView { selectionBand }
@@ -3038,6 +3052,29 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             context: iconContext,
             resolveNativeSettings: resolveNativeSettings
         )
+    }
+
+    func setClipboardArtworkProvider(_ provider: ClipboardArtworkProvider?) {
+        discardClipboardContent(except: [])
+        iconCache.clipboardArtworkProvider = provider
+    }
+
+    func discardClipboardContent(except validIDs: Set<String>) {
+        func wasRemoved(_ result: RankedResult) -> Bool {
+            guard case .clipboardItem(let id) = result.entry.target else { return false }
+            return !validIDs.contains(id)
+        }
+        let removedRows = results.contains(where: wasRemoved) || rowsHeldForClip.contains(where: wasRemoved)
+        for row in preparedResultRows { row.discardClipboardContent(except: validIDs) }
+        if searchFieldIconMemo?.kind == .clipboard { searchFieldIconMemo = nil }
+        guard removedRows else { return }
+        // Deleted history must not be retained by the normal collapsing-row animation.
+        cancelPendingPanelMotion()
+        results.removeAll(where: wasRemoved)
+        rowsHeldForClip.removeAll(where: wasRemoved)
+        holdsRowsForCollapse = false
+        apply(results, preservingSelection: true, categoryChips: categoryChips)
+        for row in preparedResultRows { row.discardClipboardContent(except: validIDs) }
     }
 
     /// Origin used before the first live `show(on:)` and for AppKit tests. AppKit's default

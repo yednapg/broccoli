@@ -200,6 +200,7 @@ enum LauncherLiquidGlassMetrics {
     /// AppKit's.
     static let searchSymbolVerticalOffset: CGFloat = 0.5
     static let resultIconSize: CGFloat = 50
+    static let resultIconBody: CGFloat = 36.5
     static let resultActionIconOpticalSize: CGFloat = 30
     static let resultClipboardIconOpticalSize: CGFloat = 48
     /// The Settings plate created for Minimal, at this column's size. The glyph keeps

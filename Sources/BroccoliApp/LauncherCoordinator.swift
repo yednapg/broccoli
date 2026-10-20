@@ -277,6 +277,7 @@ final class LauncherCoordinator {
     private let modeController = LauncherModeController()
     private let windowVisibilitySession = LauncherWindowVisibilitySession()
     private var clipboardMonitor: ClipboardMonitor?
+    private var clipboardArtworkProvider: ClipboardArtworkProvider?
     private let signposter = OSSignposter(
         subsystem: "dev.gauravpandey.broccoli",
         category: "Performance"
@@ -1147,14 +1148,7 @@ final class LauncherCoordinator {
         let results: [RankedResult] = clipboardMonitor.filteredSummaries(query: query)
             .prefix(count).enumerated().map {
             let summary = $0.element
-            let entry = SearchEntry(
-                id: "clipboard:\(summary.id)",
-                kind: .clipboard,
-                title: summary.preview,
-                subtitle: "\(summary.kind.rawValue.capitalized) · \(summary.createdAt.formatted(date: .abbreviated, time: .shortened))",
-                iconKey: "clipboard:\(summary.kind.rawValue)",
-                target: .clipboardItem(id: summary.id)
-            )
+            let entry = ClipboardArtworkProvider.entry(for: summary)
             return RankedResult(entry: entry, score: 1_000 - $0.offset)
         }
         if results.isEmpty {
@@ -1175,8 +1169,20 @@ final class LauncherCoordinator {
     }
 
     private func attachClipboardMonitor(_ monitor: ClipboardMonitor?) {
-        monitor?.onChange = { [weak self] _ in
-            guard let self, case .clipboard(let query) = self.modeController.mode else { return }
+        clipboardArtworkProvider?.update([])
+        let artwork = monitor.map { monitor in
+            ClipboardArtworkProvider(imageLoader: { [weak monitor] id in
+                await monitor?.imageRepresentation(id: id)
+            })
+        }
+        clipboardArtworkProvider = artwork
+        panel.setClipboardArtworkProvider(artwork)
+        artwork?.update(monitor?.summaries ?? [])
+        monitor?.onChange = { [weak self] summaries in
+            guard let self else { return }
+            self.panel.discardClipboardContent(except: Set(summaries.map(\.id)))
+            self.clipboardArtworkProvider?.update(summaries)
+            guard case .clipboard(let query) = self.modeController.mode else { return }
             self.searchClipboard(query)
         }
     }
