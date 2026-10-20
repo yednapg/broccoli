@@ -1135,7 +1135,7 @@ final class LauncherCoordinator {
                 id: "status:clipboard-unavailable",
                 kind: .status,
                 title: "Clipboard history is unavailable",
-                subtitle: "Enable it in Broccoli Settings",
+                subtitle: preferences.clipboard.enabled ? "Unlock it in Broccoli Settings" : "Enable it in Broccoli Settings",
                 iconKey: "status:clipboard-unavailable",
                 target: .none
             )

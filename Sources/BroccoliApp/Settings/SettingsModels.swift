@@ -229,6 +229,8 @@ final class BroccoliSettingsContext {
     let onCaptureWorkspace: (String) async -> String?
     let onClearUsage: () -> Void
     let onClearClipboard: () -> Void
+    let clipboardAccess: ClipboardHistoryAccess
+    let onUnlockClipboard: () -> Void
     let onExportDiagnostics: () -> Void
     let previewRenderer: LauncherPreviewRenderer
     let onWindowAttached: (NSWindow) -> Void
@@ -246,7 +248,9 @@ final class BroccoliSettingsContext {
         onClearClipboard: @escaping () -> Void,
         onExportDiagnostics: @escaping () -> Void,
         onWindowAttached: @escaping (NSWindow) -> Void,
-        restorationDefaults: UserDefaults = .standard
+        restorationDefaults: UserDefaults = .standard,
+        clipboardAccess: ClipboardHistoryAccess = ClipboardHistoryAccess(),
+        onUnlockClipboard: @escaping () -> Void = {}
     ) {
         let shell = SettingsShellModel(
             initialSection: SettingsPaneRestoration.restoredSection(from: restorationDefaults)
@@ -266,6 +270,8 @@ final class BroccoliSettingsContext {
         self.onCaptureWorkspace = onCaptureWorkspace
         self.onClearUsage = onClearUsage
         self.onClearClipboard = onClearClipboard
+        self.clipboardAccess = clipboardAccess
+        self.onUnlockClipboard = onUnlockClipboard
         self.onExportDiagnostics = onExportDiagnostics
         previewRenderer = LauncherPreviewRenderer()
         self.onWindowAttached = onWindowAttached

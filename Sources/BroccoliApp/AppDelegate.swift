@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var diagnosticsStore: DiagnosticsStore!
     private var clipboardMonitor: ClipboardMonitor?
     private var clipboardKeyGate = ClipboardKeyRequestGate()
+    private let clipboardAccess = ClipboardHistoryAccess()
     private var currencyRateService: CurrencyRateService?
     private var supportDirectory: URL!
     private var shortcutRegistrationError: String?
@@ -190,7 +191,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             onExportDiagnostics: { [weak self] in self?.exportDiagnostics() },
             onWindowAttached: { [weak self] window in
                 self?.settingsWindowDidAttach(window)
-            }
+            },
+            clipboardAccess: clipboardAccess,
+            onUnlockClipboard: { [weak self] in self?.configureClipboardIfNeeded(userInitiated: true) }
         )
 
         coordinator.onOpenPreferences = { [weak self] section in self?.showPreferences(section: section) }
@@ -380,22 +383,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     /// The key is read off the main thread: the keychain can wait on a permission prompt, and
     /// the launcher and every shortcut must keep working meanwhile.
-    private func configureClipboardIfNeeded() {
+    private func configureClipboardIfNeeded(userInitiated: Bool = false) {
+        if !preferences.clipboard.enabled { clipboardAccess.update(.idle) }
         guard clipboardKeyGate.beginRequest(
             historyEnabled: preferences.clipboard.enabled,
-            historyRunning: clipboardMonitor != nil
+            historyRunning: clipboardMonitor != nil,
+            userInitiated: userInitiated
         ) else {
             clipboardMonitor?.update(preferences: preferences.clipboard)
+            if preferences.clipboard.enabled, clipboardMonitor != nil { clipboardAccess.update(.ready) }
             return
         }
+        clipboardAccess.update(.unlocking)
         Task { @MainActor [weak self] in
-            let keyData = await Task.detached(priority: .utility) {
-                try? ClipboardKeyProvider.loadOrCreate()
+            let result = await Task.detached(priority: .utility) {
+                ClipboardKeyProvider.loadOrCreate(allowUserInteraction: userInitiated)
             }.value
             guard let self else { return }
-            self.clipboardKeyGate.finish(succeeded: keyData != nil)
-            guard let keyData, self.preferences.clipboard.enabled, self.clipboardMonitor == nil else { return }
-            self.startClipboardHistory(keyData: keyData)
+            let succeeded: Bool = if case .available = result { true } else { false }
+            self.clipboardKeyGate.finish(succeeded: succeeded)
+            guard self.preferences.clipboard.enabled else {
+                self.clipboardAccess.update(.idle)
+                return
+            }
+            switch result {
+            case .available(let keyData):
+                guard self.clipboardMonitor == nil else { return }
+                self.startClipboardHistory(keyData: keyData)
+                self.clipboardAccess.update(self.clipboardMonitor == nil ? .unavailable : .ready)
+            case .requiresAuthorization:
+                self.clipboardAccess.update(.requiresAuthorization)
+            case .unavailable:
+                self.clipboardAccess.update(.unavailable)
+            }
         }
     }
 
