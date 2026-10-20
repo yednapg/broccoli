@@ -5,30 +5,39 @@ import Foundation
 @MainActor
 final class ClipboardMonitor {
     private let store: ClipboardStore
+    private let pasteboard: NSPasteboard
     private var preferences: ClipboardPreferences
     private var timer: DispatchSourceTimer?
     private var activationObserver: NSObjectProtocol?
     private var lastChangeCount: Int
     private var suppressedChangeCount: Int?
     private var activeBundleIdentifier: String?
+    private var captureGeneration = 0
+    private var summaryGeneration = 0
     private(set) var summaries: [ClipboardItemSummary] = []
     private var normalizedSummaries: [(summary: ClipboardItemSummary, preview: String)] = []
 
     var onChange: (([ClipboardItemSummary]) -> Void)?
 
-    init(store: ClipboardStore, preferences: ClipboardPreferences) {
+    init(
+        store: ClipboardStore,
+        preferences: ClipboardPreferences,
+        pasteboard: NSPasteboard = .general
+    ) {
         self.store = store
+        self.pasteboard = pasteboard
         self.preferences = preferences
-        lastChangeCount = NSPasteboard.general.changeCount
+        lastChangeCount = pasteboard.changeCount
         activeBundleIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     }
 
     func start() {
+        guard preferences.enabled else { return }
         reloadSummaries()
-        guard preferences.enabled, timer == nil else { return }
+        guard timer == nil else { return }
         // Enabling history begins at the current pasteboard generation. Content copied while
         // monitoring was disabled must never be captured retroactively.
-        lastChangeCount = NSPasteboard.general.changeCount
+        lastChangeCount = pasteboard.changeCount
         activeBundleIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         installActivationObserver()
         let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
@@ -54,13 +63,13 @@ final class ClipboardMonitor {
             start()
         } else {
             stop()
-            summaries = []
-            normalizedSummaries = []
-            onChange?([])
+            publishSummaries([])
         }
     }
 
     func stop() {
+        captureGeneration &+= 1
+        summaryGeneration &+= 1
         timer?.setEventHandler(handler: ClipboardMonitor.inactiveTimerHandler)
         timer?.cancel()
         timer = nil
@@ -78,6 +87,24 @@ final class ClipboardMonitor {
             .map(\.summary)
     }
 
+    func imageRepresentation(id: String) async -> ClipboardRepresentation? {
+        guard preferences.enabled, preferences.capturesImages else { return nil }
+        let generation = captureGeneration
+        guard let payload = try? await store.payload(id: id),
+              !Task.isCancelled,
+              captureGeneration == generation,
+              preferences.enabled, preferences.capturesImages else { return nil }
+        let representations = payload.items.lazy.flatMap(\.representations)
+        // Prefer original animated data over a still-image alternative supplied by the app.
+        let representation = representations.first { $0.type == ClipboardCaptureBuilder.gifType.rawValue }
+            ?? representations.first {
+                ClipboardCaptureBuilder.imageTypes.contains(.init($0.type))
+            }
+        guard let representation,
+              representation.data.count <= preferences.maximumItemBytes else { return nil }
+        return representation
+    }
+
     func restore(id: String, completion: @escaping (Bool) -> Void) {
         Task {
             do {
@@ -85,7 +112,7 @@ final class ClipboardMonitor {
                     completion(false)
                     return
                 }
-                let pasteboard = NSPasteboard.general
+                let pasteboard = self.pasteboard
                 let succeeded = ClipboardPasteboardWriter.write(payload, to: pasteboard)
                 if succeeded {
                     suppressedChangeCount = pasteboard.changeCount
@@ -101,9 +128,19 @@ final class ClipboardMonitor {
     }
 
     func clear() {
+        captureGeneration &+= 1
+        summaryGeneration &+= 1
+        let generation = captureGeneration
+        lastChangeCount = pasteboard.changeCount
+        publishSummaries([])
         Task {
-            try? await store.clear()
-            reloadSummaries()
+            do {
+                try await store.clear()
+                guard captureGeneration == generation else { return }
+                reloadSummaries()
+            } catch {
+                // A failed clear must not re-publish content the user just removed.
+            }
         }
     }
 
@@ -132,7 +169,7 @@ final class ClipboardMonitor {
         sourceBundleIdentifier: String? = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     ) {
         guard preferences.enabled else { return }
-        let pasteboard = NSPasteboard.general
+        let pasteboard = self.pasteboard
         let changeCount = pasteboard.changeCount
         guard changeCount != lastChangeCount else { return }
         lastChangeCount = changeCount
@@ -154,16 +191,20 @@ final class ClipboardMonitor {
                 preferences: preferences
               ) else { return }
 
+        let generation = captureGeneration
+        let capturePreferences = preferences
         Task {
+            guard preferences.enabled, captureGeneration == generation else { return }
             do {
                 _ = try await store.save(
                     payload: captured.payload,
                     kind: captured.kind,
                     preview: captured.preview,
                     sourceBundleIdentifier: sourceBundleIdentifier,
-                    retentionDays: preferences.retentionDays,
-                    maximumItems: preferences.maximumItems
+                    retentionDays: capturePreferences.retentionDays,
+                    maximumItems: capturePreferences.maximumItems
                 )
+                guard preferences.enabled, captureGeneration == generation else { return }
                 reloadSummaries()
             } catch {
                 // Clipboard contents never enter diagnostics. A failed item is simply skipped.
@@ -172,13 +213,22 @@ final class ClipboardMonitor {
     }
 
     private func reloadSummaries() {
+        guard preferences.enabled else { return }
+        summaryGeneration &+= 1
+        let generation = summaryGeneration
         let limit = preferences.maximumItems
         Task {
+            guard preferences.enabled, summaryGeneration == generation else { return }
             let loaded = (try? await store.loadSummaries(maximumItems: limit)) ?? []
-            summaries = loaded
-            normalizedSummaries = loaded.map { ($0, SearchNormalizer.normalize($0.preview)) }
-            onChange?(loaded)
+            guard preferences.enabled, summaryGeneration == generation else { return }
+            publishSummaries(loaded)
         }
+    }
+
+    private func publishSummaries(_ items: [ClipboardItemSummary]) {
+        summaries = items
+        normalizedSummaries = items.map { ($0, SearchNormalizer.normalize($0.preview)) }
+        onChange?(items)
     }
 
 }
@@ -208,7 +258,9 @@ struct CapturedClipboardItem: Equatable, Sendable {
 }
 
 enum ClipboardCaptureBuilder {
+    static let gifType = NSPasteboard.PasteboardType("com.compuserve.gif")
     static let imageTypes: Set<NSPasteboard.PasteboardType> = [
+        gifType,
         .png,
         .tiff,
         .init("public.jpeg"),
@@ -241,11 +293,20 @@ enum ClipboardCaptureBuilder {
         }
         guard !items.isEmpty else { return nil }
 
-        if let string = pasteboard.string(forType: .string), !string.isEmpty {
+        // Only retained representations may contribute to metadata. Reading directly from
+        // the pasteboard here could expose text or URLs whose capture preference is off.
+        let representations = items.lazy.flatMap(\.representations)
+        func retainedString(for type: NSPasteboard.PasteboardType) -> String? {
+            representations.lazy
+                .filter { $0.type == type.rawValue }
+                .compactMap { String(data: $0.data, encoding: .utf8) }
+                .first
+        }
+        if let string = retainedString(for: .string), !string.isEmpty {
             preview = singleLine(string)
-        } else if let value = pasteboard.string(forType: .URL) {
+        } else if let value = retainedString(for: .URL) {
             preview = singleLine(value)
-        } else if let value = pasteboard.string(forType: .fileURL),
+        } else if let value = retainedString(for: .fileURL),
                   let url = URL(string: value) {
             preview = url.lastPathComponent
         } else if detectedKind == .image {
@@ -264,7 +325,9 @@ enum ClipboardCaptureBuilder {
         _ type: NSPasteboard.PasteboardType,
         preferences: ClipboardPreferences
     ) -> Bool {
-        if type == .string || type == .rtf || type == .rtfd { return preferences.capturesText }
+        if type == .string || type == .rtf || type == .rtfd || type == .html {
+            return preferences.capturesText
+        }
         if type == .URL { return preferences.capturesURLs }
         if type == .fileURL { return preferences.capturesFiles }
         return imageTypes.contains(type) && preferences.capturesImages
