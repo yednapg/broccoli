@@ -275,6 +275,8 @@ final class SpotlightSettingsNativeWindowChromeView: NSView {
 
     private func configureWindowChrome() {
         guard let window else { return }
+        // Bring Settings to the desktop that requested it when this window is reused.
+        window.collectionBehavior.insert(.moveToActiveSpace)
         window.titleVisibility = .visible
         window.titlebarAppearsTransparent = false
         window.titlebarSeparatorStyle = .none
