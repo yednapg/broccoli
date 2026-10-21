@@ -4,6 +4,33 @@ import XCTest
 
 @MainActor
 final class SettingsWindowAttachmentTests: XCTestCase {
+    func testSettingsMovesToTheActiveSpaceWhenOpenedOrReused() {
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: true
+        )
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior = [.managed, .fullScreenNone]
+        let view = SpotlightSettingsNativeWindowChromeView()
+        var behaviorAtAttachment: [NSWindow.CollectionBehavior] = []
+        view.onWindowAttached = { behaviorAtAttachment.append($0.collectionBehavior) }
+
+        window.contentView?.addSubview(view)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        view.removeFromSuperview()
+        window.contentView?.addSubview(view)
+
+        XCTAssertEqual(behaviorAtAttachment.count, 3)
+        for behavior in behaviorAtAttachment {
+            XCTAssertTrue(behavior.contains(.moveToActiveSpace), "Set before presentation can activate the app")
+            XCTAssertFalse(behavior.contains(.canJoinAllSpaces), "Settings stays on one desktop")
+            XCTAssertTrue(behavior.contains(.managed))
+            XCTAssertTrue(behavior.contains(.fullScreenNone))
+        }
+    }
+
     /// Reopening Settings reuses its window without moving the chrome view again. Becoming key
     /// must report the window, or window shortcuts lose track of Settings after a reopen.
     func testSettingsWindowIsReportedAgainWhenItBecomesKey() {
