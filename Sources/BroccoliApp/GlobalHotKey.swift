@@ -404,11 +404,9 @@ final class GlobalHotKey {
                     if binding.repeatsWhileHeld {
                         owner.startRepeating(identifier.id, action: binding.action)
                     }
-                    // The launcher is a non-activating panel, so ordering it synchronously is
-                    // safe and claims keyboard focus before the next key-down can reach the
-                    // previously active application. Window-management bindings still defer:
-                    // they can activate applications or present modal permission UI and must
-                    // not re-enter AppKit from the Carbon callback.
+                    // Claim the launcher's key window in this callback turn, before the next
+                    // key-down. Its app-activation request is nonblocking. Window-management
+                    // bindings still defer their execution and any modal permission UI.
                     GlobalHotKeyActionDelivery.perform(
                         binding.deliveryTiming,
                         action: binding.action

@@ -341,9 +341,13 @@ final class LauncherCoordinator {
         panel.onExecute = { [weak self] result in self?.execute(result) }
         panel.onDidHide = { [weak self] in
             guard let self, !self.defersSuppressedWindowRestoration else { return }
-            self.windowVisibilitySession.restore()
+            let returnsToExternalApp = self.previousApplication.map {
+                $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
+            } ?? false
+            self.windowVisibilitySession.restore(ordering: returnsToExternalApp
+                ? .behindForegroundApplication : .original)
         }
-        panel.onDismiss = { [weak self] in self?.restorePreviousApplication() }
+        panel.onDismiss = { [weak self] in self?.restorePreviousApplication(activateAllWindows: false) }
         panel.onCancel = { [weak self] in self?.cancelOrDismiss() }
         panel.onEscape = { [weak self] in self?.escape() }
         panel.onCategorySelected = { [weak self] category in self?.toggleCategory(category) }
@@ -692,7 +696,7 @@ final class LauncherCoordinator {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             pasteboard.setString(result, forType: .string)
-            panel.dismiss(notify: false)
+            panel.dismiss()
         case .clipboardCommand:
             guard preferences.clipboard.enabled, clipboardMonitor != nil else {
                 panel.dismiss(notify: false)
@@ -706,7 +710,7 @@ final class LauncherCoordinator {
             searchClipboard("")
         case .clipboardItem(let id):
             clipboardMonitor?.restore(id: id) { [weak self] succeeded in
-                if succeeded { self?.panel.dismiss(notify: false) }
+                if succeeded { self?.panel.dismiss() }
             }
         case .none:
             break
@@ -719,7 +723,7 @@ final class LauncherCoordinator {
     private func dispatchAction(id: String) {
         switch id {
         case "catalog.refresh":
-            panel.dismiss(notify: false)
+            panel.dismiss()
             onRefreshCatalog?()
             return
         case "broccoli.preferences":
@@ -764,7 +768,10 @@ final class LauncherCoordinator {
             do {
                 let result = try await actionExecutor.execute(id: id)
                 switch result {
-                case .completed: panel.dismiss(notify: false)
+                case .completed:
+                    // Screen Saver launches its own application. Completed system commands
+                    // return to the caller, including Sleep when the Mac wakes again.
+                    panel.dismiss(notify: id != "screensaver.start")
                 case .keepPanelOpen: break
                 }
             } catch {
@@ -967,9 +974,8 @@ final class LauncherCoordinator {
             previousKeyWindow.makeKeyAndOrderFront(nil)
             previousKeyWindow.makeFirstResponder(previousFirstResponder)
         } else if !previousApplication.isActive {
-            // A non-activating launcher normally leaves the external application active, so
-            // ordering the panel out is enough to return keyboard ownership. Activate only
-            // for fallback paths where foreground ownership actually changed.
+            // Presentation explicitly activates Broccoli to own keyboard input. Return to
+            // the captured caller only on an intentional dismissal, never an outside click.
             previousApplication.activate(
                 options: activateAllWindows ? [.activateAllWindows] : []
             )

@@ -70,6 +70,23 @@ final class LauncherCoordinatorAppearanceTests: XCTestCase {
         }
     }
 
+    func testCatalogRefreshReturnsFocusThroughTheDismissalPath() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        var restoredCaller = false
+        var refreshedCatalog = false
+        fixture.panel.onDismiss = { restoredCaller = true }
+        fixture.coordinator.onRefreshCatalog = { refreshedCatalog = true }
+        fixture.panel.showForAutomatedTests()
+        let entry = try XCTUnwrap(ActionRegistry.searchEntries.first {
+            $0.target == .action(id: "catalog.refresh")
+        })
+        fixture.panel.onExecute?(RankedResult(entry: entry, score: 500))
+        XCTAssertFalse(fixture.panel.isVisible)
+        XCTAssertTrue(restoredCaller, "A local command must give keyboard ownership back to its caller")
+        XCTAssertTrue(refreshedCatalog)
+    }
+
     @MainActor private final class Fixture {
         let suite = "BroccoliCoordinatorAppearanceTests.\(UUID().uuidString)"
         let preferences: AppPreferences
