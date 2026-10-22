@@ -5,9 +5,13 @@ import XCTest
 
 /// The sanctioned launcher motion: a visible height change commits rows and text instantly
 /// while the surface grows or shrinks through one short interruptible animation whose top
-/// edge stays fixed. These tests drive that contract with a brief injected duration.
+/// edge stays fixed. Any nonzero injected duration turns motion on: Minimal eases over that
+/// duration and Liquid Glass runs its measured spring.
 @MainActor
 final class LauncherExpansionAnimationTests: XCTestCase {
+    /// The production setting when Reduce Motion is off.
+    private let liveMotion = LauncherMotionMetrics.minimalExpansionAnimationDuration
+
     private func makeController(duration: TimeInterval) -> LauncherPanelController {
         LauncherPanelController(expansionAnimationDuration: { duration })
     }
@@ -22,6 +26,30 @@ final class LauncherExpansionAnimationTests: XCTestCase {
         }
         XCTAssertFalse(controller.isExpansionAnimationInFlight,
                       "Expansion animation did not complete within \(timeout)s")
+    }
+
+    private func runMotionCallbackLoop() {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    }
+
+    func testMotionCallbackDeliversOnceAcrossNestedRunLoopAndDispatchExecutor() async {
+        var calls = 0
+        let callback = LauncherScheduledMotionCallback(after: 0) { calls += 1 }
+        runMotionCallbackLoop()
+        XCTAssertEqual(calls, 1, "Nested AppKit loops must service the motion callback")
+        await Task.yield()
+        XCTAssertEqual(calls, 1, "The dispatch delivery must not repeat an already consumed callback")
+        withExtendedLifetime(callback) {}
+    }
+
+    func testCancelledMotionCallbackDoesNotFireFromEitherDeliverySource() async {
+        var calls = 0
+        let callback = LauncherScheduledMotionCallback(after: 0) { calls += 1 }
+        callback.cancel()
+        runMotionCallbackLoop()
+        await Task.yield()
+        XCTAssertEqual(calls, 0)
+        withExtendedLifetime(callback) {}
     }
 
     func testExpansionCompletesAtExactFinalGeometry() async throws {
@@ -138,9 +166,17 @@ final class LauncherExpansionAnimationTests: XCTestCase {
     }
 
     func testDismissDuringAnimationClearsStateAndNextShowIsCollapsed() async throws {
+        try await assertDismissDuringAnimation(design: .liquidGlass)
+    }
+
+    func testMinimalDismissCancelsTheResizeDeadline() async throws {
+        try await assertDismissDuringAnimation(design: .minimal)
+    }
+
+    private func assertDismissDuringAnimation(design: LauncherDesign) async throws {
         _ = NSApplication.shared
         let controller = makeController(duration: 0.05)
-        controller.applyAppearance(.defaults(design: .liquidGlass))
+        controller.applyAppearance(.defaults(design: design))
         controller.showForAutomatedTests()
         let window = controller.visibilityIsolationWindow
 
@@ -159,7 +195,7 @@ final class LauncherExpansionAnimationTests: XCTestCase {
 
         controller.showForAutomatedTests()
         XCTAssertFalse(controller.isExpansionAnimationInFlight)
-        XCTAssertEqual(window.frame.height, LauncherLiquidGlassMetrics.searchHeight, accuracy: 0.5)
+        XCTAssertEqual(window.frame.height, LauncherThemeController().descriptor(for: .defaults(design: design)).searchHeight, accuracy: 0.5)
         controller.dismiss(notify: false)
     }
 
@@ -194,13 +230,23 @@ final class LauncherExpansionAnimationTests: XCTestCase {
     }
 
     func testInterruptingAnInFlightShrinkNeverCollapsesThePanel() async throws {
+        try await assertInterruptingAnInFlightShrink(design: .liquidGlass)
+    }
+
+    func testMinimalRetargetCancelsTheOldResizeDeadline() async throws {
+        try await assertInterruptingAnInFlightShrink(design: .minimal)
+    }
+
+    private func assertInterruptingAnInFlightShrink(design: LauncherDesign) async throws {
         _ = NSApplication.shared
-        let controller = makeController(duration: 0.05)
-        controller.applyAppearance(.defaults(design: .liquidGlass))
+        // This checks interruption during motion, not the production timing contract tested
+        // by testMinimalKeepsItsQuickEasedResize. Leave a measurable phase to interrupt.
+        let controller = makeController(duration: design == .minimal ? 0.5 : 0.05)
+        controller.applyAppearance(.defaults(design: design))
         controller.showForAutomatedTests()
         defer { controller.dismiss(notify: false) }
         let window = controller.visibilityIsolationWindow
-        let theme = LauncherThemeController().descriptor(for: .defaults(design: .liquidGlass))
+        let theme = LauncherThemeController().descriptor(for: .defaults(design: design))
         let full = LauncherPreviewFixture.standard.results
 
         // Expand fully first.
@@ -231,7 +277,14 @@ final class LauncherExpansionAnimationTests: XCTestCase {
         let rowFrameAfter = listedRowAfter?.convert(listedRowAfter?.bounds ?? .zero, to: nil)
         XCTAssertEqual(rowFrameAfter?.minY ?? -1, rowFrameBefore?.minY ?? -2, accuracy: 0.5,
                        "Clearing the query must not lift the list before the window shrinks")
-        try await Task.sleep(for: .milliseconds(60))
+        let shrinkDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while window.frame.height >= expandedHeight,
+              controller.isExpansionAnimationInFlight,
+              ContinuousClock.now < shrinkDeadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(controller.isExpansionAnimationInFlight, "Retarget a running shrink, not a settled panel")
+        XCTAssertLessThan(window.frame.height, expandedHeight, "Observe a real shrink frame before interrupting it")
         XCTAssertTrue(controller.isResultViewportVisible,
                       "Rows must ride the shrinking clip, not vanish before it")
 
@@ -263,21 +316,11 @@ final class LauncherExpansionAnimationTests: XCTestCase {
         return longest
     }
 
-    func testMinimalSearchResizeIsQuickerThanLiquidGlass() async throws {
-        XCTAssertEqual(
-            LauncherMotionMetrics.expansionAnimationDuration(for: .minimal),
-            0.08,
-            accuracy: 0.0001
-        )
-        XCTAssertEqual(
-            LauncherMotionMetrics.expansionAnimationDuration(for: .liquidGlass),
-            0.18,
-            accuracy: 0.0001
-        )
+    func testMinimalKeepsItsQuickEasedResize() async throws {
+        XCTAssertEqual(LauncherMotionMetrics.minimalExpansionAnimationDuration, 0.08, accuracy: 0.0001)
+        XCTAssertEqual(LauncherMotionMetrics.minimalExpansionAnimationCurve, .easeOut)
         XCTAssertEqual(LauncherMotionMetrics.shrinkDelay(for: .minimal), 0.05, accuracy: 0.0001)
-        XCTAssertEqual(LauncherMotionMetrics.shrinkDelay(for: .liquidGlass), 0.1, accuracy: 0.0001)
-        XCTAssertEqual(LauncherMotionMetrics.animationCurve(for: .minimal), .easeOut)
-        XCTAssertEqual(LauncherMotionMetrics.animationCurve(for: .liquidGlass), .easeInOut)
+        XCTAssertEqual(LauncherMotionMetrics.shrinkDelay(for: .liquidGlass), 0.05, accuracy: 0.0001)
 
         _ = NSApplication.shared
         let controller = LauncherPanelController(environmentProvider: {
@@ -310,6 +353,98 @@ final class LauncherExpansionAnimationTests: XCTestCase {
                           "Minimal must already be shrinking 80 ms after a shorter result list")
     }
 
+    func testDelayedMinimalFlushUsesTheRequestedShrinkTimeline() {
+        _ = NSApplication.shared
+        var now: CFTimeInterval = 100
+        var duration: TimeInterval = 0
+        let controller = LauncherPanelController(environmentProvider: {
+            LauncherAppearanceEnvironment(reducesTransparency: false, increasesContrast: false,
+                                          reducesMotion: false)
+        }, expansionAnimationDuration: { duration }, motionTime: { now })
+        let preferences = LauncherAppearancePreferences.defaults(design: .minimal)
+        controller.applyAppearance(preferences)
+        controller.showForAutomatedTests()
+        defer { controller.dismiss(notify: false) }
+        let window = controller.visibilityIsolationWindow
+        let full = LauncherPreviewFixture.standard.results
+        controller.setMode(.main, initialQuery: "fixture")
+        controller.apply(full)
+        let expanded = window.frame.height
+
+        duration = LauncherMotionMetrics.minimalExpansionAnimationDuration
+        controller.applyAppearance(preferences, force: true)
+        controller.apply(Array(full.prefix(1)))
+        XCTAssertEqual(window.frame.height, expanded, "The shrink still waits for a typing burst")
+        // Deliver the 50 ms delayed callback at 80 ms without sleeping or depending on
+        // run-loop load. The first delivered frame must already cover 30 ms of motion.
+        now += 0.08
+        controller.flushPendingExpansion()
+        XCTAssertLessThan(window.frame.height, expanded - 1,
+                          "A late shrink callback must catch up instead of starting its clock again")
+        XCTAssertTrue(controller.isExpansionAnimationInFlight)
+    }
+
+    func testDelayedMinimalFrameKeepsItsOriginalEasingAndDeadline() {
+        var now: CFTimeInterval = 100.08
+        var values: [CGFloat] = []
+        var completions = 0
+        let animation = LauncherPanelResizeAnimation(duration: 0.08, curve: .easeOut,
+            startTime: 100.05, now: { now }, step: { values.append($0) }, completion: { completions += 1 })
+        animation.currentProgress = 0
+        let reference = NSAnimation(duration: 0.08, animationCurve: .easeOut)
+        reference.currentProgress = 0.375
+        XCTAssertEqual(values.last ?? -1, CGFloat(reference.currentValue), accuracy: 0.001,
+                       "The first late callback samples the original ease-out curve")
+        XCTAssertEqual(completions, 0)
+
+        now = 100.14
+        animation.currentProgress = 0.5
+        XCTAssertEqual(values.last, 1, "A stale callback past the endpoint commits the exact target")
+        XCTAssertEqual(completions, 1)
+        animation.currentProgress = 0.75
+        XCTAssertEqual(completions, 1, "A later timer callback must not complete the motion twice")
+    }
+
+    func testDelayedLiquidFlushAndRetargetCommitTheElapsedSpringPosition() {
+        _ = NSApplication.shared
+        var now: CFTimeInterval = 100
+        let controller = LauncherPanelController(environmentProvider: {
+            LauncherAppearanceEnvironment(reducesTransparency: false, increasesContrast: false,
+                                          reducesMotion: false)
+        }, motionTime: { now })
+        let preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
+        controller.applyAppearance(preferences)
+        controller.showForAutomatedTests()
+        defer { controller.dismiss(notify: false) }
+        let window = controller.visibilityIsolationWindow
+        let theme = LauncherThemeController().descriptor(for: preferences)
+        let full = LauncherPreviewFixture.standard.results
+        controller.setMode(.main, initialQuery: "fixture")
+        controller.apply(Array(full.prefix(2)))
+        XCTAssertEqual(window.frame.height, theme.searchHeight,
+                       "Rows must not resize the bar ahead of the first motion callback")
+        var expected = LauncherSpringMotion(spring: LauncherMotionMetrics.liquidGlassHeightSpring,
+            from: Double(theme.searchHeight), to: Double(theme.panelHeight(resultCount: 2)), at: now)
+        now += 0.06
+        controller.flushPendingExpansion()
+        XCTAssertEqual(window.frame.height, CGFloat(expected.value(at: now)).rounded(),
+                       "The delayed first frame uses elapsed time from the original result delivery")
+        let midHeight = window.frame.height
+        XCTAssertGreaterThan(midHeight, theme.searchHeight)
+
+        now += 0.03
+        controller.apply(full)
+        XCTAssertEqual(window.frame.height, midHeight, "Retargeting remains deferred until its motion callback")
+        controller.flushPendingExpansion()
+        XCTAssertEqual(window.frame.height, CGFloat(expected.value(at: now)).rounded(),
+                       "Commit the old spring's current position before retargeting from it")
+        expected.retarget(to: Double(theme.panelHeight(resultCount: full.count)), at: now)
+        now += 1.0 / 60
+        controller.stepMotion(at: now)
+        XCTAssertEqual(window.frame.height, CGFloat(expected.value(at: now)).rounded(),
+                       "The next frame continues from the same position and velocity")
+    }
+
     func testMinimalWarmupPaysTheFirstTableDisplayWithoutOpeningTheBar() {
         _ = NSApplication.shared
         let controller = makeController(duration: 0.05)
@@ -326,32 +461,67 @@ final class LauncherExpansionAnimationTests: XCTestCase {
         XCTAssertTrue(controller.listedResultIDs.isEmpty)
     }
 
-    func testHeightMotionStepsBetweenEventsInsteadOfHoldingTheMainLoop() throws {
+    func testAbandonedMinimalWarmupRetriesOnTheNextPresentation() {
         _ = NSApplication.shared
-        let controller = makeController(duration: LauncherMotionMetrics.liquidGlassExpansionAnimationDuration)
-        controller.applyAppearance(.defaults(design: .liquidGlass))
+        let controller = makeController(duration: 0)
+        controller.applyAppearance(.defaults(design: .minimal))
+        controller.showForAutomatedTests()
+        defer { controller.dismiss(notify: false) }
+        // A fast first query can arrive before the deferred warmup. It must not disturb
+        // the user's results, and skipping that attempt must not consume warmup forever.
+        controller.setMode(.main, initialQuery: "fixture")
+        controller.apply(LauncherPreviewFixture.standard.results)
+        let resultIDs = controller.listedResultIDs
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertFalse(controller.hasWarmedExpansionDisplay)
+        XCTAssertEqual(controller.listedResultIDs, resultIDs)
+
+        controller.dismiss(notify: false)
+        controller.showForAutomatedTests()
+        let compactHeight = controller.visibilityIsolationWindow.frame.height
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertTrue(controller.hasWarmedExpansionDisplay,
+                      "A skipped warmup must retry when the next presentation is empty")
+        XCTAssertEqual(controller.visibilityIsolationWindow.frame.height, compactHeight)
+        XCTAssertTrue(controller.listedResultIDs.isEmpty)
+        XCTAssertFalse(controller.isResultViewportVisible)
+        XCTAssertFalse(controller.isExpansionAnimationInFlight)
+    }
+
+    func testHeightMotionStepsBetweenEventsInsteadOfHoldingTheMainLoop() throws {
+        try assertHeightMotionStepsBetweenEvents(design: .liquidGlass)
+    }
+
+    func testMinimalHeightMotionStepsBetweenEventsInsteadOfHoldingTheMainLoop() throws {
+        try assertHeightMotionStepsBetweenEvents(design: .minimal)
+    }
+
+    private func assertHeightMotionStepsBetweenEvents(design: LauncherDesign) throws {
+        _ = NSApplication.shared
+        let controller = makeController(duration: liveMotion)
+        controller.applyAppearance(.defaults(design: design))
         controller.showForAutomatedTests()
         defer { controller.dismiss(notify: false) }
         let window = controller.visibilityIsolationWindow
-        let theme = LauncherThemeController().descriptor(for: .defaults(design: .liquidGlass))
+        let theme = LauncherThemeController().descriptor(for: .defaults(design: design))
         let full = LauncherPreviewFixture.standard.results
         var heights = Set<CGFloat>()
 
         // The first expansion of a new panel also pays AppKit's one-time table display.
         controller.setMode(.main, initialQuery: "fixture")
         controller.apply(full)
-        _ = longestMainLoopTurn(over: 0.4, sampling: window, heights: &heights)
+        _ = longestMainLoopTurn(over: 0.6, sampling: window, heights: &heights)
         controller.setMode(.main, initialQuery: "")
         controller.apply([])
-        _ = longestMainLoopTurn(over: 0.5, sampling: window, heights: &heights)
+        _ = longestMainLoopTurn(over: 0.7, sampling: window, heights: &heights)
         heights.removeAll()
 
         controller.setMode(.main, initialQuery: "fixture")
         controller.apply(full)
-        let growTurn = longestMainLoopTurn(over: 0.4, sampling: window, heights: &heights)
+        let growTurn = longestMainLoopTurn(over: 0.6, sampling: window, heights: &heights)
         controller.setMode(.main, initialQuery: "")
         controller.apply([])
-        let shrinkTurn = longestMainLoopTurn(over: 0.5, sampling: window, heights: &heights)
+        let shrinkTurn = longestMainLoopTurn(over: 0.7, sampling: window, heights: &heights)
 
         // AppKit's blocking `setFrame(_:display:animate: true)` held this loop for ~350 ms.
         XCTAssertLessThan(growTurn, 0.1, "Growing the panel must not hold queued keystrokes")
@@ -366,7 +536,7 @@ final class LauncherExpansionAnimationTests: XCTestCase {
 
     func testEveryMotionStepKeepsTheContentFlushWithTheFixedTopEdge() throws {
         _ = NSApplication.shared
-        let controller = makeController(duration: LauncherMotionMetrics.liquidGlassExpansionAnimationDuration)
+        let controller = makeController(duration: liveMotion)
         controller.applyAppearance(.defaults(design: .liquidGlass))
         controller.showForAutomatedTests()
         defer { controller.dismiss(notify: false) }
@@ -388,10 +558,10 @@ final class LauncherExpansionAnimationTests: XCTestCase {
 
         controller.setMode(.main, initialQuery: "fixture")
         controller.apply(LauncherPreviewFixture.standard.results)
-        sampleMotion(over: 0.4)
+        sampleMotion(over: 0.6)
         controller.setMode(.main, initialQuery: "")
         controller.apply([])
-        sampleMotion(over: 0.5)
+        sampleMotion(over: 0.7)
         XCTAssertGreaterThan(steps, 0)
     }
 
@@ -415,7 +585,7 @@ final class LauncherExpansionAnimationTests: XCTestCase {
         XCTAssertEqual(controller.listedResultIDs.count, 1)
         XCTAssertEqual(controller.mountedResultRowCount, full.count,
                        "Surplus rows stay mounted so the window clips them instead of opening an empty band")
-        try await Task.sleep(for: .milliseconds(40))
+        try await Task.sleep(for: .milliseconds(20))
         XCTAssertEqual(window.frame.height, expandedHeight, accuracy: 0.5,
                        "A shrink must wait before moving the panel")
         controller.apply(full)
@@ -434,7 +604,7 @@ final class LauncherExpansionAnimationTests: XCTestCase {
 
     func testFullCollapseClipsRowsOnlyAtTheWindowEdgeAndFadesTheDivider() throws {
         _ = NSApplication.shared
-        let controller = makeController(duration: LauncherMotionMetrics.liquidGlassExpansionAnimationDuration)
+        let controller = makeController(duration: liveMotion)
         controller.applyAppearance(.defaults(design: .liquidGlass))
         controller.showForAutomatedTests()
         defer { controller.dismiss(notify: false) }
@@ -447,7 +617,7 @@ final class LauncherExpansionAnimationTests: XCTestCase {
 
         controller.setMode(.main, initialQuery: "fixture")
         controller.apply(full)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         root.layoutSubtreeIfNeeded()
         let viewport = try XCTUnwrap(descendants(root).compactMap { $0 as? NSScrollView }.first)
         let divider = try XCTUnwrap(descendants(root).compactMap { $0 as? LauncherHeaderSeparatorView }.first)
@@ -457,7 +627,7 @@ final class LauncherExpansionAnimationTests: XCTestCase {
         controller.apply([])
         var samples = 0
         var previousAlpha: CGFloat = 1
-        let deadline = Date().addingTimeInterval(0.6)
+        let deadline = Date().addingTimeInterval(0.7)
         while Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.001))
             guard controller.isExpansionAnimationInFlight else { continue }
@@ -498,7 +668,7 @@ final class LauncherExpansionAnimationTests: XCTestCase {
 
     func testGrowthStartsFromTheCompactBarAndRevealsRowsOnlyAtTheWindowEdge() throws {
         _ = NSApplication.shared
-        let controller = makeController(duration: LauncherMotionMetrics.liquidGlassExpansionAnimationDuration)
+        let controller = makeController(duration: liveMotion)
         controller.applyAppearance(.defaults(design: .liquidGlass))
         controller.showForAutomatedTests()
         defer { controller.dismiss(notify: false) }
@@ -522,13 +692,24 @@ final class LauncherExpansionAnimationTests: XCTestCase {
         var samples = 0
         var previousHeight = window.frame.height
         var previousAlpha: CGFloat = 0
-        let deadline = Date().addingTimeInterval(0.5)
+        var reachedRows = false
+        let expandedHeight = theme.panelHeight(resultCount: full.count)
+        let overshoot = (expandedHeight - theme.searchHeight)
+            * LauncherMotionMetrics.liquidGlassHeightSpring.peakOvershoot
+        let deadline = Date().addingTimeInterval(0.6)
         while Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.001))
             guard controller.isExpansionAnimationInFlight else { continue }
             samples += 1
             let height = window.frame.height
-            XCTAssertGreaterThanOrEqual(height, previousHeight, "Growth only moves downward")
+            if !reachedRows {
+                XCTAssertGreaterThanOrEqual(height, previousHeight, "Growth only moves downward")
+            } else {
+                XCTAssertGreaterThanOrEqual(height, expandedHeight - 1,
+                                            "Past its rows the spring settles back, never retreats")
+            }
+            XCTAssertLessThanOrEqual(height, expandedHeight + overshoot + 1)
+            reachedRows = reachedRows || height >= expandedHeight
             XCTAssertEqual(viewport.frame.height, viewportHeight, accuracy: 0.5,
                            "At height \(height), the viewport must not reveal rows along a second edge")
             let viewportInWindow = viewport.convert(viewport.bounds, to: nil)

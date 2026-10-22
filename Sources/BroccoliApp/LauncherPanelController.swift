@@ -2617,6 +2617,48 @@ private final class ResultIconView: NSImageView {
     }
 }
 
+/// One cancellable delivery shared by AppKit tracking loops and the main dispatch executor.
+/// Whichever services its deadline first consumes the callback and cancels the other source.
+@MainActor
+final class LauncherScheduledMotionCallback {
+    private var timer: Timer?
+    private var work: DispatchWorkItem?
+    private var action: (@MainActor () -> Void)?
+
+    init(after delay: TimeInterval, action: @escaping @MainActor () -> Void) {
+        self.action = action
+        let timer = Timer(timeInterval: max(0, delay), repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fire() }
+        }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.fire() }
+        }
+        self.timer = timer
+        self.work = work
+        RunLoop.main.add(timer, forMode: .common)
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delay), execute: work)
+    }
+
+    isolated deinit {
+        timer?.invalidate()
+        work?.cancel()
+    }
+
+    func cancel() {
+        timer?.invalidate()
+        timer = nil
+        work?.cancel()
+        work = nil
+        action = nil
+    }
+
+    private func fire() {
+        guard let action else { return }
+        cancel()
+        action()
+    }
+}
+
 /// A nonblocking eased progress driver for the launcher's height motion. `step` receives the
 /// curved progress on the main run loop between events; `completion` runs only when the
 /// motion finishes on its own, never after `stop()`.
@@ -2624,15 +2666,21 @@ final class LauncherPanelResizeAnimation: NSAnimation {
     private let step: @MainActor (CGFloat) -> Void
     private let completion: @MainActor () -> Void
     private var hasCompleted = false
+    private let startTime: CFTimeInterval
+    private let now: @MainActor () -> CFTimeInterval
 
     init(
         duration: TimeInterval,
         curve: NSAnimation.Curve,
+        startTime: CFTimeInterval,
+        now: @escaping @MainActor () -> CFTimeInterval = { CACurrentMediaTime() },
         step: @escaping @MainActor (CGFloat) -> Void,
         completion: @escaping @MainActor () -> Void
     ) {
         self.step = step
         self.completion = completion
+        self.startTime = startTime
+        self.now = now
         super.init(duration: duration, animationCurve: curve)
         animationBlockingMode = .nonblocking
     }
@@ -2643,9 +2691,17 @@ final class LauncherPanelResizeAnimation: NSAnimation {
     // A `.nonblocking` animation advances on the main run loop.
     override var currentProgress: NSAnimation.Progress {
         didSet {
+            guard !hasCompleted else { return }
+            // Only the actor-isolated clock closure crosses this boundary. NSAnimation's
+            // progress and curve stay in its synchronous main-run-loop callback.
+            let now = now
+            let time = MainActor.assumeIsolated { now() }
+            // Timer delivery can lag behind the requested start. Preserve the ease-out
+            // curve, but sample it on that original timeline rather than replaying it.
+            let elapsed = NSAnimation.Progress(min(1, max(0, (time - startTime) / duration)))
+            if elapsed > currentProgress { super.currentProgress = elapsed }
             let value = CGFloat(currentValue)
-            // NSAnimation ends itself when progress reaches 1; `stop()` never gets here.
-            let finished = currentProgress >= 1 && !hasCompleted
+            let finished = currentProgress >= 1
             if finished { hasCompleted = true }
             let step = step
             let completion = completion
@@ -2717,14 +2773,29 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     /// The newest committed geometry whose motion has not started yet. Result changes coalesce
     /// here so a burst of keystrokes schedules one transition instead of one per key.
     private var pendingExpansionTarget: NSRect?
+    private var pendingExpansionStartTime: CFTimeInterval?
     /// The rows already on screen stay mounted while a collapse clips them away. Clearing
     /// them first left an empty expanded surface, and only then did the window shrink.
     /// A shorter list keeps its surplus rows here until that clip finishes.
     private var holdsRowsForCollapse = false
     private var rowsHeldForClip: [RankedResult] = []
-    private var expansionFlush: DispatchWorkItem?
+    private var expansionFlush: LauncherScheduledMotionCallback?
+    /// Minimal's eased height change.
     private var resizeAnimation: LauncherPanelResizeAnimation?
+    private var resizeDeadline: LauncherScheduledMotionCallback?
+    /// Liquid Glass's height spring and appearance pop share one display-refresh clock, so a
+    /// keystroke during the pop still moves the window once per frame.
+    private lazy var motionClock = LauncherMotionClock { [weak self] time in
+        self?.stepMotion(at: time)
+    }
+    private var heightSpring: LauncherSpringMotion?
+    /// Horizontal scale about the panel's center; 1 is the theme's width.
+    private var appearSpring: LauncherSpringMotion?
+    private var appearStartsOnNextFrame = false
+    /// When the last stepped frame reaches the screen. A retarget continues from there.
+    private var lastMotionFrameTime: CFTimeInterval = 0
     private let expansionAnimationDuration: (@MainActor () -> TimeInterval)?
+    private let motionTime: @MainActor () -> CFTimeInterval
     /// Last sampled motion setting: zero when motion is off. Minimal eases over this
     /// duration; Liquid Glass runs its springs whenever it is nonzero. apply() must not sample
     /// the environment on every keystroke; this refreshes wherever the environment is
@@ -2767,11 +2838,13 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         environmentProvider: @escaping @MainActor () -> LauncherAppearanceEnvironment = { .current },
         expansionAnimationDuration: (@MainActor () -> TimeInterval)? = nil,
         iconCache: IconCache? = nil,
-        requestApplicationActivation: @escaping @MainActor () -> Void = { NSApp.activate() }
+        requestApplicationActivation: @escaping @MainActor () -> Void = { NSApp.activate() },
+        motionTime: @escaping @MainActor () -> CFTimeInterval = { CACurrentMediaTime() }
     ) {
         self.environmentProvider = environmentProvider
         self.requestApplicationActivation = requestApplicationActivation
         self.expansionAnimationDuration = expansionAnimationDuration
+        self.motionTime = motionTime
         self.iconCache = iconCache ?? IconCache()
         preparedResultRows = (0..<Self.maximumPreparedResultRows).map { _ in
             let row = ResultRowView()
@@ -2823,12 +2896,12 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     var mountedResultRowCount: Int { tableView.numberOfRows }
     /// True while a sanctioned height transition is scheduled, coalescing, or in flight.
     var isExpansionAnimationInFlight: Bool {
-        resizeAnimation != nil || pendingExpansionTarget != nil
+        resizeAnimation != nil || pendingExpansionTarget != nil || heightSpring != nil
     }
     /// True while Liquid Glass's appearance pop is still moving the panel's sides.
-    var isAppearMotionInFlight: Bool { false }
+    var isAppearMotionInFlight: Bool { appearSpring != nil }
     /// The display-refresh clock runs only while a spring is moving.
-    var isMotionClockRunning: Bool { false }
+    var isMotionClockRunning: Bool { motionClock.isRunning }
     var windowCornerMaskRadius: CGFloat? { panel.cornerMaskRadius }
     var listedResultIDs: [String] { results.map(\.entry.id) }
     var selectedResultRow: Int { tableView.selectedRow }
@@ -3100,7 +3173,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         } else {
             position(on: screen ?? NSScreen.main ?? NSScreen.screens.first)
         }
-        _ = animatesAppearance
+        if animatesAppearance { beginAppearMotion() }
         panel.ignoresMouseEvents = false
         panel.acceptsMouseMovedEvents = true
         panel.contentView?.layoutSubtreeIfNeeded()
@@ -3124,15 +3197,17 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     /// Pays AppKit's one-time result-table display before the first Minimal growth, so that
     /// cost does not sit between the keystroke and the start of the expansion.
     private func warmFirstExpansionDisplay() {
-        guard theme.design == .minimal, !didScheduleExpansionWarmup else { return }
+        guard theme.design == .minimal, !hasWarmedExpansionDisplay, !didScheduleExpansionWarmup else { return }
         didScheduleExpansionWarmup = true
-        DispatchQueue.main.async { [weak self] in
-            self?.performFirstExpansionWarmup()
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated { self?.performFirstExpansionWarmup() }
         }
     }
 
     private func performFirstExpansionWarmup() {
-        guard panel.isVisible, results.isEmpty, !isExpansionAnimationInFlight else { return }
+        didScheduleExpansionWarmup = false
+        guard theme.design == .minimal, !hasWarmedExpansionDisplay,
+              panel.isVisible, results.isEmpty, !isExpansionAnimationInFlight else { return }
         let originalFrame = panel.frame
         let viewportHeight = theme.resultsViewportHeight(resultCount: theme.visibleResultCount)
         isWarmingResultTable = true
@@ -3184,6 +3259,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         holdsRowsForCollapse = false
         rowsHeldForClip = []
         cancelPendingPanelMotion()
+        cancelAppearMotion()
+        motionClock.invalidate()
         panel.makeFirstResponder(nil)
         panel.endEditing(for: nil)
         panel.acceptsMouseMovedEvents = false
@@ -4087,14 +4164,23 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     private func resizePanel(to height: CGFloat, display: Bool) {
         let frame = LauncherPanelGeometry.resizing(panel.frame, toHeight: height)
-        let shouldAnimate = display && panel.isVisible && frame.size != panel.frame.size
+        // A spring passing through the new height still has velocity to spend; retarget it
+        // rather than stopping the window dead.
+        let shouldAnimate = display && panel.isVisible
+            && (frame.size != panel.frame.size || heightSpring != nil)
             && max(0, cachedExpansionAnimationDuration) > 0
         if shouldAnimate {
             // Rows and text have already committed synchronously above this call. Only the
             // surface motion is deferred, so input and result delivery never wait for it.
-            // Growth starts on the next main-loop turn; a shrink waits briefly so a newer
-            // keystroke can keep the panel open instead of collapsing and regrowing it.
+            // Minimal starts its nonblocking clock now: deferring its start adds a whole
+            // AppKit turn before the 80 ms motion can begin. Frames still step between
+            // events. A shrink waits briefly so a newer keystroke can keep the panel open.
             let isShrinking = frame.height < panel.frame.height
+            if theme.design == .minimal {
+                // A newer result set owns the next target, including its shrink wait.
+                // The abandoned animation must not commit its endpoint during that wait.
+                stopResizeAnimation()
+            }
             if isShrinking {
                 // Keep the rows mounted and let the rising bottom edge clip them. Hiding the
                 // viewport up front produced the "empty glass that collapses" flash.
@@ -4113,7 +4199,15 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
                 }
             }
             pendingExpansionTarget = frame
-            scheduleExpansionFlush(after: isShrinking ? LauncherMotionMetrics.shrinkDelay(for: theme.design) : 0)
+            let delay = isShrinking ? LauncherMotionMetrics.shrinkDelay(for: theme.design) : 0
+            pendingExpansionStartTime = motionTime() + delay
+            if !isShrinking, theme.design == .minimal {
+                expansionFlush?.cancel()
+                expansionFlush = nil
+                flushPendingExpansion()
+            } else {
+                scheduleExpansionFlush(after: delay)
+            }
         } else {
             cancelPendingPanelMotion()
             releaseRowsHeldForClipping(clearResults: holdsRowsForCollapse)
@@ -4123,20 +4217,25 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     private func scheduleExpansionFlush(after delay: TimeInterval) {
         expansionFlush?.cancel()
-        let flush = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.flushPendingExpansion() }
+        expansionFlush = LauncherScheduledMotionCallback(after: delay) { [weak self] in
+            self?.flushPendingExpansion()
         }
-        expansionFlush = flush
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: flush)
     }
 
-    private func flushPendingExpansion() {
+    func flushPendingExpansion() {
+        expansionFlush?.cancel()
         expansionFlush = nil
         // Window Server owns the frame while the pointer drags the chrome; the drag's end
         // retargets from the dropped position.
         guard !isNativeWindowDragActive, let target = pendingExpansionTarget else { return }
+        let startTime = pendingExpansionStartTime ?? motionTime()
         pendingExpansionTarget = nil
+        pendingExpansionStartTime = nil
         stopResizeAnimation()
+        if theme.design == .liquidGlass {
+            springHeight(toward: target.height, startingAt: startTime)
+            return
+        }
         let startHeight = panel.frame.height
         let targetHeight = target.height
         // `setFrame(_:display:animate: true)` runs a blocking animation that holds every
@@ -4144,35 +4243,180 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         // frame between events, and a newer target restarts from the interpolated height.
         let animation = LauncherPanelResizeAnimation(
             duration: cachedExpansionAnimationDuration,
-            curve: LauncherMotionMetrics.animationCurve(for: theme.design),
+            curve: LauncherMotionMetrics.minimalExpansionAnimationCurve,
+            startTime: startTime,
+            now: motionTime,
             step: { [weak self] progress in
                 guard let self else { return }
                 let height = startHeight + (targetHeight - startHeight) * progress
+                let frame = LauncherPanelGeometry.resizing(self.panel.frame, toHeight: height.rounded())
+                // The zero-progress callback (and subpixel repeats) has no geometry to
+                // commit. Do not make it pay another layout or display before motion starts.
+                guard frame != self.panel.frame else { return }
                 // AppKit widens a half-point window height to a whole point, while the
                 // content keeps the requested height and drops half a point below the top.
-                self.applyPanelGeometry(
-                    LauncherPanelGeometry.resizing(
-                        self.panel.frame,
-                        toHeight: height.rounded()
-                    ),
-                    display: true
-                )
+                self.applyPanelGeometry(frame, display: true)
             },
             completion: { [weak self] in
                 guard let self else { return }
+                self.resizeDeadline?.cancel()
+                self.resizeDeadline = nil
                 self.resizeAnimation = nil
                 self.finishPanelMotion()
             }
         )
         animation.frameRate = Float(panel.screen?.maximumFramesPerSecond ?? 60)
         resizeAnimation = animation
+        // Commit the first real frame immediately when a delayed flush finally runs.
+        // An already-expired motion completes here instead of getting another 80 ms.
+        animation.currentProgress = 0
+        guard resizeAnimation === animation else { return }
+        // NSAnimation's last run-loop frame can arrive after its duration, especially
+        // when the first table display is expensive. Commit the exact endpoint at the
+        // same run-loop deadline instead of waiting for another frame tick.
+        let remaining = max(0, startTime + cachedExpansionAnimationDuration - motionTime())
+        resizeDeadline = LauncherScheduledMotionCallback(after: remaining) { [weak self] in
+            guard let self else { return }
+            self.stopResizeAnimation()
+            self.finishPanelMotion()
+        }
         animation.start()
     }
 
     private func stopResizeAnimation() {
+        resizeDeadline?.cancel()
+        resizeDeadline = nil
         guard let animation = resizeAnimation else { return }
         resizeAnimation = nil
         animation.stop()
+    }
+
+    /// Starts Liquid Glass's height spring, or bends the running one toward a new height.
+    /// A retarget keeps the current height and velocity, so a newer query never jumps.
+    private func springHeight(toward targetHeight: CGFloat, startingAt startTime: CFTimeInterval) {
+        let now = motionTime()
+        if var spring = heightSpring {
+            let time = max(now, lastMotionFrameTime)
+            // Commit the old spring's actual elapsed position before changing its target.
+            // Otherwise a late display callback leaves the visible window behind the
+            // mathematical retarget point, and the next frame jumps across that gap.
+            let height = spring.isSettled(at: time, tolerance: Double(LauncherMotionMetrics.springRestTolerance))
+                ? spring.target : spring.value(at: time)
+            let frame = LauncherPanelGeometry.resizing(panel.frame, toHeight: CGFloat(height).rounded())
+            let shapeChanged = frame.size != panel.frame.size
+            applyPanelGeometry(frame, display: true)
+            if shapeChanged, panel.hasShadow { panel.invalidateShadow() }
+            lastMotionFrameTime = time
+            spring.retarget(to: Double(targetHeight), at: time)
+            heightSpring = spring
+        } else {
+            heightSpring = LauncherSpringMotion(
+                spring: LauncherMotionMetrics.liquidGlassHeightSpring,
+                from: Double(panel.frame.height),
+                to: Double(targetHeight),
+                at: startTime
+            )
+            // The display link's first callback can be two refreshes away. Commit the first
+            // frame now, for the refresh it will reach, so the edge starts on the next frame
+            // with the spring's small first step instead of a jump.
+            stepMotion(at: max(now, startTime + refreshInterval))
+        }
+        if heightSpring != nil || appearSpring != nil { motionClock.start(on: panel.screen) }
+    }
+
+    /// Liquid Glass's hotkey presentation: the bar opens slightly wide and wobbles to its
+    /// width about a fixed center. Only the frame moves; the field is already key.
+    private func beginAppearMotion() {
+        appearSpring = nil
+        guard theme.design == .liquidGlass, cachedExpansionAnimationDuration > 0 else { return }
+        appearSpring = Self.appearSpring(at: CACurrentMediaTime())
+        appearStartsOnNextFrame = true
+        applyPanelGeometry(
+            appearFrame(scale: LauncherMotionMetrics.liquidGlassAppearInitialScale, height: panel.frame.height),
+            display: false
+        )
+        motionClock.start(on: panel.screen)
+    }
+
+    private var refreshInterval: CFTimeInterval {
+        1 / Double(max(1, panel.screen?.maximumFramesPerSecond ?? 60))
+    }
+
+    /// A newly ordered window reaches the screen a few frames after `orderFront`, showing the
+    /// widest frame set before it. The pop's clock starts there, so the first display-link
+    /// frame is the spring's second, as in Spotlight's recording.
+    private static func appearSpring(at time: CFTimeInterval) -> LauncherSpringMotion {
+        LauncherSpringMotion(
+            spring: LauncherMotionMetrics.liquidGlassAppearSpring,
+            from: LauncherMotionMetrics.liquidGlassAppearInitialScale,
+            velocity: LauncherMotionMetrics.liquidGlassAppearInitialVelocity,
+            to: 1,
+            at: time
+        )
+    }
+
+    /// Ends the appearance pop early at the theme's width, centered where it was.
+    private func cancelAppearMotion() {
+        guard appearSpring != nil else { return }
+        appearSpring = nil
+        applyPanelGeometry(appearFrame(scale: 1, height: panel.frame.height), display: panel.isVisible)
+        if heightSpring == nil { motionClock.stop() }
+    }
+
+    /// The panel at `scale` times the theme's width about its current center. Each side
+    /// moves in whole points, the unit AppKit rounds a window frame to, so the center holds.
+    private func appearFrame(scale: Double, height: CGFloat) -> NSRect {
+        let width = theme.width
+        let side = (width * (CGFloat(scale) - 1) / 2).rounded()
+        let scaledWidth = width + side * 2
+        let frame = panel.frame
+        return NSRect(
+            x: (frame.midX - scaledWidth / 2).rounded(),
+            y: frame.maxY - height,
+            width: scaledWidth,
+            height: height
+        )
+    }
+
+    /// One display frame of Liquid Glass motion: the height spring moves the bottom edge,
+    /// the appearance pop moves the sides, and both commit in one geometry transaction.
+    func stepMotion(at time: CFTimeInterval) {
+        lastMotionFrameTime = time
+        guard panel.isVisible, !isNativeWindowDragActive else {
+            // Dismissal and the end of a drag commit their own geometry.
+            heightSpring = nil
+            appearSpring = nil
+            motionClock.stop()
+            return
+        }
+        let tolerance = Double(LauncherMotionMetrics.springRestTolerance)
+        var height = panel.frame.height
+        var heightSettled = false
+        if let spring = heightSpring {
+            heightSettled = spring.isSettled(at: time, tolerance: tolerance)
+            height = CGFloat(heightSettled ? spring.target : spring.value(at: time)).rounded()
+        }
+        var frame = LauncherPanelGeometry.resizing(panel.frame, toHeight: height)
+        var appearSettled = false
+        if appearSpring != nil, appearStartsOnNextFrame {
+            appearSpring = Self.appearSpring(at: time - refreshInterval)
+            appearStartsOnNextFrame = false
+        }
+        if let spring = appearSpring {
+            // Half a point at either side, in units of scale.
+            let sideTolerance = tolerance / max(1, Double(theme.width) / 2)
+            appearSettled = spring.isSettled(at: time, tolerance: sideTolerance)
+            frame = appearFrame(scale: appearSettled ? 1 : spring.value(at: time), height: height)
+        }
+        let shapeChanged = frame.size != panel.frame.size
+        applyPanelGeometry(frame, display: true)
+        if shapeChanged, panel.hasShadow { panel.invalidateShadow() }
+        if appearSettled { appearSpring = nil }
+        if heightSettled {
+            heightSpring = nil
+            finishPanelMotion()
+        }
+        if heightSpring == nil, appearSpring == nil { motionClock.stop() }
     }
 
     /// Reduce Motion (sampled through the controller's environment) collapses the motion to
@@ -4182,7 +4426,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         expansionAnimationDuration?()
             ?? (environmentProvider().reducesMotion
                 ? 0
-                : LauncherMotionMetrics.expansionAnimationDuration(for: theme.design))
+                : LauncherMotionMetrics.minimalExpansionAnimationDuration)
     }
 
     /// The instant commit used for first presentation, dismissal, accessibility fallbacks,
@@ -4247,7 +4491,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             beforeDisplay()
             // Geometry and its clip commit together. Let AppKit paint on its normal
             // display pass so a motion callback does not block input on synchronous drawing.
-            if display && panel.isVisible { panel.displayIfNeeded() }
+            if display && panel.isVisible { panel.contentView?.needsDisplay = true }
         }
     }
 
@@ -4318,8 +4562,11 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         expansionFlush?.cancel()
         expansionFlush = nil
         pendingExpansionTarget = nil
+        pendingExpansionStartTime = nil
         setResultsViewportMotionHeight(nil)
         stopResizeAnimation()
+        heightSpring = nil
+        if appearSpring == nil { motionClock.stop() }
     }
 
     func refreshSelectionBandColor() {
@@ -4407,8 +4654,13 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     /// persistence is driven by monitors, `windowDidMove`, and a button-state poll.
     private func beginNativeWindowDrag(with event: NSEvent) {
         guard !isNativeWindowDragActive else { return }
-        isNativeWindowDragActive = true
+        // The pop ends at the theme's width before Window Server takes the frame; the drag's
+        // end restarts any height change from where the window was dropped.
+        cancelAppearMotion()
         stopResizeAnimation()
+        heightSpring = nil
+        motionClock.stop()
+        isNativeWindowDragActive = true
         installNativeDragEndObservers()
         panel.performDrag(with: event)
         if NSEvent.pressedMouseButtons & 1 == 0 {
