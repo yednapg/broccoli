@@ -5,7 +5,7 @@ import XCTest
 extension LauncherLiquidGlassSurfaceView {
     /// Checks the surface hierarchy and configuration, not WindowServer material pixels.
     @MainActor
-    func assertSpotlightGlass(
+    func assertNativeGlass(
         dark: Bool,
         _ message: String = "",
         file: StaticString = #filePath,

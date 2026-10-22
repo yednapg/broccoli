@@ -11,7 +11,7 @@ struct LauncherTabHintInk: Equatable {
     let keycapLabelBlend: LauncherInkBlend?
 }
 
-/// Spotlight says what Tab does at the trailing end of the selected row. Broccoli's Tab enters
+/// The reference interface says what Tab does at the trailing end of the selected row. Broccoli's Tab enters
 /// the highlighted mode result, so a row Tab acts on names the search it opens.
 enum LauncherTabHint {
     static func phrase(for entry: SearchEntry) -> String? {
@@ -26,7 +26,7 @@ enum LauncherTabHint {
     }
 }
 
-/// The phrase followed by a “tab” keycap, as Spotlight draws it. The view is exactly the
+/// The phrase followed by a “tab” keycap, as the reference interface draws it. The view is exactly the
 /// keycap's height, so centering it on the row centers the keycap on the band.
 @MainActor
 final class LauncherTabHintView: NSView {

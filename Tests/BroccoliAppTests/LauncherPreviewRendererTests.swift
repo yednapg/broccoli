@@ -17,7 +17,7 @@ final class LauncherPreviewRendererTests: XCTestCase {
                     iconProvider: quietIconProvider(), interactive: true)
                 preview.prepareForCapture()
                 let surface = try XCTUnwrap(preview.subviews.first as? LauncherLiquidGlassSurfaceView)
-                surface.assertSpotlightGlass(dark: mode == .dark, "\(mode) \(count)")
+                surface.assertNativeGlass(dark: mode == .dark, "\(mode) \(count)")
                 XCTAssertEqual(surface.frame.size, preview.frame.size)
                 for glass in [surface.glass] {
                     XCTAssertEqual(glass.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]),
@@ -173,7 +173,7 @@ final class LauncherPreviewRendererTests: XCTestCase {
                 XCTAssertTrue(surface.glass === glass)
                 XCTAssertTrue(window.firstResponder === editor)
                 XCTAssertEqual(editor.selectedRange(), range)
-                surface.assertSpotlightGlass(dark: preferences.mode == .dark)
+                surface.assertNativeGlass(dark: preferences.mode == .dark)
                 XCTAssertTrue(preview.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
             }
         }
@@ -332,7 +332,7 @@ final class LauncherPreviewRendererTests: XCTestCase {
         let content = NSView()
         surface.setContentView(content)
         surface.layoutSubtreeIfNeeded()
-        surface.assertSpotlightGlass(dark: false)
+        surface.assertNativeGlass(dark: false)
         XCTAssertTrue(content.superview === surface.contentHost)
 
         for (name, dark) in [(NSAppearance.Name.darkAqua, true), (.aqua, false), (.accessibilityHighContrastDarkAqua, true)] {
@@ -342,7 +342,7 @@ final class LauncherPreviewRendererTests: XCTestCase {
                 surface.layoutSubtreeIfNeeded()
                 XCTAssertTrue(surface.glass === glass,
                               "Expansion and appearance retain the same visible glass")
-                surface.assertSpotlightGlass(dark: dark, "\(name.rawValue) \(height)")
+                surface.assertNativeGlass(dark: dark, "\(name.rawValue) \(height)")
                 XCTAssertTrue(content.superview === surface.contentHost, "Content never moves between parents")
                 XCTAssertEqual(content.convert(content.bounds, to: surface), surface.bounds)
             }

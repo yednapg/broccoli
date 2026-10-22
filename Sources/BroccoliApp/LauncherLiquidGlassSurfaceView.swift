@@ -35,10 +35,10 @@ final class LauncherLiquidGlassSurfaceView: NSView {
     private static let nativePathSelector = NSSelectorFromString("_setPath:")
     private typealias SetNativePath = @convention(c) (AnyObject, Selector, CGPath?) -> Void
 
-    /// PRIVATE: Spotlight fixes regular glass to its large profile. AppKit's default instead
+    /// PRIVATE: The native reference uses regular glass's large profile. AppKit's default instead
     /// thickens with the growing path extent on macOS 27. Hold a fixed sizing extent
     /// without changing the visible contour. This stabilizes the native material; it is not
-    /// an AppKit API for Spotlight's private maximum recipe. Unverified releases keep defaults.
+    /// an AppKit API for a private maximum-material recipe. Unverified releases keep defaults.
     private static let setNativePath: SetNativePath? = {
         guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27,
               let method = class_getInstanceMethod(NSGlassEffectView.self, nativePathSelector),
@@ -76,7 +76,7 @@ final class LauncherLiquidGlassSurfaceView: NSView {
         min(cornerRadius, max(0, height) / 2)
     }
 
-    /// The expanded panel's corner. Spotlight's continuous radius, clamped so a short panel
+    /// The expanded panel's measured continuous radius, clamped so a short panel
     /// cannot overlap its arcs.
     static func expandedCornerRadius(forHeight height: CGFloat) -> CGFloat {
         min(expandedCornerRadius, max(0, height) / 2)

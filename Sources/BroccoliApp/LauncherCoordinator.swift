@@ -197,14 +197,14 @@ enum LauncherMainSearchResultComposer {
 
 /// Temporarily removes ordinary Broccoli windows from the active window stack while the
 /// launcher panel is presented. Activating the process otherwise raises Settings alongside the
-/// launcher, which is unlike Spotlight and also obscures the user's previous application.
+/// launcher, which is unlike the reference interface and also obscures the user's previous application.
 @MainActor
 final class LauncherWindowVisibilitySession {
     enum RestorationOrdering {
         /// Reconstruct the Broccoli window stack after an ordinary launcher dismissal.
         case original
         /// Make the windows visible again without putting them above the application that the
-        /// launcher just opened. This is the Spotlight-style external-dispatch behavior.
+        /// launcher just opened. This is expected external-launch behavior.
         case behindForegroundApplication
     }
 
@@ -853,7 +853,7 @@ final class LauncherCoordinator {
         }
     }
 
-    /// Always goes through Launch Services, as Spotlight does. For a running app that sends
+    /// Always goes through Launch Services, as the reference interface does. For a running app that sends
     /// the standard reopen event, which is what shows a menu-bar app's interface when it has
     /// no windows; activating the process alone leaves it hidden.
     private func launchApplication(path: String, bundleIdentifier: String?) {
@@ -1124,7 +1124,7 @@ final class LauncherCoordinator {
                 id: "status:file-searching",
                 kind: .status,
                 title: "Searching files…",
-                subtitle: "Using Spotlight metadata",
+                subtitle: "Using system search metadata",
                 iconKey: "status:file-searching",
                 target: .none
             )

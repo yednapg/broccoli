@@ -85,7 +85,7 @@ struct HotKeyConfiguration: Codable, Equatable, Sendable {
     }
 }
 
-/// Keyboard shortcuts macOS keeps for itself, such as screenshots and Spotlight. A window
+/// Keyboard shortcuts macOS keeps for itself, such as screenshots and system search. A window
 /// shortcut on one of them would either never reach Broccoli or take the shortcut from macOS.
 struct MacOSReservedShortcuts: Equatable, Sendable {
     struct Entry: Equatable, Sendable {
@@ -165,8 +165,8 @@ struct MacOSReservedShortcuts: Equatable, Sendable {
         SymbolicHotKey(identifier: 52, keyCode: kVK_ANSI_D, eventModifiers: option | command, title: "Dock hiding"),
         SymbolicHotKey(identifier: 60, keyCode: kVK_Space, eventModifiers: control, title: "input sources"),
         SymbolicHotKey(identifier: 61, keyCode: kVK_Space, eventModifiers: control | option, title: "input sources"),
-        SymbolicHotKey(identifier: 64, keyCode: kVK_Space, eventModifiers: command, title: "Spotlight"),
-        SymbolicHotKey(identifier: 65, keyCode: kVK_Space, eventModifiers: option | command, title: "Spotlight"),
+        SymbolicHotKey(identifier: 64, keyCode: kVK_Space, eventModifiers: command, title: "System Search"),
+        SymbolicHotKey(identifier: 65, keyCode: kVK_Space, eventModifiers: option | command, title: "System Search"),
         SymbolicHotKey(identifier: 79, keyCode: kVK_LeftArrow, eventModifiers: control, title: "switching Spaces"),
         SymbolicHotKey(identifier: 81, keyCode: kVK_RightArrow, eventModifiers: control, title: "switching Spaces"),
         SymbolicHotKey(identifier: 98, keyCode: kVK_ANSI_Slash, eventModifiers: shift | command, title: "the Help menu"),

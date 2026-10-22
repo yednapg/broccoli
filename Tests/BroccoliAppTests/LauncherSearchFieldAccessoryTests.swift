@@ -4,7 +4,7 @@ import Synchronization
 import XCTest
 @testable import BroccoliApp
 
-/// Spotlight's field speaks for the selected result: its icon at the trailing end and the
+/// The reference interface's field speaks for the selected result: its icon at the trailing end and the
 /// rest of its title after the typed query. Liquid Glass only; Minimal keeps the plain field.
 @MainActor
 final class LauncherSearchFieldAccessoryTests: XCTestCase {
@@ -58,7 +58,7 @@ final class LauncherSearchFieldAccessoryTests: XCTestCase {
         XCTAssertEqual(
             Policy.completionText(title: "Avec.app", kind: .application, query: "a")?.contains("\u{0020}\u{2014}\u{0020}Open"),
             true,
-            "A space, an em dash, and a space, as Spotlight sets it"
+            "A space, an em dash, and a space separate the title and location"
         )
     }
 
@@ -129,10 +129,10 @@ final class LauncherSearchFieldAccessoryTests: XCTestCase {
                        "Minimal's query still runs up to the clear button")
     }
 
-    /// Spotlight's measured field: the icon centered 36 points from the panel's right edge and
+    /// The reference interface's measured field: the icon centered 36 points from the panel's right edge and
     /// 28 below its top; the highlight from 12 to 44 points below the top, starting on the
     /// caret's pixel; the completion on the query's baseline, 37 points below the top.
-    func testLiveFieldPlacesTheIconAndHighlightWhereSpotlightDoes() throws {
+    func testLiveFieldPlacesTheIconAndHighlightWhereNativeDoes() throws {
         _ = NSApplication.shared
         for mode in [LauncherAppearanceMode.light, .dark] {
             let (controller, field) = try presentedLiquidController(mode: mode, query: "a")

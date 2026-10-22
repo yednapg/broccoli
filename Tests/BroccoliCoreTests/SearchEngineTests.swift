@@ -355,7 +355,7 @@ final class SearchEngineTests: XCTestCase {
         XCTAssertEqual(SearchNormalizer.applicationBundleName(in: "avec.a"), "avec")
         XCTAssertEqual(SearchNormalizer.applicationBundleName(in: "avec.ap"), "avec")
         XCTAssertEqual(SearchNormalizer.applicationBundleName(in: "avec.app"), "avec")
-        XCTAssertEqual(SearchNormalizer.applicationBundleName(in: "alfred 5.app"), "alfred 5")
+        XCTAssertEqual(SearchNormalizer.applicationBundleName(in: "example 5.app"), "example 5")
         XCTAssertNil(SearchNormalizer.applicationBundleName(in: "avec"))
         XCTAssertNil(SearchNormalizer.applicationBundleName(in: ".app"), "A name has to come first")
         XCTAssertNil(SearchNormalizer.applicationBundleName(in: "avec.apps"))
@@ -364,7 +364,7 @@ final class SearchEngineTests: XCTestCase {
     }
 
     /// The launcher shows “Avec.app” and completes toward it, so typing the name out must
-    /// never lose the application, as Spotlight never does.
+    /// never lose the application, as the reference interface never does.
     func testEveryPrefixOfAnApplicationsBundleFileNameFindsIt() {
         let avec = entry("avec", "Avec")
         let snapshot = SearchSnapshot(entries: [avec, entry("other", "Avenue")])
@@ -378,10 +378,10 @@ final class SearchEngineTests: XCTestCase {
     func testBundleFileNamesWithSpacesMatchEveryPrefix() {
         let snapshot = SearchSnapshot(entries: [
             entry("app-store", "App Store"),
-            entry("alfred", "Alfred 5"),
-            entry("alfred-preferences", "Alfred Preferences"),
+            entry("example", "Example 5"),
+            entry("example-preferences", "Example Preferences"),
         ])
-        for (name, id) in [("App Store", "app-store"), ("Alfred 5", "alfred")] {
+        for (name, id) in [("App Store", "app-store"), ("Example 5", "example")] {
             for suffix in [".", ".a", ".ap", ".app"] {
                 let query = name + suffix
                 let results = engine.search(query: query, snapshot: snapshot, usage: [:])

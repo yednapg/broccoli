@@ -4,7 +4,7 @@ import Carbon
 import XCTest
 @testable import BroccoliApp
 
-/// Liquid Glass narrows a search with Spotlight's category chips: SF Pro Regular 15 in 26-point
+/// Liquid Glass narrows a search with the reference interface's category chips: SF Pro Regular 15 in 26-point
 /// chips with 9-point circular corners, 8 points apart, starting on the header rule's leading
 /// edge 10 points below it. The coordinator owns the filter; the panel and the Settings
 /// preview only show it.
@@ -140,7 +140,7 @@ final class LauncherCategoryChipTests: XCTestCase {
 
     // MARK: - Geometry
 
-    func testMetricsMatchSpotlight() {
+    func testMetricsMatchNative() {
         typealias Metrics = LauncherLiquidGlassMetrics
         XCTAssertEqual(Metrics.categoryChipHeight, 26)
         XCTAssertEqual(Metrics.categoryChipCornerRadius, 9)
@@ -150,7 +150,7 @@ final class LauncherCategoryChipTests: XCTestCase {
         XCTAssertEqual(Metrics.categoryChipHorizontalPadding, 8)
         XCTAssertEqual(Metrics.categoryChipFontSize, 15)
         XCTAssertEqual(Metrics.categoryRowHeight, 39)
-        // Spotlight: rule bottom to chip top 10, chip bottom to the first band 11.
+        // The reference interface: rule bottom to chip top 10, chip bottom to the first band 11.
         let theme = LauncherThemeController().descriptor(for: .defaults(design: .liquidGlass))
         let firstBand = theme.resultsTopOffset(resultCount: 3, showsCategoryRow: true) + theme.resultSelectionVerticalInset
         let chipBottom = theme.searchHeight + Metrics.categoryChipTopInset + Metrics.categoryChipHeight
@@ -191,7 +191,7 @@ final class LauncherCategoryChipTests: XCTestCase {
     }
 
     /// The Dark capture overflows at natural widths and still matches the measured edges.
-    func testOverflowingNaturalWidthsKeepSpotlightsMeasuredDarkEdges() {
+    func testOverflowingNaturalWidthsKeepNativeMeasuredDarkEdges() {
         // Dark: rim at x = 84 px.
         let titles = ["Windows", "Siri", "Menu Items", "System Settings", "TextEdit", "Calendar", "Font Book"]
         let dark = LauncherCategoryChipLayout.frames(
@@ -359,12 +359,12 @@ final class LauncherCategoryChipTests: XCTestCase {
         }
         let chip = LauncherCategoryChipButton(category: .applications)
         chip.frame = NSRect(x: 0, y: 0, width: 100.5, height: 26)
-        // The cap height is centered. Spotlight's “Menu Items” put its baseline between 18.07
+        // The cap height is centered. The reference interface's “Menu Items” put its baseline between 18.07
         // and 18.5 points below the chip top; a centered line box would be 18.67.
         XCTAssertEqual(chip.titleBaseline, (26 + font.capHeight) / 2, accuracy: 0.001)
         XCTAssertGreaterThanOrEqual(chip.titleBaseline, 18.07)
         XCTAssertLessThanOrEqual(chip.titleBaseline, 18.5)
-        XCTAssertEqual(chip.chipWidth, 100.5, "Spotlight's Applications chip is 201 pixels")
+        XCTAssertEqual(chip.chipWidth, 100.5, "the reference interface's Applications chip is 201 pixels")
     }
 
     /// Render the actual chip in an isolated layer group, including after appearance

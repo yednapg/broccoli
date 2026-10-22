@@ -614,7 +614,7 @@ final class LauncherAppearanceTests: XCTestCase {
             )
             XCTAssertEqual(descriptor.searchMetrics.emptyInsertionPointLeadingGap, 1.5)
             XCTAssertTrue(descriptor.showsHeaderSeparator)
-            // Spotlight's rule: 56 points below the top edge and 20 points from each side.
+            // The reference interface's rule: 56 points below the top edge and 20 points from each side.
             XCTAssertEqual(descriptor.headerSeparatorTopInset, 56)
             XCTAssertEqual(descriptor.headerSeparatorLeadingInset, 20)
             XCTAssertEqual(descriptor.headerSeparatorTrailingInset, 20)
@@ -694,7 +694,7 @@ final class LauncherAppearanceTests: XCTestCase {
                 assertColor(descriptor.searchIconColor, red: ink, green: ink, blue: ink, alpha: 1)
                 assertColor(descriptor.searchTextColor, red: query, green: query, blue: query, alpha: 1)
                 assertColor(descriptor.headerSeparatorColor, red: rule, green: rule, blue: rule, alpha: 1)
-                // Spotlight's placeholder ink stops at a neutral 242 over bright glass.
+                // The reference interface's placeholder ink stops at a neutral 242 over bright glass.
                 XCTAssertEqual(LauncherLiquidGlassMetrics.darkInkCeiling, 242.0 / 255)
                 let ceiling = try XCTUnwrap(descriptor.searchAccessoryInkCeiling)
                 assertColor(ceiling, red: 242.0 / 255, green: 242.0 / 255, blue: 242.0 / 255, alpha: 1)
@@ -1031,7 +1031,7 @@ final class LauncherAppearanceTests: XCTestCase {
         )
         XCTAssertEqual(
             field.searchTextBounds.minX - field.searchButtonBounds.maxX,
-            LauncherSearchMetrics.spotlight.symbolTextGap
+            LauncherSearchMetrics.native.symbolTextGap
         )
         XCTAssertEqual(field.font?.pointSize, 26)
         XCTAssertTrue(field.cell is LauncherNativeSearchFieldCell)
@@ -1109,7 +1109,7 @@ final class LauncherAppearanceTests: XCTestCase {
         }
     }
 
-    func testLiquidSearchRenderedInkMatchesSpotlightOpticalRhythm() throws {
+    func testLiquidSearchRenderedInkMatchesNativeOpticalRhythm() throws {
         _ = NSApplication.shared
         var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
         preferences.mode = .dark
@@ -1186,7 +1186,7 @@ final class LauncherAppearanceTests: XCTestCase {
         XCTAssertLessThanOrEqual(
             opticalGap,
             canvasGap + 4,
-            "The uncropped magnifier and placeholder must read as one compact Spotlight control"
+            "The uncropped magnifier and placeholder must read as one compact native control"
         )
         // The probe covers "Se", whose ink spans the cap height. The magnifier's ink sits
         // about half a point below its alignment rect's center, because the handle reaches
@@ -1199,10 +1199,10 @@ final class LauncherAppearanceTests: XCTestCase {
         )
     }
 
-    /// Spotlight's measured bar: magnifier ink 22.5 points from the left edge, the first
+    /// The reference interface's measured bar: magnifier ink 22.5 points from the left edge, the first
     /// letter 62.5 points from it, caps 18 points below the top and the baseline 20 above
     /// the bottom. Measured from the rendered field in the live launcher, in bar coordinates.
-    func testLiquidSearchChromeSitsWhereSpotlightDrawsIt() throws {
+    func testLiquidSearchChromeSitsWhereNativeDrawsIt() throws {
         _ = NSApplication.shared
         var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
         preferences.mode = .light
@@ -2084,17 +2084,17 @@ final class LauncherAppearanceTests: XCTestCase {
                 surface.frame.size.height = height
                 surface.layoutSubtreeIfNeeded()
                 XCTAssertTrue(surface.glass === glass)
-                surface.assertSpotlightGlass(dark: dark, name.rawValue)
+                surface.assertNativeGlass(dark: dark, name.rawValue)
                 XCTAssertTrue(content.superview === surface.contentHost,
                               "Content stays put, so the field editor and marked text survive")
             }
         }
         // A changed appearance retints without waiting for a layout pass.
         surface.appearance = NSAppearance(named: .darkAqua)
-        surface.assertSpotlightGlass(dark: true, "Appearance updates before the next layout")
+        surface.assertNativeGlass(dark: true, "Appearance updates before the next layout")
     }
 
-    /// Spotlight's search ink blends with the glass: the whole field, typed query and caret
+    /// The reference interface's search ink blends with the glass: the whole field, typed query and caret
     /// included, is plus-lighter in Dark and plus-darker in Light, so the placeholder,
     /// magnifier, and clear button are not blended a second time inside it. Dark caps those
     /// three with a darkened gray copy that sits above the field, outside the field's blend.

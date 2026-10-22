@@ -43,8 +43,8 @@ struct GeneralSettingsPane: View {
 
     private var generalShortcutCard: some View {
         Group {
-            SpotlightSettingsCard {
-                SpotlightSettingsRow(
+            NativeSettingsCard {
+                NativeSettingsRow(
                     symbol: "command",
                     title: "Global Shortcut",
                     subtitle: GeneralShortcutPresentation.rowSubtitle(status: shortcutStatus)
@@ -71,8 +71,8 @@ struct GeneralSettingsPane: View {
     }
 
     private var generalStartupCard: some View {
-        SpotlightSettingsCard {
-            SpotlightSettingsRow(
+        NativeSettingsCard {
+            NativeSettingsRow(
                 symbol: "power",
                 title: "Launch at Login",
                 subtitle: launchAtLoginAvailable
@@ -145,8 +145,8 @@ struct GeneralSettingsPane: View {
     private var shortcutTroubleshooting: some View {
         Group {
             SettingsDestinationIntro("Resolve a conflicting or unavailable global shortcut.")
-            SpotlightSettingsCard("Current Shortcut") {
-                SpotlightSettingsRow(symbol: "keyboard", title: preferences.hotKey.displayName, subtitle: shortcutStatus) {
+            NativeSettingsCard("Current Shortcut") {
+                NativeSettingsRow(symbol: "keyboard", title: preferences.hotKey.displayName, subtitle: shortcutStatus) {
                     Button("Retry") {
                         if let error = onShortcutChanged(preferences.hotKey) {
                             shortcutStatus = error
@@ -156,24 +156,24 @@ struct GeneralSettingsPane: View {
                     }
                 }
             }
-            SpotlightSettingsCard("Spotlight Conflict") {
+            NativeSettingsCard("System Search Conflict") {
                 Button(action: openKeyboardShortcuts) {
-                    SpotlightSettingsRow(
+                    NativeSettingsRow(
                         symbol: "1.circle",
                         title: "Open Keyboard Shortcuts",
-                        subtitle: "Choose Spotlight in the sidebar."
+                        subtitle: "Choose the search section in the sidebar."
                     ) {
                         Image(systemName: "arrow.up.forward.square")
                             .foregroundStyle(.secondary)
                     }
                 }
                 .buttonStyle(.plain)
-                SpotlightSettingsRow(
+                NativeSettingsRow(
                     symbol: "2.circle",
-                    title: "Turn Off “Show Spotlight Search”",
+                    title: "Turn Off the System Search Shortcut",
                     subtitle: "This releases Command-Space for Broccoli."
                 )
-                SpotlightSettingsRow(
+                NativeSettingsRow(
                     symbol: "3.circle",
                     title: "Return Here and Retry",
                     subtitle: "The launcher needs no permission; only window actions use \(WindowManagementPermissionPresentation.settingsName)."
@@ -238,7 +238,7 @@ struct GeneralSettingsPane: View {
 
 enum GeneralShortcutPresentation {
     static let registeredStatus = "Shortcut registered"
-    static let troubleshootingMessage = "Resolve a Spotlight conflict or recover this shortcut."
+    static let troubleshootingMessage = "Resolve a system search conflict or recover this shortcut."
     static let troubleshootingActionTitle = "Troubleshoot…"
 
     static func rowSubtitle(status: String) -> String {

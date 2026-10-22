@@ -39,8 +39,8 @@ public enum SearchNormalizer {
         return false
     }
 
-    /// The name an already normalized query spells out before a bundle's extension, as
-    /// Spotlight reads “avec.”, “avec.ap”, and “alfred 5.app”. `nil` unless the query ends
+    /// The name an already normalized query spells out before a bundle's extension:
+    /// “avec.”, “avec.ap”, and “example 5.app”. `nil` unless the query ends
     /// with a non-empty prefix of “.app” after a non-empty name.
     public static func applicationBundleName(in normalizedQuery: String) -> String? {
         guard let dot = normalizedQuery.lastIndex(of: "."),

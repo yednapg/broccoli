@@ -501,7 +501,7 @@ final class LauncherModeTests: XCTestCase {
 
     func testLiveFileMetadataFirstUsefulResultWhenRequested() async throws {
         guard ProcessInfo.processInfo.environment["BROCCOLI_RUN_METADATA_TESTS"] == "1" else {
-            throw XCTSkip("Live Spotlight integration is opt-in because CI workspaces may not be indexed.")
+            throw XCTSkip("Live metadata integration is opt-in because CI workspaces may not be indexed.")
         }
         let service = FileSearchService()
         // Allow the utility task that prepares mounted-volume scopes to settle outside the

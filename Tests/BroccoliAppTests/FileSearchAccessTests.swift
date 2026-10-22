@@ -114,6 +114,15 @@ final class FileSearchAccessTests: XCTestCase {
         XCTAssertEqual(missing.first?.entry.title, "Reconnect Work…")
     }
 
+    func testUnavailableIndexOpensSystemSettingsWithRecoveryGuidance() {
+        let results = FileSearchPresentation.results(for: .unavailable, query: "report", limit: 7)
+        XCTAssertEqual(results.count, 1)
+        XCTAssertEqual(results.first?.entry.title, "File search is unavailable")
+        XCTAssertEqual(results.first?.entry.subtitle,
+                       "Open System Settings to check file indexing and search privacy.")
+        XCTAssertEqual(results.first?.entry.target, .setting(route: nil))
+    }
+
     func testEmptySelectedScopeReturnsRecoveryWithoutFallingBackToHome() async {
         let service = FileSearchService()
         service.configure(.init(scope: .selectedFolders))
@@ -151,7 +160,7 @@ final class FileSearchAccessTests: XCTestCase {
 
     func testLiveSelectedDesktopSearchWhenRequested() async throws {
         guard ProcessInfo.processInfo.environment["BROCCOLI_RUN_METADATA_TESTS"] == "1" else {
-            throw XCTSkip("Live Spotlight integration is opt-in.")
+            throw XCTSkip("Live metadata integration is opt-in.")
         }
         let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
         let file = desktop.appendingPathComponent("black.png")
@@ -238,7 +247,7 @@ final class FileSearchAccessTests: XCTestCase {
             let preferences = AppPreferences(defaults: defaults)
             for (state, folders) in [("empty", [FileSearchFolder]()), ("long", [FileSearchFolder(path: NSHomeDirectory() + "/Documents/A project with a long folder name and many nested folders/Design references", bookmark: Data([1]))])] {
                 preferences.fileSearch = .init(scope: .selectedFolders, folders: folders)
-                let root = SpotlightSettingsPane(title: "Files") {
+                let root = NativeSettingsPane(title: "Files") {
                     FilesSettingsPane(destination: .section(.files), preferences: preferences, onNavigate: { _ in })
                 }.environment(\.colorScheme, scheme)
                 let window = NSWindow(contentRect: NSRect(x: -16_000, y: -16_000, width: 771, height: 680), styleMask: [.borderless], backing: .buffered, defer: false)

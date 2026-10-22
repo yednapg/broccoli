@@ -3,8 +3,8 @@ import BroccoliCore
 import XCTest
 @testable import BroccoliApp
 
-/// Liquid Glass moves like Spotlight: its height follows one damped spring measured from a
-/// Spotlight recording, and its hotkey presentation pops in with a horizontal wobble.
+/// Liquid Glass moves like the reference interface: its height follows one damped spring measured from a
+/// reference recording, and its hotkey presentation pops in with a horizontal wobble.
 @MainActor
 final class LauncherSpringMotionTests: XCTestCase {
     func testDelayedDisplayCallbackCatchesUpToTheSpringClock() {
@@ -37,29 +37,29 @@ final class LauncherSpringMotionTests: XCTestCase {
 
     // MARK: - Solver
 
-    func testHeightSpringMatchesSpotlightsMeasuredExpansion() {
-        // Spotlight's bottom edge travelled 409.5 points from the bar to its rows.
+    func testHeightSpringMatchesNativeMeasuredExpansion() {
+        // The reference interface's bottom edge travelled 409.5 points from the bar to its rows.
         let travel = 409.5
         let motion = LauncherSpringMotion(spring: heightSpring, from: 57, to: 57 + travel, at: 0)
         let curve = samples(motion)
         let peak = curve.max { $0.value < $1.value }!
         XCTAssertEqual((peak.value - 57 - travel) / travel, 0.011, accuracy: 0.002,
-                       "About 1% of the travel past the rows, as Spotlight's 4 points")
+                       "About 1% of the travel past the rows, as the reference interface's 4 points")
         XCTAssertEqual(peak.time, 0.25, accuracy: 0.01)
         XCTAssertEqual(heightSpring.peakTime, peak.time, accuracy: 0.002)
         XCTAssertEqual(heightSpring.peakOvershoot, (peak.value - 57 - travel) / travel, accuracy: 0.0005)
         XCTAssertEqual(motion.value(at: 0.2), 57 + travel, accuracy: 1, "It reaches the rows at 0.2 s")
-        // Spotlight's edge, in points short of its rows. While the edge moves 60 to 70 points
+        // The reference interface's edge, in points short of its rows. While the edge moves 60 to 70 points
         // a frame, a third of a frame is about 25 points.
-        let spotlight: [(TimeInterval, Double)] = [
+        let reference: [(TimeInterval, Double)] = [
             (0.017, 384), (0.050, 297), (0.117, 56), (0.167, 16.5), (0.200, 0), (0.250, -4), (0.333, -2),
         ]
-        for (time, short) in spotlight {
+        for (time, short) in reference {
             XCTAssertEqual(57 + travel - motion.value(at: time), short, accuracy: time < 0.15 ? 25 : 3,
                            "At \(time) s")
         }
         let settle = motion.settleDuration(tolerance: tolerance)
-        XCTAssertEqual(settle, 0.42, accuracy: 0.03, "Spotlight settled at 0.42 s")
+        XCTAssertEqual(settle, 0.42, accuracy: 0.03, "The reference settles at 0.42 s")
         for (time, value) in curve where time >= settle {
             XCTAssertLessThan(abs(value - 57 - travel), tolerance)
         }
@@ -68,7 +68,7 @@ final class LauncherSpringMotionTests: XCTestCase {
     func testCollapseSquashesTheBarBelowItsRestHeightAndSpringsBack() {
         let motion = LauncherSpringMotion(spring: heightSpring, from: 57 + 409.5, to: 57, at: 0)
         let lowest = samples(motion).min { $0.value < $1.value }!
-        XCTAssertEqual(lowest.value, 57 - 4.5, accuracy: 0.6, "Spotlight's bar squashed to 52.5 points")
+        XCTAssertEqual(lowest.value, 57 - 4.5, accuracy: 0.6, "the reference interface's bar squashed to 52.5 points")
         XCTAssertEqual(lowest.time, 0.25, accuracy: 0.01)
         XCTAssertEqual(motion.value(at: 0.6), 57, accuracy: 0.05)
     }
@@ -105,7 +105,7 @@ final class LauncherSpringMotionTests: XCTestCase {
         }
     }
 
-    func testAppearSpringPopsLikeSpotlight() {
+    func testAppearSpringPopsLikeNative() {
         let motion = LauncherSpringMotion(
             spring: LauncherMotionMetrics.liquidGlassAppearSpring,
             from: LauncherMotionMetrics.liquidGlassAppearInitialScale,
@@ -114,16 +114,16 @@ final class LauncherSpringMotionTests: XCTestCase {
             at: 0
         )
         let curve = samples(motion, over: 0.5)
-        XCTAssertEqual(motion.value(at: 0), 1.0214, accuracy: 0.0001, "Spotlight's first frame is 2.1% wide")
+        XCTAssertEqual(motion.value(at: 0), 1.0214, accuracy: 0.0001, "the reference interface's first frame is 2.1% wide")
         let narrowest = curve.min { $0.value < $1.value }!
-        XCTAssertEqual(narrowest.value, 0.9875, accuracy: 0.003, "1.25% narrow in Spotlight")
+        XCTAssertEqual(narrowest.value, 0.9875, accuracy: 0.003, "The reference narrows by 1.25%")
         XCTAssertEqual(narrowest.time, 0.067, accuracy: 0.01)
         let rebound = curve.filter { $0.time > 0.1 }.max { $0.value < $1.value }!
         XCTAssertEqual(rebound.value, 1.0014, accuracy: 0.001)
         XCTAssertEqual(rebound.time, 0.2, accuracy: 0.02)
         // Half a point at either side of the 640-point bar.
         let sideTolerance = tolerance / 320
-        XCTAssertLessThan(motion.settleDuration(tolerance: sideTolerance), 0.3, "Spotlight was at rest by 0.3 s")
+        XCTAssertLessThan(motion.settleDuration(tolerance: sideTolerance), 0.3, "The reference is at rest by 0.3 s")
     }
 
     // MARK: - Live panel
@@ -211,9 +211,9 @@ final class LauncherSpringMotionTests: XCTestCase {
             XCTAssertEqual(surface.contentHost.layer?.cornerRadius, shownRadius)
             XCTAssertEqual(controller.windowCornerMaskRadius, shownRadius)
             XCTAssertEqual(window.frame.height - field.convert(field.bounds, to: nil).maxY, fieldTop,
-                           accuracy: 0.01, "The query stays put while the bar squashes, as Spotlight's does")
+                           accuracy: 0.01, "The query stays put while the bar squashes, as the reference interface's does")
         }
-        // 1.1% of the travel: Spotlight's 409.5-point collapse squashed its bar 4.5 points.
+        // 1.1% of the travel: the reference interface's 409.5-point collapse squashed its bar 4.5 points.
         let squash = (expandedHeight - restHeight) * heightSpring.peakOvershoot
         XCTAssertGreaterThan(squash, 1.5)
         XCTAssertEqual(lowest, (restHeight - squash).rounded(), accuracy: 1.01, "The bar squashes below its rest height")

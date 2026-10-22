@@ -19,35 +19,35 @@ struct SearchSettingsPane: View {
 
     private var search: some View {
         Group {
-            SpotlightSettingsCard("Result Sources") {
-                SpotlightSettingsRow(symbol: "app", title: "Applications", subtitle: "Installed apps from standard folders and Spotlight discovery") {
+            NativeSettingsCard("Result Sources") {
+                NativeSettingsRow(symbol: "app", title: "Applications", subtitle: "Installed apps from standard folders and system search discovery") {
                     Toggle("", isOn: $preferences.applicationsEnabled)
                         .labelsHidden()
                         .settingsToggleAccessibility("Include Applications", isOn: preferences.applicationsEnabled)
                 }
-                SpotlightSettingsRow(symbol: "gearshape", title: "System Settings", subtitle: "Settings panes and common destinations") {
+                NativeSettingsRow(symbol: "gearshape", title: "System Settings", subtitle: "Settings panes and common destinations") {
                     Toggle("", isOn: $preferences.settingsEnabled)
                         .labelsHidden()
                         .settingsToggleAccessibility("Include System Settings", isOn: preferences.settingsEnabled)
                 }
-                SpotlightSettingsRow(symbol: "bolt", title: "System Actions", subtitle: "Built-in audited commands") {
+                NativeSettingsRow(symbol: "bolt", title: "System Actions", subtitle: "Built-in audited commands") {
                     Toggle("", isOn: $preferences.actionsEnabled)
                         .labelsHidden()
                         .settingsToggleAccessibility("Include System Actions", isOn: preferences.actionsEnabled)
                 }
             }
-            SpotlightSettingsCard("Suggestions") {
-                SpotlightSettingsRow(title: "Recent Selections", subtitle: "Show recent items when the search field is empty") {
+            NativeSettingsCard("Suggestions") {
+                NativeSettingsRow(title: "Recent Selections", subtitle: "Show recent items when the search field is empty") {
                     Toggle("", isOn: $preferences.recentItemsEnabled)
                         .labelsHidden()
                         .settingsToggleAccessibility("Show Recent Selections", isOn: preferences.recentItemsEnabled)
                 }
-                SpotlightSettingsRow(title: "Adaptive Ranking", subtitle: "Improve ordering from selections stored only on this Mac") {
+                NativeSettingsRow(title: "Adaptive Ranking", subtitle: "Improve ordering from selections stored only on this Mac") {
                     Toggle("", isOn: $preferences.adaptiveRankingEnabled)
                         .labelsHidden()
                         .settingsToggleAccessibility("Use Adaptive Ranking", isOn: preferences.adaptiveRankingEnabled)
                 }
-                SpotlightSettingsRow(title: "Web Search", subtitle: "When nothing on this Mac matches, or a calculation cannot be solved. A number you are still typing waits.") {
+                NativeSettingsRow(title: "Web Search", subtitle: "When nothing on this Mac matches, or a calculation cannot be solved. A number you are still typing waits.") {
                     Picker("Web Search", selection: $preferences.webSearchEngine) {
                         ForEach(WebSearchEngine.allCases) { engine in
                             Text(engine.title).tag(engine)
@@ -58,7 +58,7 @@ struct SearchSettingsPane: View {
                     .accessibilityLabel("Web Search")
                 }
                 Button { confirmClearUsage = true } label: {
-                    SpotlightSettingsRow(
+                    NativeSettingsRow(
                         symbol: "trash",
                         title: "Clear Learned Usage…",
                         subtitle: "Return result ordering to its default state"

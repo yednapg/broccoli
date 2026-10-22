@@ -31,7 +31,7 @@ struct SettingsNavigationRow: View {
 
     var body: some View {
         Button(action: action) {
-            SpotlightSettingsRow(
+            NativeSettingsRow(
                 symbol: symbol,
                 title: title,
                 subtitle: subtitle,
@@ -195,13 +195,13 @@ struct SettingsInfoBanner: View {
             Spacer(minLength: 8)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
-                    .spotlightSettingsGlassButtonStyle()
+                    .nativeSettingsGlassButtonStyle()
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: 44)
-        .spotlightSettingsGroupedSurface()
+        .nativeSettingsGroupedSurface()
         .accessibilityElement(children: action == nil ? .combine : .contain)
     }
 }
@@ -395,9 +395,9 @@ struct ActionGroupCard: View {
     @ObservedObject var preferences: AppPreferences
 
     var body: some View {
-        SpotlightSettingsCard(title) {
+        NativeSettingsCard(title) {
             ForEach(definitions, id: \.id) { definition in
-                SpotlightSettingsRow(
+                NativeSettingsRow(
                     symbol: SettingsActionIconSource.symbolName(for: definition),
                     title: definition.title,
                     subtitle: ActionSettingsCopy.detail(for: definition)

@@ -5,7 +5,7 @@ import SwiftUI
 ///
 /// These components intentionally mirror Cherry's Settings primitives while keeping all
 /// Broccoli-specific settings state and behavior in its native SwiftUI Settings scene.
-private struct SpotlightSettingsGroupedSurfaceModifier: ViewModifier {
+private struct NativeSettingsGroupedSurfaceModifier: ViewModifier {
     private static let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
 
     func body(content: Content) -> some View {
@@ -22,7 +22,7 @@ private struct SpotlightSettingsGroupedSurfaceModifier: ViewModifier {
     }
 }
 
-private struct SpotlightSettingsGlassButtonModifier: ViewModifier {
+private struct NativeSettingsGlassButtonModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
@@ -39,7 +39,7 @@ private struct SpotlightSettingsGlassButtonModifier: ViewModifier {
     }
 }
 
-private struct SpotlightSettingsProminentGlassButtonModifier: ViewModifier {
+private struct NativeSettingsProminentGlassButtonModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
@@ -57,20 +57,20 @@ private struct SpotlightSettingsProminentGlassButtonModifier: ViewModifier {
 }
 
 extension View {
-    func spotlightSettingsGroupedSurface() -> some View {
-        modifier(SpotlightSettingsGroupedSurfaceModifier())
+    func nativeSettingsGroupedSurface() -> some View {
+        modifier(NativeSettingsGroupedSurfaceModifier())
     }
 
-    func spotlightSettingsGlassButtonStyle() -> some View {
-        modifier(SpotlightSettingsGlassButtonModifier())
+    func nativeSettingsGlassButtonStyle() -> some View {
+        modifier(NativeSettingsGlassButtonModifier())
     }
 
-    func spotlightSettingsProminentGlassButtonStyle() -> some View {
-        modifier(SpotlightSettingsProminentGlassButtonModifier())
+    func nativeSettingsProminentGlassButtonStyle() -> some View {
+        modifier(NativeSettingsProminentGlassButtonModifier())
     }
 }
 
-struct SpotlightSettingsPane<Content: View>: View {
+struct NativeSettingsPane<Content: View>: View {
     let title: String
     let content: Content
 
@@ -101,7 +101,7 @@ struct SpotlightSettingsPane<Content: View>: View {
     }
 }
 
-struct SpotlightSettingsCard<Content: View>: View {
+struct NativeSettingsCard<Content: View>: View {
     let title: String?
     let content: Content
 
@@ -124,7 +124,7 @@ struct SpotlightSettingsCard<Content: View>: View {
 
             dividedContent
         }
-        .spotlightSettingsGroupedSurface()
+        .nativeSettingsGroupedSurface()
     }
 
     @ViewBuilder
@@ -135,7 +135,7 @@ struct SpotlightSettingsCard<Content: View>: View {
                     subviews[index]
 
                     if index < subviews.endIndex - 1 {
-                        SpotlightSettingsDivider()
+                        NativeSettingsDivider()
                     }
                 }
             }
@@ -145,7 +145,7 @@ struct SpotlightSettingsCard<Content: View>: View {
     }
 }
 
-struct SpotlightSettingsRow<Accessory: View>: View {
+struct NativeSettingsRow<Accessory: View>: View {
     let title: String
     let subtitle: String?
     let accessoryMinimumWidth: CGFloat
@@ -194,7 +194,7 @@ struct SpotlightSettingsRow<Accessory: View>: View {
     }
 }
 
-extension SpotlightSettingsRow where Accessory == EmptyView {
+extension NativeSettingsRow where Accessory == EmptyView {
     init(
         symbol: String? = nil,
         symbolColor: Color? = nil,
@@ -211,7 +211,7 @@ extension SpotlightSettingsRow where Accessory == EmptyView {
     }
 }
 
-struct SpotlightSettingsDivider: View {
+struct NativeSettingsDivider: View {
     var body: some View {
         Rectangle()
             .fill(Color.primary.opacity(0.20))
@@ -222,17 +222,17 @@ struct SpotlightSettingsDivider: View {
 
 /// Applies Cherry's native Settings-scene chrome once per attached window. Ordinary SwiftUI
 /// updates only refresh the window reference so split-view animations stay on the native path.
-struct SpotlightSettingsNativeWindowConfigurator: NSViewRepresentable {
+struct NativeSettingsNativeWindowConfigurator: NSViewRepresentable {
     let onWindowAttached: (NSWindow) -> Void
 
-    func makeNSView(context: Context) -> SpotlightSettingsNativeWindowChromeView {
-        let view = SpotlightSettingsNativeWindowChromeView()
+    func makeNSView(context: Context) -> NativeSettingsNativeWindowChromeView {
+        let view = NativeSettingsNativeWindowChromeView()
         view.onWindowAttached = onWindowAttached
         return view
     }
 
     func updateNSView(
-        _ nsView: SpotlightSettingsNativeWindowChromeView,
+        _ nsView: NativeSettingsNativeWindowChromeView,
         context: Context
     ) {
         nsView.onWindowAttached = onWindowAttached
@@ -241,7 +241,7 @@ struct SpotlightSettingsNativeWindowConfigurator: NSViewRepresentable {
 }
 
 @MainActor
-final class SpotlightSettingsNativeWindowChromeView: NSView {
+final class NativeSettingsNativeWindowChromeView: NSView {
     var onWindowAttached: (NSWindow) -> Void = { _ in }
     private weak var attachedWindow: NSWindow?
 

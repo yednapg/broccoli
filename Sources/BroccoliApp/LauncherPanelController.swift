@@ -240,12 +240,12 @@ enum LauncherPanelGeometry {
 @MainActor
 struct LauncherSearchMetrics: Equatable {
     static let sharedEmptyInsertionPointLeadingGap: CGFloat = 1.5
-    /// Spotlight gives the search glyph nearly the same optical height as its query text.
+    /// The reference interface gives the search glyph nearly the same optical height as its query text.
     /// SF Symbols include transparent side bearings. A 34-point drawing box produces a
-    /// roughly 29-point visible magnifier, matching Spotlight's optical scale beside 26-point
+    /// roughly 29-point visible magnifier, matching the reference interface's optical scale beside 26-point
     /// type. A 10-point box gap resolves to approximately 15 visible points, eliminating
     /// the detached icon-to-query spacing visible in the previous build.
-    static let spotlight = LauncherSearchMetrics(fontSize: 26)
+    static let native = LauncherSearchMetrics(fontSize: 26)
     static let figmaLiquidGlass = LauncherSearchMetrics(
         fontSize: LauncherLiquidGlassMetrics.searchFontSize,
         symbolSize: LauncherLiquidGlassMetrics.searchSymbolSize,
@@ -418,7 +418,7 @@ struct LauncherSearchGeometry {
     static let leadingAccessoryTextGap: CGFloat = 10
 
     let bounds: NSRect
-    var metrics: LauncherSearchMetrics = .spotlight
+    var metrics: LauncherSearchMetrics = .native
     /// Width of a scope token drawn after the magnifier. Every mode uses this slot.
     var leadingAccessoryWidth: CGFloat = 0
 
@@ -499,7 +499,7 @@ struct LauncherSearchGeometry {
 }
 
 final class LauncherNativeSearchFieldCell: NSSearchFieldCell {
-    var searchMetrics: LauncherSearchMetrics = .spotlight
+    var searchMetrics: LauncherSearchMetrics = .native
     var leadingAccessoryWidth: CGFloat = 0
     /// The selected result's icon replaces the clear button, which then tracks no clicks.
     var showsResultIcon = false
@@ -790,7 +790,7 @@ private final class LauncherSearchInkCeilingView: NSView {
 /// The selected result's title completion: a rounded highlight from the caret, and the rest
 /// of the title on the query's baseline. It sits inside the search field, whose blend
 /// composites both onto the glass. The letters add to the highlight beneath them, so the
-/// two stack the way Spotlight's do.
+/// two stack the way the reference interface's do.
 private final class LauncherSearchCompletionView: NSView {
     struct Layout: Equatable {
         var text: String
@@ -933,7 +933,7 @@ final class LauncherNativeSearchField: NSSearchField {
         needsLayout = true
     }
 
-    var searchMetrics: LauncherSearchMetrics = .spotlight {
+    var searchMetrics: LauncherSearchMetrics = .native {
         didSet {
             (cell as? LauncherNativeSearchFieldCell)?.searchMetrics = searchMetrics
             font = searchMetrics.font
@@ -1193,7 +1193,7 @@ final class LauncherNativeSearchField: NSSearchField {
         updateInsertionPointForCompletion()
     }
 
-    /// Spotlight shows no caret beside its completion. The field editor draws its caret with
+    /// The reference interface shows no caret beside its completion. The field editor draws its caret with
     /// an `NSTextInsertionIndicator` placed in this field, which ignores a clear insertion
     /// point color, so the caret is hidden through the indicator's display mode while the
     /// completion shows. Without an indicator the caret simply stays visible.
@@ -1271,7 +1271,7 @@ final class LauncherNativeSearchField: NSSearchField {
                 nil, nil, nil
             ))
         )
-        // Spotlight's highlight starts on the caret's pixel and ends a fixed padding after
+        // The reference interface's highlight starts on the caret's pixel and ends a fixed padding after
         // the last letter's advance.
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let minX = ceil(caretX * scale) / scale
@@ -1645,7 +1645,7 @@ private final class LauncherPanel: NSPanel {
         invalidateShadow()
     }
 
-    /// Asks WindowServer for Spotlight's deep shadow where the system supports it.
+    /// Asks WindowServer for the reference interface's deep shadow where the system supports it.
     var usesDeepShadow: Bool {
         get { deepShadow.load(ordering: .relaxed) }
         set {
@@ -1697,8 +1697,8 @@ private final class LauncherPanel: NSPanel {
     }
 
     /// PRIVATE: WindowServer takes the window's shadow type from `-[NSWindow shadowOptions]`,
-    /// which Spotlight's own window overrides. AppKit answers 2 for a borderless window with
-    /// a shadow, a token shadow, and 1 for a titled window: the deep shadow Spotlight's
+    /// which the reference interface's own window overrides. AppKit answers 2 for a borderless window with
+    /// a shadow, a token shadow, and 1 for a titled window: the deep shadow the reference interface's
     /// capsule uses. (0 is no shadow and 4 a small one; 3 is rejected, and 5, 6, 7, and 9 crash.)
     /// This was measured only on macOS 27, so the method is added only there, only once
     /// Liquid Glass is applied, and only when AppKit implements it with the expected
@@ -1785,7 +1785,7 @@ private final class LauncherResultsScrollView: NSScrollView {
     }
 }
 
-/// Spotlight's location line for an application, built from the path the catalog stored.
+/// The reference interface's location line for an application, built from the path the catalog stored.
 /// A typical application at `/Applications/Safari.app` reads "Macintosh HD › Applications"
 /// when that volume's display name is Macintosh HD. No path is invented when the entry
 /// stores none. The live row and the Settings preview both use it.
@@ -3319,7 +3319,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         let visibleResults = hasSelectableResult
             ? Array(listedResults.prefix(LauncherSearchLimits.resultSetCap))
             : []
-        // Spotlight keeps its initial Liquid Glass presentation as a single search capsule.
+        // The reference interface keeps its initial Liquid Glass presentation as a single search capsule.
         // Recent results remain available to the other designs and specialized modes, but the
         // main Liquid Glass launcher expands only after the user supplies a query.
         let suppressesEmptyMainResults = theme.design == .liquidGlass
@@ -4344,7 +4344,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     /// A newly ordered window reaches the screen a few frames after `orderFront`, showing the
     /// widest frame set before it. The pop's clock starts there, so the first display-link
-    /// frame is the spring's second, as in Spotlight's recording.
+    /// frame is the spring's second, as in the reference interface's recording.
     private static func appearSpring(at time: CFTimeInterval) -> LauncherSpringMotion {
         LauncherSpringMotion(
             spring: LauncherMotionMetrics.liquidGlassAppearSpring,

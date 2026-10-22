@@ -83,7 +83,7 @@ final class LauncherPanelPreparedViewTests: XCTestCase {
                     let surface = try XCTUnwrap(root.subviews.first as? LauncherLiquidGlassSurfaceView)
                     XCTAssertEqual(surface.frame, root.bounds)
                     XCTAssertEqual(root.frame.size, window.frame.size)
-                    surface.assertSpotlightGlass(dark: mode == .dark)
+                    surface.assertNativeGlass(dark: mode == .dark)
                     XCTAssertEqual(surface.glass.cornerRadius, surface.isExpanded
                         ? LauncherLiquidGlassMetrics.expandedCornerRadius : theme.cornerRadius)
                     XCTAssertFalse(surface.glass.isHidden)

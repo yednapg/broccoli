@@ -33,9 +33,9 @@ struct PermissionsSettingsPane: View {
 
     private var privacy: some View {
         Group {
-            SpotlightSettingsCard("Permissions") {
+            NativeSettingsCard("Permissions") {
                 Button { onNavigate(.automation) } label: {
-                    SpotlightSettingsRow(symbol: "gearshape.2", title: "Automation", subtitle: "Required only for appearance and confirmed power actions") {
+                    NativeSettingsRow(symbol: "gearshape.2", title: "Automation", subtitle: "Required only for appearance and confirmed power actions") {
                         HStack(spacing: 6) {
                             SettingsStatusAccessory(
                                 title: automationPermission.shortTitle,
@@ -47,7 +47,7 @@ struct PermissionsSettingsPane: View {
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }.buttonStyle(.plain)
-                SpotlightSettingsRow(
+                NativeSettingsRow(
                     symbol: "accessibility",
                     title: "Window Control",
                     subtitle: "Managed in \(WindowManagementPermissionPresentation.settingsName)"
@@ -58,28 +58,28 @@ struct PermissionsSettingsPane: View {
                         showsIndicator: true
                     )
                 }
-                SpotlightSettingsRow(symbol: "folder", title: "Files & Folders", subtitle: "Availability is checked when a file query starts") {
+                NativeSettingsRow(symbol: "folder", title: "Files & Folders", subtitle: "Availability is checked when a file query starts") {
                     SettingsStatusAccessory(title: "On Demand", color: .secondary, showsIndicator: true)
                 }
             }
-            SpotlightSettingsCard("Local Data") {
-                SpotlightSettingsRow(symbol: "waveform.path.ecg", title: "Learned Usage", subtitle: "Selection counts used for adaptive ranking") {
+            NativeSettingsCard("Local Data") {
+                NativeSettingsRow(symbol: "waveform.path.ecg", title: "Learned Usage", subtitle: "Selection counts used for adaptive ranking") {
                     Button("Clear…") { confirmClearUsage = true }
                 }
-                SpotlightSettingsRow(symbol: "clipboard", title: "Clipboard History", subtitle: "Encrypted locally when enabled") {
+                NativeSettingsRow(symbol: "clipboard", title: "Clipboard History", subtitle: "Encrypted locally when enabled") {
                     SettingsStatusAccessory(
                         title: preferences.clipboard.enabled ? "On" : "Off",
                         color: preferences.clipboard.enabled ? .green : .secondary,
                         showsIndicator: true
                     )
                 }
-                SpotlightSettingsRow(symbol: "internaldrive", title: "Application Catalog", subtitle: "Cached locally for faster startup") {
+                NativeSettingsRow(symbol: "internaldrive", title: "Application Catalog", subtitle: "Cached locally for faster startup") {
                     SettingsStatusAccessory(title: "Local", color: .green, showsIndicator: true)
                 }
             }
-            SpotlightSettingsCard("Diagnostics") {
+            NativeSettingsCard("Diagnostics") {
                 Button(action: onExportDiagnostics) {
-                    SpotlightSettingsRow(
+                    NativeSettingsRow(
                         symbol: "square.and.arrow.up",
                         title: "Export Diagnostics",
                         subtitle: "JSON without queries, titles, paths, or clipboard data"
@@ -103,10 +103,10 @@ struct PermissionsSettingsPane: View {
             SettingsDestinationIntro(
                 "Broccoli asks only when a protected action is used for the first time."
             )
-            SpotlightSettingsCard("System Events") {
+            NativeSettingsCard("System Events") {
                 AutomationStatusRow(state: automationPermission)
                     .frame(minHeight: 54)
-                SpotlightSettingsRow(
+                NativeSettingsRow(
                     symbol: "circle.lefthalf.filled",
                     title: "Protected Actions",
                     subtitle: "Dark Mode and confirmed power actions require Automation"
@@ -119,7 +119,7 @@ struct PermissionsSettingsPane: View {
                 Button("Refresh Status", action: refreshAutomationPermission)
                 if automationPermission == .denied {
                     Button("Open Privacy Settings…", action: openAutomationSettings)
-                        .spotlightSettingsProminentGlassButtonStyle()
+                        .nativeSettingsProminentGlassButtonStyle()
                 }
             }
             SettingsFootnote(

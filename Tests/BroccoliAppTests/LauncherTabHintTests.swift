@@ -3,8 +3,8 @@ import BroccoliCore
 import XCTest
 @testable import BroccoliApp
 
-/// Liquid Glass shows Spotlight's Tab hint on the selected row Tab acts on, measured against
-/// Spotlight's Dark capture on macOS 27: a Regular 10 phrase, then a 27.5 × 18-point “tab”
+/// Liquid Glass shows the reference interface's Tab hint on the selected row Tab acts on, measured against
+/// the reference interface's Dark capture on macOS 27: a Regular 10 phrase, then a 27.5 × 18-point “tab”
 /// keycap with 5-point corners whose right edge is 20 points from the panel's, centered on
 /// the band. Liquid Glass also names applications by their bundle file name, “Avec.app”.
 @MainActor
@@ -136,13 +136,13 @@ final class LauncherTabHintTests: XCTestCase {
 
     // MARK: Geometry, type, and ink
 
-    func testHintMetricsMatchSpotlight() {
+    func testHintMetricsMatchNative() {
         typealias Metrics = LauncherLiquidGlassMetrics
         XCTAssertEqual(Metrics.tabHintFontSize, 10)
         XCTAssertEqual(Metrics.tabHintKeycapLabel, "tab")
         XCTAssertEqual(Metrics.tabHintKeycapFontSize, 10.5)
         XCTAssertEqual(Metrics.tabHintKeycapFontWeight, .semibold)
-        XCTAssertEqual(LauncherTabHintView.keycapWidth, 27.5, "Spotlight's keycap measured 55 pixels at 2x")
+        XCTAssertEqual(LauncherTabHintView.keycapWidth, 27.5, "the reference interface's keycap measured 55 pixels at 2x")
         XCTAssertEqual(Metrics.tabHintKeycapHeight, 18)
         XCTAssertEqual(Metrics.tabHintKeycapCornerRadius, 5)
         XCTAssertEqual(Metrics.tabHintSpacing, 7.5)
@@ -152,7 +152,7 @@ final class LauncherTabHintTests: XCTestCase {
         XCTAssertEqual(Metrics.darkTabHintKeycapLift * 255, 35, accuracy: 0.001)
     }
 
-    func testHintSitsWhereSpotlightsDoesInTheLiveLauncherAndPreview() throws {
+    func testHintSitsWhereNativeDoesInTheLiveLauncherAndPreview() throws {
         _ = NSApplication.shared
         for dark in [false, true] {
             var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
@@ -168,13 +168,13 @@ final class LauncherTabHintTests: XCTestCase {
             controller.apply(results)
             let liveRoot = try XCTUnwrap(controller.visibilityIsolationWindow.contentView)
             liveRoot.layoutSubtreeIfNeeded()
-            let live = try assertSpotlightHint(in: liveRoot, theme: theme, "live dark \(dark)")
+            let live = try assertNativeHint(in: liveRoot, theme: theme, "live dark \(dark)")
 
             let preview = LauncherPreviewContentView(
                 descriptor: theme, fixture: LauncherPreviewFixture(query: "clip", results: results),
                 iconProvider: LauncherPreviewIconProvider(), interactive: true)
             preview.prepareForCapture()
-            let previewHint = try assertSpotlightHint(in: preview, theme: theme, "preview dark \(dark)")
+            let previewHint = try assertNativeHint(in: preview, theme: theme, "preview dark \(dark)")
             XCTAssertEqual(previewHint.keycap.minX, live.keycap.minX, accuracy: 0.001)
             XCTAssertEqual(previewHint.phrase.minX, live.phrase.minX, accuracy: 0.001)
             XCTAssertEqual(previewHint.keycap.midY - previewHint.band.midY, live.keycap.midY - live.band.midY, accuracy: 0.001)
@@ -190,7 +190,7 @@ final class LauncherTabHintTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(dark.keycapFill.usingColorSpace(.sRGB)).greenComponent * 255, 35, accuracy: 0.01)
         let label = try XCTUnwrap(dark.keycapLabel.usingColorSpace(.sRGB))
         XCTAssertEqual(label.redComponent, 1)
-        XCTAssertEqual(label.alphaComponent, 1, "Spotlight's keycap label is white")
+        XCTAssertEqual(label.alphaComponent, 1, "the reference interface's keycap label is white")
 
         let light = theme(dark: false).tabHintInk
         XCTAssertEqual(light.textBlend, .plusDarker)
@@ -346,7 +346,7 @@ final class LauncherTabHintTests: XCTestCase {
         let minimal = theme(.minimal)
         let avec = application("Avec", path: "/Applications/Avec.app").entry
         XCTAssertEqual(liquid.displayedTitle(for: avec), "Avec.app")
-        XCTAssertEqual(liquid.displayedTitle(for: application("Alfred 5", path: "/Applications/Alfred 5.app/").entry), "Alfred 5.app")
+        XCTAssertEqual(liquid.displayedTitle(for: application("Example 5", path: "/Applications/Example 5.app/").entry), "Example 5.app")
         XCTAssertEqual(minimal.displayedTitle(for: avec), "Avec", "Minimal is unchanged")
         XCTAssertEqual(theme(dark: false).displayedTitle(for: avec), "Avec.app")
         XCTAssertEqual(theme(contrast: true).displayedTitle(for: avec), "Avec.app")
@@ -402,7 +402,7 @@ final class LauncherTabHintTests: XCTestCase {
         let liquid = theme()
         let entries = [
             application("Avec", path: "/Applications/Avec.app").entry,
-            application("Alfred 5", path: "/Applications/Alfred 5.app").entry,
+            application("Example 5", path: "/Applications/Example 5.app").entry,
         ]
         let snapshot = SearchSnapshot(entries: entries)
         for entry in entries {
@@ -469,7 +469,7 @@ final class LauncherTabHintTests: XCTestCase {
     }
 
     /// Frames measured from the panel's top-left corner.
-    private func assertSpotlightHint(
+    private func assertNativeHint(
         in root: NSView,
         theme: LauncherThemeDescriptor,
         _ label: String,

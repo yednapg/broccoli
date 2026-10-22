@@ -37,7 +37,7 @@ enum LauncherDesignChooserLayout {
     }
 }
 
-/// Title plus independent design cards. Kept out of `SpotlightSettingsRow` so the row
+/// Title plus independent design cards. Kept out of `NativeSettingsRow` so the row
 /// HStack cannot share focus or selection chrome with the thumbnails.
 struct LauncherDesignChooserRow: View {
     @Binding var selection: LauncherDesign

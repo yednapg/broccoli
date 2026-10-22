@@ -241,10 +241,10 @@ public struct SearchEngine: Sendable {
             return titleMatch(entry.kind == .application ? 800 : 650)
         }
         if entry.acronym.hasPrefix(query) { return titleMatch(600) }
-        // A single character is the start of a word, as in Spotlight. Letters buried inside
+        // A single character is the start of a word. Letters buried inside
         // words (“emoji” for j) and metadata keywords would otherwise flood the list.
         if query.count == 1 { return nil }
-        // Application names match inside the word, as Spotlight does for Xcode and “code”.
+        // Application names match inside the word, so “code” finds Xcode.
         // A Settings title does not: the query has to start one of its words.
         if entry.kind != .systemSetting, entry.normalizedTitle.contains(query) { return titleMatch(450) }
         if SearchNormalizer.matchesFromWordStart(compactQuery, in: entry.title) { return titleMatch(450) }
@@ -325,8 +325,7 @@ public struct SearchEngine: Sendable {
     /// every other System Settings topic that shares a word.
     private static let maximumSettingsResults = 3
 
-    /// Applications whose bundle file name the query spells past the name, as Spotlight
-    /// matches it: “avec.”, “avec.a”, “avec.ap”, and “avec.app” name Avec as plainly as
+    /// Applications whose bundle file name the query spells past the name: “avec.”, “avec.a”, “avec.ap”, and “avec.app” name Avec as plainly as
     /// “avec” does. The launcher shows that file name and completes toward it, so no step
     /// of typing it out may lose the result.
     private static func applicationsNamed(byBundleQuery query: String, snapshot: SearchSnapshot) -> [Int] {

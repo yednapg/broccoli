@@ -159,7 +159,7 @@ enum LauncherMinimalMetrics {
 }
 
 /// The first "Liquid Glass" group in the Figma file is authored at 900 × 75 points. The live
-/// launcher keeps Spotlight's measured 640 × 57 footprint, so every internal measure is
+/// launcher keeps the reference interface's measured 640 × 57 footprint, so every internal measure is
 /// reduced by the same vertical scale. This preserves the designed optical rhythm instead
 /// of mixing the 57-point shell with unscaled icon, type, and inset values.
 enum LauncherLiquidGlassMetrics {
@@ -172,13 +172,13 @@ enum LauncherLiquidGlassMetrics {
     /// A zero-area anchor keeps min(path width, path height) constant through every resize.
     static let fixedMaterialExtent: CGFloat = width
     static let searchHeight: CGFloat = 57
-    /// Spotlight result icons repeat every 112 pixels in a 2× capture.
+    /// The reference interface result icons repeat every 112 pixels in a 2× capture.
     static let rowHeight: CGFloat = 56
     static let scale = searchHeight / figmaSearchHeight
-    /// Spotlight's compact capsule has round ends. A half-height continuous curve
+    /// The reference interface's compact capsule has round ends. A half-height continuous curve
     /// narrows into a point at each end instead of meeting with a smooth tangent.
     static let cornerRadius: CGFloat = 27.5
-    /// Spotlight's expanded corner, measured on the 2× captures from 18 Oct 2026: a
+    /// The reference interface's expanded corner, measured on the 2× captures from 18 Oct 2026: a
     /// continuous curve of 27.5 pt, top and bottom.
     static let expandedCornerRadius: CGFloat = 27.5
     static let expandedCornerCurve: CALayerCornerCurve = .continuous
@@ -197,14 +197,14 @@ enum LauncherLiquidGlassMetrics {
     /// The clear button's side. The magnifier's side uses `searchLeadingInset`.
     static let searchHorizontalInset: CGFloat = 20
     /// Distance from the bar's left edge to the field, which puts the magnifier's ink
-    /// 22.5 points from that edge, as in Spotlight.
+    /// 22.5 points from that edge, as in the reference interface.
     static let searchLeadingInset: CGFloat = 22
     static let searchVerticalInset = figmaSearchVerticalInset * scale
-    /// Spotlight sets its query's cap height one point above the bar's center: 18 points
+    /// The reference interface sets its query's cap height one point above the bar's center: 18 points
     /// above the caps and 20 below the baseline. The magnifier, query, caret, scope token,
     /// and clear button rise together by this much.
     static let searchOpticalLift: CGFloat = 1
-    // Spotlight's magnifier has slightly more optical height than its 26-point query. Give the
+    // The reference interface's magnifier has slightly more optical height than its 26-point query. Give the
     // symbol a real 28-point canvas instead of asking a 26-point bitmap to scale past its bounds
     // (which was clamped and therefore produced no visible size change).
     static let searchSymbolSize: CGFloat = 28
@@ -222,30 +222,30 @@ enum LauncherLiquidGlassMetrics {
     /// height. Measured on the rendered field, not derived, because the button inset is
     /// AppKit's.
     static let searchSymbolVerticalOffset: CGFloat = 0.5
-    /// Spotlight's selection band is inset this far from the panel's left and right edges.
+    /// The reference interface's selection band is inset this far from the panel's left and right edges.
     static let resultSelectionHorizontalInset: CGFloat = 10
     /// The results viewport's inset. `NSTableView`'s full-width cell inset makes up the rest
     /// of the band's inset, so each row cell spans exactly the band's width.
     static let resultHorizontalInset =
         resultSelectionHorizontalInset - LauncherMinimalMetrics.resultTableHorizontalInset
-    /// Spotlight's selection band fills its 56-point result row.
+    /// The reference interface's selection band fills its 56-point result row.
     static let resultSelectionHeight: CGFloat = 56
     static let resultSelectionVerticalInset = (rowHeight - resultSelectionHeight) / 2
-    /// Spotlight's band corners fit a circular arc of this radius.
+    /// The reference interface's band corners fit a circular arc of this radius.
     static let resultSelectionCornerRadius: CGFloat = 18
     static let resultSelectionCornerCurve: CALayerCornerCurve = .circular
-    /// Spotlight adds 35 per channel over both (32,32,32) and (55,57,57) Dark
+    /// The reference interface adds 35 per channel over both (32,32,32) and (55,57,57) Dark
     /// surfaces. Add opaque neutral gray with plus-lighter so the lift stays constant.
     static let darkSelectionLift: CGFloat = 35.0 / 255
     /// Light keeps its measured black overlay until equivalent paired evidence is available.
     static let lightSelectionOpacity: CGFloat = 0.11
-    /// Spotlight's app icons show a 36.5-point body, which macOS draws inside a 45-point
+    /// The reference interface's app icons show a 36.5-point body, which macOS draws inside a 45-point
     /// canvas. Symbol plates match that visible body within the same column.
     static let resultIconSize: CGFloat = 45
     static let resultIconBody: CGFloat = 36.5
-    /// Spotlight's app-icon body starts this far from the panel's left edge.
+    /// The reference interface's app-icon body starts this far from the panel's left edge.
     static let resultIconVisibleLeadingInset: CGFloat = 17.5
-    /// Spotlight's result titles start this far from the panel's left edge.
+    /// The reference interface's result titles start this far from the panel's left edge.
     static let resultTitleLeadingInset: CGFloat = 71.5
     /// A 17-point title label draws its first letter this far after its alignment rect's
     /// leading edge.
@@ -283,7 +283,7 @@ enum LauncherLiquidGlassMetrics {
     // Enlarge the invisible native field equally above and below the authored inset. This
     // provides font-rendering headroom without changing either centered midY.
     static let searchControlVerticalOutset: CGFloat = 8
-    /// Spotlight's header rule starts 56 points below the panel's top edge, on the bar's last
+    /// The reference interface's header rule starts 56 points below the panel's top edge, on the bar's last
     /// point, and stops 20 points short of each side.
     static let separatorTopInset: CGFloat = 56
     static let separatorHorizontalInset: CGFloat = 20
@@ -291,14 +291,13 @@ enum LauncherLiquidGlassMetrics {
     static let separatorThickness = figmaSeparatorThickness
     static let separatorAngleDegrees = figmaSeparatorAngleDegrees
 
-    /// Spotlight's surface, measured against it. `.clear` draws a rim far brighter than
-    /// Spotlight's.
+    /// Regular glass matches the reference captures; `.clear` draws a much brighter rim.
     static let glassStyle: NSGlassEffectView.Style = .regular
-    /// Untinted Light glass measured 8 to 10 luminance darker than Spotlight's fill; this
+    /// Untinted Light glass measured 8 to 10 luminance darker than the reference interface's fill; this
     /// tint closes that gap to within 6 per channel.
     static let lightGlassTint = NSColor(white: 1, alpha: 0.12)
     /// Keep Dark's native adaptive material. A constant tint changes its translucency
-    /// and cannot reproduce Spotlight over different desktop content.
+    /// and cannot reproduce the reference interface over different desktop content.
     static let darkGlassTint: NSColor? = nil
 
     static func glassTint(isDark: Bool) -> NSColor? {
@@ -317,36 +316,36 @@ enum LauncherLiquidGlassMetrics {
 
     /// Every Dark ink is a neutral lift added to the glass (plus-lighter), so its color
     /// comes from the wallpaper. The placeholder, magnifier, and clear button match
-    /// Spotlight's +125 per channel.
+    /// The reference interface's +125 per channel.
     static let darkInkLift: CGFloat = 0.49
-    /// Spotlight's placeholder, magnifier, and clear button stop brightening at this gray:
+    /// The reference interface's placeholder, magnifier, and clear button stop brightening at this gray:
     /// over bright glass they measured a neutral (242,242,242), min(fill + 125, 242) per
     /// channel. Glyph copies in this gray take the darker of themselves and what is beneath.
     static let darkInkCeiling: CGFloat = 242.0 / 255
     static let darkQueryLift: CGFloat = 0.88
     static let darkRuleLift: CGFloat = 0.12
     /// Light placeholder, magnifier, and clear button: black at this opacity subtracted from
-    /// the glass (plus-darker), which matches Spotlight's −124 per channel on clean stems and
+    /// the glass (plus-darker), which matches the reference interface's −124 per channel on clean stems and
     /// keeps the wallpaper's hue.
     static let lightInkOpacity: CGFloat = 0.485
-    /// Light typed query: black at this opacity subtracted from the glass, Spotlight's
+    /// Light typed query: black at this opacity subtracted from the glass, the reference interface's
     /// fill − 179 per channel, the same hue-carrying ink as its result titles.
     static let lightQueryOpacity: CGFloat = 0.70
-    /// Light header rule: Spotlight's rule is 25 below the fill.
+    /// Light header rule: the reference interface's rule is 25 below the fill.
     static let lightRuleOpacity: CGFloat = 0.125
-    /// Spotlight's Dark result titles are pure white.
+    /// The reference interface's Dark result titles are pure white.
     static let darkResultTitleColor = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
 
-    /// Spotlight shows the selected result's icon at the field's trailing end, in place of
+    /// The reference interface shows the selected result's icon at the field's trailing end, in place of
     /// the clear button. Its body measured 26 to 26.4 points against the same artwork drawn
     /// in a 32-point icon at 25.6, so the icon is 32.5 points. It is centered 36 points
     /// from the panel's right edge: 16 points inside the clear button's trailing edge.
     static let searchResultIconSize: CGFloat = 32.5
     static let searchResultIconCenterInset: CGFloat = 16
-    /// Spotlight centers the trailing icon and the completion highlight 28 points below the
+    /// The reference interface centers the trailing icon and the completion highlight 28 points below the
     /// panel's top: half a point below the query's center, which rises a full point.
     static let searchResultAccessoryVerticalOffset: CGFloat = 0.5
-    /// Spotlight's completion highlight is the 32-point line box with 8-point corners. It
+    /// The reference interface's completion highlight is the 32-point line box with 8-point corners. It
     /// starts on the caret's pixel and ends this far after the completion's last advance.
     static let searchCompletionHighlightHeight: CGFloat = 32
     static let searchCompletionHighlightCornerRadius: CGFloat = 8
@@ -355,22 +354,22 @@ enum LauncherLiquidGlassMetrics {
     /// Light, so it keeps the wallpaper's hue.
     static let searchCompletionHighlightLift: CGFloat = 38.0 / 255
     /// Light completion letters subtract 128 per channel from the highlight beneath them,
-    /// against the typed query's 179. Spotlight's Dark completion saturates to white over
+    /// against the typed query's 179. The reference interface's Dark completion saturates to white over
     /// its measured glass, so Dark uses the placeholder's lift, uncapped.
     static let lightCompletionInkOpacity: CGFloat = 0.50
     static let darkCompletionInkLift: CGFloat = darkInkLift
 
-    /// Spotlight's category chips sit 10 points below the header rule and 11 above the first
+    /// The reference interface's category chips sit 10 points below the header rule and 11 above the first
     /// selection band: 39 points more than the results keep below the rule without them.
     static let categoryRowHeight: CGFloat = 39
     static let categoryChipTopInset: CGFloat = 10
     static let categoryChipHeight: CGFloat = 26
-    /// Spotlight's chip corners fit a circular arc of this radius; they are not capsules.
+    /// The reference interface's chip corners fit a circular arc of this radius; they are not capsules.
     static let categoryChipCornerRadius: CGFloat = 9
     /// The first chip starts on the header rule's leading edge.
     static let categoryChipLeadingInset: CGFloat = separatorHorizontalInset
     static let categoryChipSpacing: CGFloat = 8
-    /// Each side of the label's advance. Spotlight rounds the chip up to a Retina pixel.
+    /// Each side of the label's advance. The reference interface rounds the chip up to a Retina pixel.
     static let categoryChipHorizontalPadding: CGFloat = 8
     static let categoryChipFontSize: CGFloat = 15
     // Ordinary translucent ink stays readable when the native glass or scroll view
@@ -381,7 +380,7 @@ enum LauncherLiquidGlassMetrics {
     static let darkCategoryChipLabelOpacity: CGFloat = 0.82
     static let darkActiveCategoryChipFillOpacity: CGFloat = 0.22
 
-    /// Spotlight's Tab hint on the selected row: a phrase in Regular 10, then a keycap that
+    /// The reference interface's Tab hint on the selected row: a phrase in Regular 10, then a keycap that
     /// reads “tab” in Semibold 10.5. The keycap is the label's advance plus 5 points a side,
     /// rounded up to a Retina pixel (27.5 points), 18 points tall with 5-point circular
     /// corners, and starts 7.5 points after the phrase's advance.
@@ -398,11 +397,11 @@ enum LauncherLiquidGlassMetrics {
     static let tabHintTrailingInset: CGFloat = 20
     /// The phrase and the keycap's label share a baseline this far below the band's center.
     static let tabHintBaselineOffset: CGFloat = 4
-    /// Over Spotlight's Dark band the phrase measured a flat 66 per channel brighter and the
+    /// Over the reference interface's Dark band the phrase measured a flat 66 per channel brighter and the
     /// keycap 35; its label is white.
     static let darkTabHintTextLift: CGFloat = 66.0 / 255
     static let darkTabHintKeycapLift: CGFloat = 35.0 / 255
-    /// Spotlight's Light hint was not captured. Light mirrors Dark: the phrase takes the
+    /// The reference interface's Light hint was not captured. Light mirrors Dark: the phrase takes the
     /// −128 secondary ink of the completion and chips, and the keycap subtracts 35.
     static let lightTabHintTextOpacity: CGFloat = lightCompletionInkOpacity
     static let lightTabHintKeycapOpacity: CGFloat = 35.0 / 255
@@ -412,7 +411,7 @@ enum LauncherLiquidGlassMetrics {
 /// appearance. Dismissal is instant, and so is Minimal's appearance. Reduce Motion replaces
 /// all of it with the instant commit.
 ///
-/// The Liquid Glass values were measured from a 60 fps recording of Spotlight on macOS 27,
+/// The Liquid Glass values were measured from a 60 fps recording of the reference interface on macOS 27,
 /// by tracking the 1-pixel contact line outside its glass rim in every frame.
 enum LauncherMotionMetrics {
     /// Minimal settles a height change in 80 ms with an ease-out curve, quick enough that a
@@ -423,18 +422,18 @@ enum LauncherMotionMetrics {
     /// A shrink waits this long so a quick burst of keystrokes that briefly narrows the
     /// results does not collapse the panel and grow it again a moment later.
     static let minimalShrinkDelay: TimeInterval = 0.05
-    /// Spotlight's collapse began 50 ms after its field cleared; a growth began 33 ms after
+    /// The reference interface's collapse began 50 ms after its field cleared; a growth began 33 ms after
     /// a keystroke. Liquid Glass grows on the next main-loop turn, so a shrink waits 50 ms.
     static let liquidGlassShrinkDelay: TimeInterval = 0.05
 
-    /// Spotlight's expand and collapse fit one spring (least squares over both, 9.7-pixel
+    /// The reference interface's expand and collapse fit one spring (least squares over both, 9.7-pixel
     /// RMS on a 819-pixel travel): ζ 0.82, ω 22 rad/s. The bottom edge passes its target at
     /// 0.2 s, overshoots 1.1% of the travel at 0.25 s, and is still within half a point at
     /// 0.42 s. A collapse overshoots above the bar's rest height, so the bar squashes about
     /// 4.5 points and springs back; a growth runs about 4 points past its rows.
     static let liquidGlassHeightSpring = LauncherSpring(dampingRatio: 0.82, naturalFrequency: 22)
 
-    /// Spotlight's bar pops in with a horizontal wobble about its center. Its first frame is
+    /// The reference interface's bar pops in with a horizontal wobble about its center. Its first frame is
     /// 2.1% wider and already narrowing; it is 1.25% narrower 67 ms later, 0.14% wider at
     /// 0.2 s, and at rest by 0.3 s. Fit: ζ 0.6, ω 27.5 rad/s from that first frame (1.9-pixel
     /// RMS on a 1282-pixel width). The height stays put and the field is usable at once.
@@ -543,7 +542,7 @@ struct LauncherThemeDescriptor {
     /// shadow and contact line as a rectangle with square or stepped corners.
     var windowCornerMaskRadius: CGFloat? { cornerRadius }
 
-    /// Liquid Glass asks for Spotlight's deep window shadow where the system supports it.
+    /// Liquid Glass asks for the reference interface's deep window shadow where the system supports it.
     /// Minimal keeps the system's borderless shadow.
     var usesDeepWindowShadow: Bool { design == .liquidGlass && hasShadow }
 
@@ -570,7 +569,7 @@ struct LauncherThemeDescriptor {
         switch design {
         case .liquidGlass:
             // The magnifier's ink and blend. No catalog color or vibrancy setting reproduces
-            // Spotlight's placeholder over glass.
+            // The reference interface's placeholder over glass.
             return searchIconColor
         case .minimal:
             return .placeholderTextColor
@@ -652,7 +651,7 @@ struct LauncherThemeDescriptor {
     }
 
     /// Liquid Glass shows the selected result's icon and title completion in the search
-    /// field, as Spotlight does. Minimal keeps the plain field.
+    /// field, as the reference interface does. Minimal keeps the plain field.
     var showsSearchResultAccessories: Bool { design == .liquidGlass }
 
     /// The completion highlight and letters draw inside the blended search field, so these
@@ -768,8 +767,8 @@ struct LauncherThemeDescriptor {
     }
 
     /// Whether a selected row trades its title, subtitle, shortcut, and symbol colors for the
-    /// selected text colors. Liquid Glass's neutral band keeps the row's own colors, as
-    /// Spotlight's does; its Increase Contrast accent band does not.
+    /// selected text colors. Liquid Glass's neutral band keeps the row's own colors;
+    /// its Increase Contrast accent band does not.
     var selectionRecolorsContent: Bool {
         design == .minimal || environment.increasesContrast
     }
@@ -784,7 +783,7 @@ struct LauncherThemeDescriptor {
         design == .liquidGlass && isDark ? LauncherLiquidGlassMetrics.darkResultTitleColor : .labelColor
     }
 
-    /// Liquid Glass names an application by its bundle's file name, “Avec.app”, as Spotlight
+    /// Liquid Glass names an application by its bundle's file name, “Avec.app”, as the reference interface
     /// does, and the field's completion continues that name. Only the shown text changes:
     /// search, ranking, usage, and VoiceOver keep the entry's own title.
     var showsApplicationFileNames: Bool { design == .liquidGlass }
@@ -803,10 +802,10 @@ struct LauncherThemeDescriptor {
         return url.lastPathComponent
     }
 
-    /// Liquid Glass shows Spotlight's Tab hint on a selected row that Tab acts on.
+    /// Liquid Glass shows the reference interface's Tab hint on a selected row that Tab acts on.
     var showsTabHint: Bool { design == .liquidGlass }
 
-    /// The hint draws only on the selected band. The neutral band takes Spotlight's lifted
+    /// The hint draws only on the selected band. The neutral band takes the reference interface's lifted
     /// phrase and keycap; Increase Contrast's accent band takes its selected text color for
     /// the phrase and an inverted keycap, a solid plate with the accent as its label.
     var tabHintInk: LauncherTabHintInk {
@@ -987,7 +986,7 @@ final class LauncherThemeController {
                 width: LauncherLiquidGlassMetrics.width,
                 cornerRadius: LauncherLiquidGlassMetrics.cornerRadius,
                 searchHeight: LauncherLiquidGlassMetrics.searchHeight,
-                // Results keep Spotlight's 56-point pitch independently of the search capsule.
+                // Results keep the reference interface's 56-point pitch independently of the search capsule.
                 rowHeight: LauncherLiquidGlassMetrics.rowHeight,
                 searchFontSize: LauncherLiquidGlassMetrics.searchFontSize,
                 searchHorizontalInset: LauncherLiquidGlassMetrics.searchHorizontalInset,

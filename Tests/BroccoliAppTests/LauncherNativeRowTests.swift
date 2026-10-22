@@ -3,14 +3,14 @@ import BroccoliCore
 import XCTest
 @testable import BroccoliApp
 
-/// Liquid Glass rows replicate Spotlight's, measured against it on macOS 27: a neutral 56-point
+/// Liquid Glass rows replicate the reference interface's, measured against it on macOS 27: a neutral 56-point
 /// band inset 10 points from the panel's sides with 18-point circular corners, a 45-point icon
 /// column whose app-icon body starts 17.5 points in, titles from 71.5 points, and the header
 /// rule 56 points down and 20 points from each side. The live launcher and its Settings
 /// preview lay rows out identically.
 @MainActor
-final class LauncherSpotlightRowTests: XCTestCase {
-    func testLiquidGlassRowMetricsMatchSpotlight() {
+final class LauncherNativeRowTests: XCTestCase {
+    func testLiquidGlassRowMetricsMatchNative() {
         typealias Metrics = LauncherLiquidGlassMetrics
         XCTAssertEqual(Metrics.resultSelectionHorizontalInset, 10)
         XCTAssertEqual(Metrics.resultHorizontalInset, 4, "Plus NSTableView's 6-point full-width cell inset")
@@ -32,14 +32,14 @@ final class LauncherSpotlightRowTests: XCTestCase {
         XCTAssertEqual(Metrics.separatorTopInset, 56)
         XCTAssertEqual(Metrics.separatorHorizontalInset, 20)
         XCTAssertEqual(Metrics.separatorThickness, 1)
-        // Search keeps its capsule height while result rows keep Spotlight's measured pitch.
+        // Search keeps its capsule height while result rows keep the reference interface's measured pitch.
         let theme = LauncherThemeController().descriptor(for: .defaults(design: .liquidGlass))
         XCTAssertEqual(theme.searchHeight, 57)
         XCTAssertEqual(theme.rowHeight, 56)
         XCTAssertEqual(theme.resultSelectionVerticalInset * 2 + Metrics.resultSelectionHeight, theme.rowHeight)
     }
 
-    func testLiveLauncherAndPreviewShareSpotlightRowGeometry() throws {
+    func testLiveLauncherAndPreviewShareNativeRowGeometry() throws {
         _ = NSApplication.shared
         for mode in [LauncherAppearanceMode.light, .dark] {
             var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
@@ -58,13 +58,13 @@ final class LauncherSpotlightRowTests: XCTestCase {
                 categories: LauncherResultCategory.categories(in: results), active: nil))
             let live = try XCTUnwrap(controller.visibilityIsolationWindow.contentView)
             live.layoutSubtreeIfNeeded()
-            try assertSpotlightRows(in: live, theme: theme, "live \(mode)")
+            try assertNativeRows(in: live, theme: theme, "live \(mode)")
 
             let preview = LauncherPreviewContentView(
                 descriptor: theme, fixture: .standard,
                 iconProvider: LauncherPreviewIconProvider(), interactive: true)
             preview.prepareForCapture()
-            try assertSpotlightRows(in: preview, theme: theme, "preview \(mode)")
+            try assertNativeRows(in: preview, theme: theme, "preview \(mode)")
         }
     }
 
@@ -90,7 +90,7 @@ final class LauncherSpotlightRowTests: XCTestCase {
                 })
                 let unselectedTitle = try XCTUnwrap(title.textColor)
                 if dark {
-                    // Spotlight's Dark titles are pure white.
+                    // The reference interface's Dark titles are pure white.
                     let white = try XCTUnwrap(unselectedTitle.usingColorSpace(.sRGB))
                     XCTAssertEqual(white.redComponent, 1, label)
                     XCTAssertEqual(white.blueComponent, 1, label)
@@ -283,7 +283,7 @@ final class LauncherSpotlightRowTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func assertSpotlightRows(
+    private func assertNativeRows(
         in root: NSView,
         theme: LauncherThemeDescriptor,
         _ label: String,

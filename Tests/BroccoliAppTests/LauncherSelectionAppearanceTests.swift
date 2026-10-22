@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class LauncherSelectionAppearanceTests: XCTestCase {
-    func testLightLiquidGlassUsesSpotlightsNeutralBandAndKeepsForegrounds() throws {
+    func testLightLiquidGlassUsesNativeNeutralBandAndKeepsForegrounds() throws {
         _ = NSApplication.shared
         var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
         preferences.mode = .light
@@ -116,7 +116,7 @@ final class LauncherSelectionAppearanceTests: XCTestCase {
         XCTAssertTrue(contrasted.shortcut?.isEqual(NSColor.secondaryLabelColor) == true)
     }
 
-    func testDarkLiquidGlassUsesSpotlightsNeutralBand() throws {
+    func testDarkLiquidGlassUsesNativeNeutralBand() throws {
         _ = NSApplication.shared
         var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
         preferences.mode = .dark
