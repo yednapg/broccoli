@@ -169,6 +169,8 @@ enum LauncherLiquidGlassMetrics {
     static let figmaSeparatorAngleDegrees: CGFloat = 0
 
     static let width: CGFloat = 640
+    /// A zero-area anchor keeps min(path width, path height) constant through every resize.
+    static let fixedMaterialExtent: CGFloat = width
     static let searchHeight: CGFloat = 57
     /// Spotlight result icons repeat every 112 pixels in a 2× capture.
     static let rowHeight: CGFloat = 56

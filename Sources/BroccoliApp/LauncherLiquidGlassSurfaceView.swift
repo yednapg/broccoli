@@ -24,7 +24,31 @@ final class LauncherLiquidGlassSurfaceView: NSView {
     let glass = NSGlassEffectView()
     let contentHost = NSView()
     private var hostedContent: NSView?
-    init(frame frameRect: NSRect = .zero, interactive: Bool = false) {
+    private let stabilizesMaterial: Bool
+
+    private struct MaterialPathKey: Equatable {
+        let bounds: CGRect
+        let isDark: Bool
+    }
+    private var appliedMaterialPathKey: MaterialPathKey?
+
+    private static let nativePathSelector = NSSelectorFromString("_setPath:")
+    private typealias SetNativePath = @convention(c) (AnyObject, Selector, CGPath?) -> Void
+
+    /// PRIVATE: Spotlight fixes regular glass to its large profile. AppKit's default instead
+    /// thickens with the growing path extent on macOS 27. Hold a fixed sizing extent
+    /// without changing the visible contour. This stabilizes the native material; it is not
+    /// an AppKit API for Spotlight's private maximum recipe. Unverified releases keep defaults.
+    private static let setNativePath: SetNativePath? = {
+        guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27,
+              let method = class_getInstanceMethod(NSGlassEffectView.self, nativePathSelector),
+              let types = method_getTypeEncoding(method),
+              String(cString: types) == "v24@0:8r^{CGPath=}16" else { return nil }
+        return unsafeBitCast(method_getImplementation(method), to: SetNativePath.self)
+    }()
+
+    init(frame frameRect: NSRect = .zero, interactive: Bool = false, stabilizesMaterial: Bool = true) {
+        self.stabilizesMaterial = stabilizesMaterial
         super.init(frame: frameRect)
         // Keep this argument source-compatible with live and preview callers. The surface is
         // passive in both: it must never paint a local response lens around editable content.
@@ -89,6 +113,39 @@ final class LauncherLiquidGlassSurfaceView: NSView {
         if glass.cornerRadius != radius { glass.cornerRadius = radius }
         if contentHost.layer?.cornerRadius != radius { contentHost.layer?.cornerRadius = radius }
         if contentHost.layer?.cornerCurve != curve { contentHost.layer?.cornerCurve = curve }
+        updateNativeMaterialPath()
+    }
+
+    /// A closed, zero-length subpath changes the extent AppKit uses for its native material
+    /// without adding filled area. The rounded contour, glass frame, and content remain the
+    /// actual launcher size, so the native rim and controls follow the same visible edge.
+    static func nativeMaterialPath(in rect: CGRect) -> CGPath? {
+        guard rect.width.isFinite, rect.height.isFinite,
+              rect.minX.isFinite, rect.minY.isFinite,
+              rect.width > 0, rect.height > 0 else { return nil }
+        let radius = LauncherLiquidGlassMetrics.surfaceCornerRadius(forHeight: rect.height)
+        let style: RoundedCornerStyle = rect.height > Self.barHeight ? .continuous : .circular
+        let path = CGMutablePath()
+        path.addPath(RoundedRectangle(cornerRadius: radius, style: style).path(in: rect).cgPath)
+        let anchor = CGPoint(
+            x: rect.midX,
+            y: rect.minY - max(0, LauncherLiquidGlassMetrics.fixedMaterialExtent - rect.height)
+        )
+        path.move(to: anchor)
+        path.addLine(to: anchor)
+        path.closeSubpath()
+        return path
+    }
+
+    private func updateNativeMaterialPath() {
+        guard stabilizesMaterial, let setNativePath = Self.setNativePath else { return }
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let key = MaterialPathKey(bounds: glass.bounds, isDark: isDark)
+        guard key != appliedMaterialPathKey else { return }
+        appliedMaterialPathKey = key
+        // Light retains its existing native material; switching back clears our path once.
+        let path = isDark ? Self.nativeMaterialPath(in: glass.bounds) : nil
+        setNativePath(glass, Self.nativePathSelector, path)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -106,6 +163,7 @@ final class LauncherLiquidGlassSurfaceView: NSView {
         let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let tint = LauncherLiquidGlassMetrics.glassTint(isDark: isDark)
         if glass.tintColor != tint { glass.tintColor = tint }
+        updateNativeMaterialPath()
     }
 
     func setContentView(_ view: NSView) {

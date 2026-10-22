@@ -290,11 +290,15 @@ final class LauncherCoordinator {
     private var currencyRates: CurrencyRateSnapshot?
     private var lastCalculatorAnswer: Double?
     private var interpretationTask: Task<Void, Never>?
+    /// The main search's complete result set, before the category filter narrows it.
     private var displayedResults: [RankedResult] = []
     private var categoryFilter = LauncherCategoryFilter()
     private var queryGeneration = 0
+    /// Liquid Glass paints the accent band only after an arrow or a row click.
+    /// A new query or category list clears it, so the automatic first row stays neutral.
     private var userDirectedSelection = false
     private var selectionColorQuery: String?
+    /// An arrow during an in-flight query must not leave that query's first row accented.
     private var resetAccentWhenResultsArrive = false
     private var searchCancellationToken: SearchCancellationToken?
     private var snapshotBuildGeneration = 0
@@ -1032,6 +1036,7 @@ final class LauncherCoordinator {
         }
     }
 
+    /// Escape widens a filtered search first; the next Escape backs out as before.
     private func escape() {
         if modeController.mode == .main, categoryFilter.clear() {
             clearUserDirectedSelection()
@@ -1053,12 +1058,15 @@ final class LauncherCoordinator {
         presentMainResults(query: panel.query, preservingSelection: false)
     }
 
+    /// Drops the accent band. The next paint of the selected row uses the neutral color.
     private func clearUserDirectedSelection() {
         guard userDirectedSelection else { return }
         userDirectedSelection = false
         panel.refreshSelectionBandColor()
     }
 
+    /// The results of a changed query are a new automatic selection, even if an arrow
+    /// landed while this search was still running. Later updates of that same query are not.
     private func clearAccentForArrivingResults(_ results: [RankedResult]) {
         guard resetAccentWhenResultsArrive else { return }
         clearUserDirectedSelection()
@@ -1067,6 +1075,10 @@ final class LauncherCoordinator {
         }
     }
 
+    /// Shows the main search's results through the category filter. A typed Liquid Glass
+    /// query shows the five fixed chips, and a chip with no rows keeps the filter over an
+    /// empty list. Clearing the query, or leaving the main search, drops the filter. It is
+    /// never persisted. A changed filter starts the selection on the first visible row.
     private func presentMainResults(query: String, preservingSelection: Bool) {
         let narrows = panel.showsCategoryChips
             && modeController.mode == .main
@@ -1176,8 +1188,9 @@ final class LauncherCoordinator {
                 iconKey: "status:clipboard-unavailable",
                 target: .none
             )
-            clearAccentForArrivingResults([RankedResult(entry: entry, score: 0)])
-            panel.apply([RankedResult(entry: entry, score: 0)])
+            let unavailable = [RankedResult(entry: entry, score: 0)]
+            clearAccentForArrivingResults(unavailable)
+            panel.apply(unavailable)
             return
         }
         let count = LauncherSearchLimits.resultSetCap
@@ -1196,8 +1209,9 @@ final class LauncherCoordinator {
                 iconKey: "status:clipboard-empty",
                 target: .none
             )
-            clearAccentForArrivingResults([RankedResult(entry: entry, score: 0)])
-            panel.apply([RankedResult(entry: entry, score: 0)])
+            let status = [RankedResult(entry: entry, score: 0)]
+            clearAccentForArrivingResults(status)
+            panel.apply(status)
         } else {
             clearAccentForArrivingResults(results)
             panel.apply(results)
