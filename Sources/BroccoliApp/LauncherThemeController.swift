@@ -413,31 +413,42 @@ enum LauncherLiquidGlassMetrics {
 /// The Liquid Glass values were measured from a 60 fps recording of Spotlight on macOS 27,
 /// by tracking the 1-pixel contact line outside its glass rim in every frame.
 enum LauncherMotionMetrics {
-    static let liquidGlassExpansionAnimationDuration: TimeInterval = 0.18
+    /// Minimal settles a height change in 80 ms with an ease-out curve, quick enough that a
+    /// changing result count does not linger.
     static let minimalExpansionAnimationDuration: TimeInterval = 0.08
+    static let minimalExpansionAnimationCurve: NSAnimation.Curve = .easeOut
+
     /// A shrink waits this long so a quick burst of keystrokes that briefly narrows the
     /// results does not collapse the panel and grow it again a moment later.
-    static let liquidGlassShrinkDelay: TimeInterval = 0.1
     static let minimalShrinkDelay: TimeInterval = 0.05
+    /// Spotlight's collapse began 50 ms after its field cleared; a growth began 33 ms after
+    /// a keystroke. Liquid Glass grows on the next main-loop turn, so a shrink waits 50 ms.
+    static let liquidGlassShrinkDelay: TimeInterval = 0.05
 
-    static func expansionAnimationDuration(for design: LauncherDesign) -> TimeInterval {
-        switch design {
-        case .liquidGlass: liquidGlassExpansionAnimationDuration
-        case .minimal: minimalExpansionAnimationDuration
-        }
-    }
+    /// Spotlight's expand and collapse fit one spring (least squares over both, 9.7-pixel
+    /// RMS on a 819-pixel travel): ζ 0.82, ω 22 rad/s. The bottom edge passes its target at
+    /// 0.2 s, overshoots 1.1% of the travel at 0.25 s, and is still within half a point at
+    /// 0.42 s. A collapse overshoots above the bar's rest height, so the bar squashes about
+    /// 4.5 points and springs back; a growth runs about 4 points past its rows.
+    static let liquidGlassHeightSpring = LauncherSpring(dampingRatio: 0.82, naturalFrequency: 22)
+
+    /// Spotlight's bar pops in with a horizontal wobble about its center. Its first frame is
+    /// 2.1% wider and already narrowing; it is 1.25% narrower 67 ms later, 0.14% wider at
+    /// 0.2 s, and at rest by 0.3 s. Fit: ζ 0.6, ω 27.5 rad/s from that first frame (1.9-pixel
+    /// RMS on a 1282-pixel width). The height stays put and the field is usable at once.
+    static let liquidGlassAppearSpring = LauncherSpring(dampingRatio: 0.6, naturalFrequency: 27.5)
+    /// Horizontal scale of the first appearing frame, and its rate of change per second.
+    static let liquidGlassAppearInitialScale: Double = 1.0214
+    static let liquidGlassAppearInitialVelocity: Double = -1.37
+
+    /// AppKit rounds a window's frame out to whole points, so a spring is at rest once it can
+    /// no longer move an edge by half a point.
+    static let springRestTolerance: CGFloat = 0.5
 
     static func shrinkDelay(for design: LauncherDesign) -> TimeInterval {
         switch design {
         case .liquidGlass: liquidGlassShrinkDelay
         case .minimal: minimalShrinkDelay
-        }
-    }
-
-    static func animationCurve(for design: LauncherDesign) -> NSAnimation.Curve {
-        switch design {
-        case .liquidGlass: .easeInOut
-        case .minimal: .easeOut
         }
     }
 }
