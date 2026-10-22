@@ -29,7 +29,7 @@ final class LauncherGlassIslandTests: XCTestCase {
                 surface.frame.size.height = height
                 surface.layoutSubtreeIfNeeded()
                 XCTAssertTrue(surface.glass === glass, "At \(height) pt the drawn glass keeps its identity")
-                surface.assertSpotlightGlass(dark: dark, "At \(height) pt")
+                surface.assertNativeGlass(dark: dark, "At \(height) pt")
                 XCTAssertNil(surface.glass.contentView)
                 XCTAssertTrue(surface.contentHost === contentHost)
                 XCTAssertTrue(contentHost.superview === surface)
@@ -173,7 +173,7 @@ final class LauncherGlassIslandTests: XCTestCase {
             preferences.mode = mode
             controller.applyAppearance(preferences, force: true)
             root.layoutSubtreeIfNeeded()
-            surface.assertSpotlightGlass(dark: mode == .dark)
+            surface.assertNativeGlass(dark: mode == .dark)
             XCTAssertTrue(surface.glass === glass)
             XCTAssertTrue(surface.contentHost === host)
             XCTAssertTrue(host.superview === surface)
@@ -330,7 +330,7 @@ final class LauncherGlassIslandTests: XCTestCase {
                 XCTAssertNil(surface.glass.contentView)
                 XCTAssertTrue(surface.contentHost === content)
                 XCTAssertTrue(content.superview === surface)
-                surface.assertSpotlightGlass(dark: dark)
+                surface.assertNativeGlass(dark: dark)
                 let path = getNativePath(surface.glass, selector)
                 if dark {
                     XCTAssertEqual(try XCTUnwrap(path).boundingBox.height,

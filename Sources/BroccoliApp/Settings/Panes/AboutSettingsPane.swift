@@ -19,21 +19,21 @@ struct AboutSettingsPane: View {
                 }
             }
             .padding(.horizontal, 20)
-            SpotlightSettingsCard("Information") {
-                SpotlightSettingsRow(title: "Privacy") {
+            NativeSettingsCard("Information") {
+                NativeSettingsRow(title: "Privacy") {
                     SettingsStatusAccessory(title: "Local Only", color: .green, showsIndicator: true)
                 }
             }
-            SpotlightSettingsCard("Support") {
+            NativeSettingsCard("Support") {
                 Link(destination: AboutSettingsLinks.github) {
-                    SpotlightSettingsRow(title: "GitHub", subtitle: "Downloads and release notes on GitHub") {
+                    NativeSettingsRow(title: "GitHub", subtitle: "Downloads and release notes on GitHub") {
                         Image(systemName: "arrow.up.forward.square")
                             .foregroundStyle(.secondary)
                     }
                 }
                 .buttonStyle(.plain)
                 Button(action: onExportDiagnostics) {
-                    SpotlightSettingsRow(symbol: "square.and.arrow.up", title: "Export Diagnostics", subtitle: "Create a sanitized local report") {
+                    NativeSettingsRow(symbol: "square.and.arrow.up", title: "Export Diagnostics", subtitle: "Create a sanitized local report") {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.tertiary)

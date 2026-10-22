@@ -42,7 +42,7 @@ enum LauncherInlineSuggestionManager {
     }
 }
 
-/// Spotlight's search field speaks for the selected result: its icon replaces the clear
+/// The reference interface's search field speaks for the selected result: its icon replaces the clear
 /// button, and the rest of its title follows the typed query. Both are presentation only.
 /// The query, ranking, learned usage, and execution never see them.
 enum LauncherSearchFieldAccessoryPolicy {

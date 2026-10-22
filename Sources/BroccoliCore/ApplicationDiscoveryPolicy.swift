@@ -38,7 +38,7 @@ public enum ApplicationDiscoveryPolicy {
             return packageType == "FNDR" && bundleIdentifier == "com.apple.finder"
         }
         // Passwords.app is a user-facing system app whose package type is XPC!,
-        // not APPL. Spotlight still indexes it as an application bundle.
+        // not APPL. The system index still includes it as an application bundle.
         return packageType == "APPL" || packageType == "XPC!"
     }
 

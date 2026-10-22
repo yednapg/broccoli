@@ -22,8 +22,8 @@ struct FilesSettingsPane: View {
 
     private var files: some View {
         Group {
-            SpotlightSettingsCard("File Search") {
-                SpotlightSettingsRow(symbol: "magnifyingglass", title: "Enable File Search", subtitle: "Search filenames and paths only") {
+            NativeSettingsCard("File Search") {
+                NativeSettingsRow(symbol: "magnifyingglass", title: "Enable File Search", subtitle: "Search filenames and paths only") {
                     Toggle("", isOn: Binding(
                         get: { preferences.fileSearch.enabled },
                         set: { var value = preferences.fileSearch; value.enabled = $0; preferences.fileSearch = value }
@@ -31,19 +31,19 @@ struct FilesSettingsPane: View {
                     .labelsHidden()
                     .settingsToggleAccessibility("Enable File Search", isOn: preferences.fileSearch.enabled)
                 }
-                SpotlightSettingsRow(symbol: "textformat", title: "Search Prefixes", subtitle: "Type a prefix followed by a space") {
+                NativeSettingsRow(symbol: "textformat", title: "Search Prefixes", subtitle: "Type a prefix followed by a space") {
                     HStack(spacing: 6) {
                         Text("f").modifier(SettingsTokenStyle())
                         Text("find").modifier(SettingsTokenStyle())
                     }
                 }
                 .disabled(!preferences.fileSearch.enabled)
-                SpotlightSettingsRow(symbol: "circle.dashed", title: "Spotlight Status", subtitle: "Availability is checked when a file query starts") {
+                NativeSettingsRow(symbol: "circle.dashed", title: "Search Index Status", subtitle: "Availability is checked when a file query starts") {
                     SettingsStatusAccessory(title: "On Demand", color: .secondary, showsIndicator: true)
                 }
             }
-            SpotlightSettingsCard("Search Locations") {
-                SpotlightSettingsRow(symbol: "folder", title: "Search", subtitle: "Limit file search to the folders you choose") {
+            NativeSettingsCard("Search Locations") {
+                NativeSettingsRow(symbol: "folder", title: "Search", subtitle: "Limit file search to the folders you choose") {
                     Picker("Search Locations", selection: Binding(
                         get: { preferences.fileSearch.scope },
                         set: { scope in
@@ -58,16 +58,16 @@ struct FilesSettingsPane: View {
                     .accessibilityLabel("Search Locations")
                 }
                 if preferences.fileSearch.scope == .allLocations {
-                    SpotlightSettingsRow(symbol: "house", title: "Home and Mounted Volumes", subtitle: "Protected folders need your permission before their files can appear") {
+                    NativeSettingsRow(symbol: "house", title: "Home and Mounted Volumes", subtitle: "Protected folders need your permission before their files can appear") {
                         SettingsStatusAccessory(title: "Included")
                     }
                 } else if preferences.fileSearch.folders.isEmpty {
-                    SpotlightSettingsRow(title: "No Folders Selected", subtitle: "Add a folder to start searching. Other locations will not be searched.") {
+                    NativeSettingsRow(title: "No Folders Selected", subtitle: "Add a folder to start searching. Other locations will not be searched.") {
                         EmptyView()
                     }
                 }
                 ForEach(preferences.fileSearch.folders) { folder in
-                    SpotlightSettingsRow(symbol: "folder", title: URL(fileURLWithPath: folder.path).lastPathComponent, subtitle: folder.path) {
+                    NativeSettingsRow(symbol: "folder", title: URL(fileURLWithPath: folder.path).lastPathComponent, subtitle: folder.path) {
                         HStack {
                             if let issue = folderIssues[folder.path] {
                                 Button(issue.reason == .accessRequired ? "Allow Access…" : "Locate…") {
@@ -84,7 +84,7 @@ struct FilesSettingsPane: View {
                         }
                     }
                 }
-                SpotlightSettingsRow(title: "Search Folders", subtitle: "Choosing a folder also allows Broccoli to search inside it") {
+                NativeSettingsRow(title: "Search Folders", subtitle: "Choosing a folder also allows Broccoli to search inside it") {
                     Button("Add Folder…") { addFolders() }
                 }
                 SettingsNavigationRow(
@@ -96,13 +96,13 @@ struct FilesSettingsPane: View {
                 }
             }
             .disabled(!preferences.fileSearch.enabled)
-            SpotlightSettingsCard("Keyboard") {
-                SpotlightSettingsRow(title: "Return") { SettingsStatusAccessory(title: "Open Item") }
-                SpotlightSettingsRow(title: "Command–Return") { SettingsStatusAccessory(title: "Reveal in Finder") }
+            NativeSettingsCard("Keyboard") {
+                NativeSettingsRow(title: "Return") { SettingsStatusAccessory(title: "Open Item") }
+                NativeSettingsRow(title: "Command–Return") { SettingsStatusAccessory(title: "Reveal in Finder") }
             }
             SettingsFootnote(
                 symbol: "checkmark.shield",
-                text: "File queries and opened result paths are never stored. Your chosen search folders are saved on this Mac. Search uses Spotlight’s index; excluded and inaccessible locations stay excluded."
+                text: "File queries and opened result paths are never stored. Your chosen search folders are saved on this Mac. Search uses the system search index; excluded and inaccessible locations stay excluded."
             )
         }
     }
@@ -131,12 +131,12 @@ struct FilesSettingsPane: View {
             SettingsDestinationIntro(
                 "These privacy and reliability exclusions always apply to file search."
             )
-            SpotlightSettingsCard("Always Excluded") {
-                SpotlightSettingsRow(symbol: "folder.badge.minus", title: "Hidden Items", subtitle: "Names beginning with a period are excluded")
-                SpotlightSettingsRow(symbol: "books.vertical", title: "Library", subtitle: "Your ~/Library folder is excluded")
-                SpotlightSettingsRow(symbol: "app", title: "Application Bundles", subtitle: "Contents inside .app bundles are excluded")
-                SpotlightSettingsRow(symbol: "internaldrive", title: "System Locations", subtitle: "System, Library, private, usr, bin, and sbin are excluded")
-                SpotlightSettingsRow(symbol: "lock", title: "Inaccessible Paths", subtitle: "Locations macOS does not permit are skipped")
+            NativeSettingsCard("Always Excluded") {
+                NativeSettingsRow(symbol: "folder.badge.minus", title: "Hidden Items", subtitle: "Names beginning with a period are excluded")
+                NativeSettingsRow(symbol: "books.vertical", title: "Library", subtitle: "Your ~/Library folder is excluded")
+                NativeSettingsRow(symbol: "app", title: "Application Bundles", subtitle: "Contents inside .app bundles are excluded")
+                NativeSettingsRow(symbol: "internaldrive", title: "System Locations", subtitle: "System, Library, private, usr, bin, and sbin are excluded")
+                NativeSettingsRow(symbol: "lock", title: "Inaccessible Paths", subtitle: "Locations macOS does not permit are skipped")
             }
             SettingsFootnote(
                 symbol: "checkmark.shield",

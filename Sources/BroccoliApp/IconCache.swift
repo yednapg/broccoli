@@ -212,7 +212,7 @@ final class IconCache {
         return badge === pendingNativeIcon ? nil : badge
     }
 
-    /// The artwork for a result at the search field's trailing end. Spotlight shows a
+    /// The artwork for a result at the search field's trailing end. The reference interface shows a
     /// Settings pane there as the System Settings application, not the pane's own artwork.
     /// Returns `nil` while that artwork is pending, so the field never shows an empty slot.
     func searchFieldIcon(for entry: SearchEntry, context: IconRenderContext? = nil) -> NSImage? {

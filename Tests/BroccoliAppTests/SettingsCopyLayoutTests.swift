@@ -39,7 +39,7 @@ final class SettingsCopyLayoutTests: XCTestCase {
             "Checking the current shortcut"
         )
 
-        let failure = "Command-Space is already used by Spotlight."
+        let failure = "Command-Space is already used by System Search."
         XCTAssertEqual(GeneralShortcutPresentation.rowSubtitle(status: failure), failure)
         XCTAssertTrue(GeneralShortcutPresentation.showsTroubleshooting(status: failure))
         XCTAssertEqual(

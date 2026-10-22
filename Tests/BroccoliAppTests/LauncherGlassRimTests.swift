@@ -29,7 +29,7 @@ final class LauncherGlassRimTests: XCTestCase {
                 XCTAssertEqual(view.layer?.shadowOpacity ?? 0, 0)
             }
             XCTAssertEqual(surface.contentHost.layer?.cornerCurve, height > 57 ? .continuous : .circular)
-            surface.assertSpotlightGlass(dark: appearance == .darkAqua)
+            surface.assertNativeGlass(dark: appearance == .darkAqua)
         }
     }
 }

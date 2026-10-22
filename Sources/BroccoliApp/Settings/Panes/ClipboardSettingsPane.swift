@@ -45,8 +45,8 @@ struct ClipboardSettingsPane: View {
                 )
             }
 
-            SpotlightSettingsCard("History") {
-                SpotlightSettingsRow(symbol: "clipboard", title: "Clipboard History", subtitle: "Store encrypted clipboard items on this Mac") {
+            NativeSettingsCard("History") {
+                NativeSettingsRow(symbol: "clipboard", title: "Clipboard History", subtitle: "Store encrypted clipboard items on this Mac") {
                     Toggle("", isOn: Binding(get: { preferences.clipboard.enabled }, set: { enabled in
                         var value = preferences.clipboard
                         value.enabled = enabled
@@ -56,21 +56,21 @@ struct ClipboardSettingsPane: View {
                     .labelsHidden()
                     .settingsToggleAccessibility("Enable Clipboard History", isOn: preferences.clipboard.enabled)
                 }
-                SpotlightSettingsRow(title: "Retention") {
+                NativeSettingsRow(title: "Retention") {
                     Picker("Retention", selection: clipboardBinding(\.retentionDays)) {
                         Text("1 Day").tag(1); Text("7 Days").tag(7); Text("30 Days").tag(30)
                     }
                     .labelsHidden().frame(width: 100)
                 }
                 .disabled(!preferences.clipboard.enabled)
-                SpotlightSettingsRow(title: "Maximum Items") {
+                NativeSettingsRow(title: "Maximum Items") {
                     Picker("Maximum Items", selection: clipboardBinding(\.maximumItems)) {
                         Text("100").tag(100); Text("500").tag(500); Text("1,000").tag(1000)
                     }
                     .labelsHidden().frame(width: 100)
                 }
                 .disabled(!preferences.clipboard.enabled)
-                SpotlightSettingsRow(title: "Per-Item Limit", subtitle: "Maximum stored size for one clipboard item") {
+                NativeSettingsRow(title: "Per-Item Limit", subtitle: "Maximum stored size for one clipboard item") {
                     SettingsStatusAccessory(title: "10 MB")
                 }
                 .disabled(!preferences.clipboard.enabled)
@@ -78,8 +78,8 @@ struct ClipboardSettingsPane: View {
 
             if preferences.clipboard.enabled,
                clipboardAccess.state == .requiresAuthorization || clipboardAccess.state == .unavailable || clipboardAccess.state == .unlocking {
-                SpotlightSettingsCard {
-                    SpotlightSettingsRow(
+                NativeSettingsCard {
+                    NativeSettingsRow(
                         symbol: "lock.fill",
                         title: clipboardAccess.state == .unavailable ? "Clipboard History Is Unavailable" : "Unlock Clipboard History",
                         subtitle: clipboardAccess.state == .unavailable
@@ -92,23 +92,23 @@ struct ClipboardSettingsPane: View {
                 }
             }
 
-            SpotlightSettingsCard("Content Types") {
-                SpotlightSettingsRow(title: "Plain & Rich Text") {
+            NativeSettingsCard("Content Types") {
+                NativeSettingsRow(title: "Plain & Rich Text") {
                     Toggle("", isOn: clipboardBinding(\.capturesText))
                         .labelsHidden()
                         .settingsToggleAccessibility("Capture Plain and Rich Text", isOn: preferences.clipboard.capturesText)
                 }
-                SpotlightSettingsRow(title: "Links") {
+                NativeSettingsRow(title: "Links") {
                     Toggle("", isOn: clipboardBinding(\.capturesURLs))
                         .labelsHidden()
                         .settingsToggleAccessibility("Capture Links", isOn: preferences.clipboard.capturesURLs)
                 }
-                SpotlightSettingsRow(title: "Files") {
+                NativeSettingsRow(title: "Files") {
                     Toggle("", isOn: clipboardBinding(\.capturesFiles))
                         .labelsHidden()
                         .settingsToggleAccessibility("Capture Files", isOn: preferences.clipboard.capturesFiles)
                 }
-                SpotlightSettingsRow(title: "Images") {
+                NativeSettingsRow(title: "Images") {
                     Toggle("", isOn: clipboardBinding(\.capturesImages))
                         .labelsHidden()
                         .settingsToggleAccessibility("Capture Images", isOn: preferences.clipboard.capturesImages)
@@ -116,9 +116,9 @@ struct ClipboardSettingsPane: View {
             }
             .disabled(!preferences.clipboard.enabled)
 
-            SpotlightSettingsCard("Privacy") {
+            NativeSettingsCard("Privacy") {
                 Button { onNavigate(.ignoredApplications) } label: {
-                    SpotlightSettingsRow(symbol: "app.badge", title: "Ignored Applications", subtitle: "Password managers and apps you choose") {
+                    NativeSettingsRow(symbol: "app.badge", title: "Ignored Applications", subtitle: "Password managers and apps you choose") {
                         HStack(spacing: 6) {
                             Text(ignoredApplicationsCountText)
                             Image(systemName: "chevron.right")
@@ -126,11 +126,11 @@ struct ClipboardSettingsPane: View {
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }.buttonStyle(.plain)
-                SpotlightSettingsRow(symbol: "eye.slash", title: "Concealed Content", subtitle: "Transient and sensitive pasteboard data") {
+                NativeSettingsRow(symbol: "eye.slash", title: "Concealed Content", subtitle: "Transient and sensitive pasteboard data") {
                     SettingsStatusAccessory(title: "Always Ignored", color: .green, showsIndicator: true)
                 }
                 Button(role: .destructive) { confirmClearClipboard = true } label: {
-                    SpotlightSettingsRow(
+                    NativeSettingsRow(
                         symbol: "trash",
                         title: "Clear Clipboard History…",
                         subtitle: "Permanently remove encrypted clipboard items"
@@ -161,7 +161,7 @@ struct ClipboardSettingsPane: View {
             SettingsDestinationIntro(
                 "Clipboard History skips content copied from applications in this list."
             )
-            SpotlightSettingsCard("Applications") {
+            NativeSettingsCard("Applications") {
                 if ignoredAppsDraft.isEmpty {
                     ContentUnavailableView(
                         "No Ignored Applications",
@@ -184,7 +184,7 @@ struct ClipboardSettingsPane: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
             }
-            SpotlightSettingsCard {
+            NativeSettingsCard {
                 Button(action: presentIgnoredApplicationPicker) {
                     HStack(spacing: 10) {
                         Image(systemName: "plus")
@@ -200,8 +200,8 @@ struct ClipboardSettingsPane: View {
                 .accessibilityLabel("Add Ignored Application")
                 .accessibilityHint("Opens a file chooser restricted to Mac applications.")
             }
-            SpotlightSettingsCard("Built-In Protection") {
-                SpotlightSettingsRow(
+            NativeSettingsCard("Built-In Protection") {
+                NativeSettingsRow(
                     symbol: "lock.shield",
                     title: "Known Password Managers",
                     subtitle: "Built-in password-manager identifiers and concealed content are always ignored"

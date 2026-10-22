@@ -10,7 +10,7 @@ struct SettingsDetailView: View {
     let onNavigate: (SettingsDestination) -> Void
 
     var body: some View {
-        SpotlightSettingsPane(
+        NativeSettingsPane(
             title: destination.title
         ) {
             pageContent

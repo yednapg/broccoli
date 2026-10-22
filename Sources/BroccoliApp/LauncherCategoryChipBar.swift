@@ -31,7 +31,7 @@ enum LauncherCategoryChipLayout {
 
 /// The Liquid Glass row of result-category chips between the header rule and the results.
 /// It spans the panel's full width and scrolls sideways, so a row longer than the panel is
-/// clipped by the glass edge, as Spotlight's is. The live launcher and the Settings preview
+/// clipped by the glass edge, as the reference interface's is. The live launcher and the Settings preview
 /// both use it; only the live launcher makes the chips clickable.
 @MainActor
 final class LauncherCategoryChipBar: NSView {
@@ -235,7 +235,7 @@ final class LauncherCategoryChipButton: NSButton {
     }
 }
 
-/// Draws a chip's title with its cap height centered in the chip, which is where Spotlight's
+/// Draws a chip's title with its cap height centered in the chip, which is where the reference interface's
 /// letters sit; centering the line box puts them half a point low. Drawing the line directly
 /// avoids a text field's own insets moving it off that baseline.
 private final class LauncherCategoryChipLabelView: NSView {

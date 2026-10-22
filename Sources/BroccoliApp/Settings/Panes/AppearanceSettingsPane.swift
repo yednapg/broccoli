@@ -17,9 +17,9 @@ struct AppearanceSettingsPane: View {
 
     private var appearance: some View {
         Group {
-            SpotlightSettingsCard("Appearance") {
+            NativeSettingsCard("Appearance") {
                 LauncherDesignChooserRow(selection: appearanceBinding(\.design))
-                SpotlightSettingsRow(title: "Color Mode") {
+                NativeSettingsRow(title: "Color Mode") {
                     Picker("Color Mode", selection: appearanceBinding(\.mode)) {
                         ForEach(LauncherAppearanceMode.allCases) { Text($0.title).tag($0) }
                     }
@@ -27,7 +27,7 @@ struct AppearanceSettingsPane: View {
                     .pickerStyle(.segmented)
                     .frame(width: 230)
                 }
-                SpotlightSettingsRow(
+                NativeSettingsRow(
                     title: "Visible Results",
                     subtitle: "Rows shown before the list scrolls"
                 ) {
@@ -39,7 +39,7 @@ struct AppearanceSettingsPane: View {
                         .accessibilityLabel("Visible Results")
                         .accessibilityValue("\(preferences.appearance.visibleResultCount)")
                 }
-                SpotlightSettingsRow(title: "Display") {
+                NativeSettingsRow(title: "Display") {
                     Picker("Display", selection: appearanceBinding(\.screen)) {
                         ForEach(LauncherScreenPreference.allCases) { Text($0.title).tag($0) }
                     }
@@ -47,8 +47,8 @@ struct AppearanceSettingsPane: View {
                     .frame(width: 190)
                 }
             }
-            SpotlightSettingsCard("Result Details") {
-                SpotlightSettingsRow(title: "Show Subtitles") {
+            NativeSettingsCard("Result Details") {
+                NativeSettingsRow(title: "Show Subtitles") {
                     Toggle("", isOn: appearanceBinding(\.showsSubtitles))
                         .labelsHidden()
                         .settingsToggleAccessibility(
@@ -56,7 +56,7 @@ struct AppearanceSettingsPane: View {
                             isOn: preferences.appearance.showsSubtitles
                         )
                 }
-                SpotlightSettingsRow(title: "Show Keyboard Shortcuts") {
+                NativeSettingsRow(title: "Show Keyboard Shortcuts") {
                     Toggle("", isOn: appearanceBinding(\.showsShortcuts))
                         .labelsHidden()
                         .settingsToggleAccessibility(
@@ -65,7 +65,7 @@ struct AppearanceSettingsPane: View {
                         )
                 }
             }
-            SpotlightSettingsCard {
+            NativeSettingsCard {
                 SettingsNavigationRow(
                     symbol: "rectangle.on.rectangle",
                     title: "Preview Launcher",
@@ -82,7 +82,7 @@ struct AppearanceSettingsPane: View {
             SettingsDestinationIntro(
                 "Try the production launcher surface with safe, deterministic fixture results."
             )
-            SpotlightSettingsCard("Interactive Fixture") {
+            NativeSettingsCard("Interactive Fixture") {
                 VStack(alignment: .leading, spacing: 10) {
                     LauncherInteractivePreview(
                         preferences: preferences.appearance,
@@ -95,14 +95,14 @@ struct AppearanceSettingsPane: View {
                 }
                 .padding(.vertical, 12)
             }
-            SpotlightSettingsCard("Preview Settings") {
-                SpotlightSettingsRow(symbol: "paintbrush", title: "Launcher Design") {
+            NativeSettingsCard("Preview Settings") {
+                NativeSettingsRow(symbol: "paintbrush", title: "Launcher Design") {
                     SettingsStatusAccessory(title: preferences.appearance.design.title)
                 }
-                SpotlightSettingsRow(symbol: "circle.lefthalf.filled", title: "Color Mode") {
+                NativeSettingsRow(symbol: "circle.lefthalf.filled", title: "Color Mode") {
                     SettingsStatusAccessory(title: preferences.appearance.mode.title)
                 }
-                SpotlightSettingsRow(symbol: "shield", title: "Safe Preview", subtitle: "Cannot execute actions or update learned usage") {
+                NativeSettingsRow(symbol: "shield", title: "Safe Preview", subtitle: "Cannot execute actions or update learned usage") {
                     SettingsStatusAccessory(title: "Read Only", color: .green, showsIndicator: true)
                 }
             }

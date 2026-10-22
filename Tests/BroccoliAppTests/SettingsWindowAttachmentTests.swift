@@ -13,7 +13,7 @@ final class SettingsWindowAttachmentTests: XCTestCase {
         )
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.managed, .fullScreenNone]
-        let view = SpotlightSettingsNativeWindowChromeView()
+        let view = NativeSettingsNativeWindowChromeView()
         var behaviorAtAttachment: [NSWindow.CollectionBehavior] = []
         view.onWindowAttached = { behaviorAtAttachment.append($0.collectionBehavior) }
 
@@ -41,7 +41,7 @@ final class SettingsWindowAttachmentTests: XCTestCase {
             defer: true
         )
         window.isReleasedWhenClosed = false
-        let view = SpotlightSettingsNativeWindowChromeView()
+        let view = NativeSettingsNativeWindowChromeView()
         var reported: [NSWindow] = []
         view.onWindowAttached = { reported.append($0) }
 

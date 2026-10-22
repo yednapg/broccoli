@@ -126,8 +126,8 @@ enum FileSearchPresentation {
         case .unavailable:
             return [RankedResult(entry: SearchEntry(
                 id: "file:unavailable", kind: .file, title: "File search is unavailable",
-                subtitle: "Check Spotlight privacy and indexing settings", iconKey: "file:unavailable",
-                target: .setting(route: "x-apple.systempreferences:com.apple.Spotlight-Settings.extension")
+                subtitle: "Open System Settings to check file indexing and search privacy.", iconKey: "file:unavailable",
+                target: .setting(route: nil)
             ), score: 0)]
         }
         let matches = items.prefix(max(0, limit - recovery.count)).enumerated().map {

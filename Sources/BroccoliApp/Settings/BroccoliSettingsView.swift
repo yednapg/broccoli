@@ -57,7 +57,7 @@ private struct BroccoliSettingsNativeSearchSplitView: View {
             )
         }
         .navigationSplitViewStyle(.balanced)
-        .background(SpotlightSettingsNativeWindowConfigurator(
+        .background(NativeSettingsNativeWindowConfigurator(
             onWindowAttached: context.onWindowAttached
         ))
         .frame(

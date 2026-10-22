@@ -56,7 +56,7 @@ final class ApplicationCatalogService: NSObject {
             let cached = await store.load()
             guard !Task.isCancelled, let self else { return }
             // The cache is the cold-start path. Publish it before beginning filesystem or
-            // Spotlight discovery so a returning installation is searchable immediately.
+            // system search discovery so a returning installation is searchable immediately.
             self.applyCachedApplications(cached)
             self.scanStandardLocations()
             self.startMetadataQuery()
@@ -65,7 +65,7 @@ final class ApplicationCatalogService: NSObject {
     }
 
     /// A manual refresh deliberately rescans the standard application folders. The live
-    /// metadata query remains running; stopping it would cause a second full Spotlight gather.
+    /// metadata query remains running; stopping it would cause a second full metadata gather.
     func refresh() {
         scanStandardLocations()
     }

@@ -73,12 +73,12 @@ final class NativeAppearanceRegressionTests: XCTestCase {
                         // The persistent glass carries every appearance/accessibility
                         // combination. Native accessibility material changes still need
                         // live inspection; injecting these flags checks our policy only.
-                        surface.assertSpotlightGlass(dark: dark)
+                        surface.assertNativeGlass(dark: dark)
                         XCTAssertEqual(theme.usesDeepWindowShadow, true)
                         XCTAssertEqual(theme.searchFieldInkBlend, dark ? .plusLighter : .plusDarker)
                         XCTAssertEqual(theme.searchAccessoryInkBlend, dark ? .plusLighter : .plusDarker)
                         XCTAssertEqual(theme.searchAccessoryInkCeiling != nil, dark)
-                        // Spotlight's neutral band keeps row colors; Increase Contrast keeps
+                        // The reference interface's neutral band keeps row colors; Increase Contrast keeps
                         // the solid accent band and the selected text colors.
                         XCTAssertEqual(theme.selectionRecolorsContent, contrast)
                         if contrast {
@@ -316,7 +316,7 @@ final class NativeAppearanceRegressionTests: XCTestCase {
                 for glass in [surface.glass] {
                     XCTAssertTrue(glass.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == (mode == .dark ? .darkAqua : .aqua))
                 }
-                surface.assertSpotlightGlass(dark: mode == .dark)
+                surface.assertNativeGlass(dark: mode == .dark)
                 let boundary = try XCTUnwrap(root.layer)
                 let clip = try XCTUnwrap(surface.contentHost.layer)
                 // The glass draws its own edge. The only other rounded clip is the content's,
@@ -363,10 +363,10 @@ final class NativeAppearanceRegressionTests: XCTestCase {
         )
     }
 
-    /// Spotlight's deep shadow comes from the window's private shadow type. Only Liquid Glass
+    /// The reference interface's deep shadow comes from the window's private shadow type. Only Liquid Glass
     /// asks for it, only on macOS 27 and later, and Minimal keeps the system's borderless
     /// shadow even after Liquid Glass has installed the override.
-    func testOnlyLiquidGlassAsksForSpotlightsDeepWindowShadow() throws {
+    func testOnlyLiquidGlassAsksForNativeDeepWindowShadow() throws {
         // Dispatch as AppKit's own message send does. Key-value coding caches a class's
         // accessor, so it would keep answering with AppKit's method after the override is added.
         func shadowOptions(_ window: NSWindow) throws -> UInt64 {
@@ -398,7 +398,7 @@ final class NativeAppearanceRegressionTests: XCTestCase {
             XCTAssertTrue(window.hasShadow)
             XCTAssertTrue(panel.usesDeepWindowShadow)
             if #available(macOS 27, *) {
-                XCTAssertEqual(try shadowOptions(window), 1, "Spotlight's deep shadow")
+                XCTAssertEqual(try shadowOptions(window), 1, "the reference interface's deep shadow")
             } else {
                 XCTAssertEqual(try shadowOptions(window), systemOptions)
             }
@@ -470,7 +470,7 @@ final class NativeAppearanceRegressionTests: XCTestCase {
                                "Expansion must retain the compact bar's visible glass")
                 XCTAssertTrue(surface.glass === glass)
                 XCTAssertTrue(surface.contentHost.subviews.first === content)
-                surface.assertSpotlightGlass(dark: mode == .dark, "\(mode) \(results.count)")
+                surface.assertNativeGlass(dark: mode == .dark, "\(mode) \(results.count)")
                 let field = try XCTUnwrap(descendants(root).compactMap { $0 as? LauncherNativeSearchField }.first)
                 XCTAssertEqual(LauncherInkBlend.applied(to: field), mode == .dark ? .plusLighter : .plusDarker)
                 XCTAssertNil(field.accessoryInkBlend)
@@ -528,7 +528,7 @@ final class NativeAppearanceRegressionTests: XCTestCase {
                         surface.frame.size.height = height
                         surface.layoutSubtreeIfNeeded()
                         XCTAssertTrue(surface.glass === glass)
-                        surface.assertSpotlightGlass(dark: dark, "contrast \(contrast) scale \(scale)")
+                        surface.assertNativeGlass(dark: dark, "contrast \(contrast) scale \(scale)")
                         XCTAssertEqual(content.convert(content.bounds, to: surface), surface.bounds)
                         XCTAssertTrue(content.superview === surface.contentHost)
                     }

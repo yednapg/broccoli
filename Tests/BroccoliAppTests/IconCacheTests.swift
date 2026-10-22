@@ -936,7 +936,7 @@ final class IconCacheTests: XCTestCase {
         )
     }
 
-    func testLiquidRowsUseSpotlightsIconCanvasWithRequestedOpticalSizes() {
+    func testLiquidRowsUseNativeIconCanvasWithRequestedOpticalSizes() {
         XCTAssertEqual(
             ResultRowView.liquidIconSize(for: .application),
             LauncherLiquidGlassMetrics.resultIconSize
@@ -969,7 +969,7 @@ final class IconCacheTests: XCTestCase {
             ResultRowView.liquidDrawingCanvasSize(for: .application),
             LauncherLiquidGlassMetrics.resultIconSize
         )
-        // Spotlight's 36.5-point app-icon body comes from a 45-point canvas.
+        // The reference interface's 36.5-point app-icon body comes from a 45-point canvas.
         XCTAssertEqual(LauncherLiquidGlassMetrics.resultIconSize, 45)
         XCTAssertEqual(LauncherLiquidGlassMetrics.resultActionIconOpticalSize, 30)
         XCTAssertEqual(LauncherLiquidGlassMetrics.resultClipboardIconOpticalSize, 48)

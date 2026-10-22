@@ -9,7 +9,7 @@ struct SettingsSearchItem: Identifiable {
 
     static let all: [Self] = [
         .init(id: "shortcut", title: "Global Shortcut", subtitle: "General", destination: .section(.general), terms: "hotkey command space registered unavailable"),
-        .init(id: "shortcut-help", title: "Shortcut Troubleshooting", subtitle: "General", destination: .shortcutTroubleshooting, terms: "spotlight conflict keyboard shortcuts recover trouble invalid unavailable having shortcut"),
+        .init(id: "shortcut-help", title: "Shortcut Troubleshooting", subtitle: "General", destination: .shortcutTroubleshooting, terms: "system search conflict keyboard shortcuts recover trouble invalid unavailable having shortcut"),
         .init(id: "login", title: "Launch at Login", subtitle: "General", destination: .section(.general), terms: "startup automatic sign in"),
         .init(id: "design", title: "Launcher Design", subtitle: "Appearance", destination: .section(.appearance), terms: "minimal liquid glass theme"),
         .init(id: "launcher-preview", title: "Launcher Preview", subtitle: "Appearance", destination: .launcherPreview, terms: "real screenshot fixture preview"),
@@ -18,7 +18,7 @@ struct SettingsSearchItem: Identifiable {
         .init(id: "sources", title: "Result Sources", subtitle: "Search", destination: .section(.search), terms: "applications system settings actions"),
         .init(id: "ranking", title: "Adaptive Ranking", subtitle: "Search", destination: .section(.search), terms: "recent selections learned usage clear"),
         .init(id: "web-search", title: "Web Search", subtitle: "Search", destination: .section(.search), terms: "google duckduckgo web internet browser fallback no results"),
-        .init(id: "file-search", title: "File Search", subtitle: "Files", destination: .section(.files), terms: "find spotlight metadata filename folder"),
+        .init(id: "file-search", title: "File Search", subtitle: "Files", destination: .section(.files), terms: "find system search metadata filename folder"),
         .init(id: "file-scope", title: "Search Locations", subtitle: "Files", destination: .section(.files), terms: "home mounted volumes hidden library"),
         .init(id: "excluded-locations", title: "Excluded Locations", subtitle: "Files", destination: .excludedLocations, terms: "hidden library system inaccessible application bundles"),
         .init(id: "calculator", title: "Calculator", subtitle: "Calculator", destination: .section(.calculator), terms: "math expression scientific conversion units currency time zone date percent rates"),

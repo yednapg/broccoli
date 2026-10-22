@@ -90,8 +90,8 @@ struct WindowManagementSettingsPane: View {
 
     private var windows: some View {
         Group {
-            SpotlightSettingsCard("Permission") {
-                SpotlightSettingsRow(
+            NativeSettingsCard("Permission") {
+                NativeSettingsRow(
                     symbol: "accessibility",
                     title: "Window Control",
                     subtitle: accessibilityTrusted
@@ -119,8 +119,8 @@ struct WindowManagementSettingsPane: View {
                 text: "macOS manages this permission in \(WindowManagementPermissionPresentation.settingsName)."
             )
 
-            SpotlightSettingsCard("Global Shortcuts") {
-                SpotlightSettingsRow(
+            NativeSettingsCard("Global Shortcuts") {
+                NativeSettingsRow(
                     symbol: "command",
                     title: "Enable Window Shortcuts",
                     subtitle: "Use window shortcuts from any application"
@@ -135,7 +135,7 @@ struct WindowManagementSettingsPane: View {
                         isOn: preferences.windowManagement.shortcutsEnabled
                     )
                 }
-                SpotlightSettingsRow(
+                NativeSettingsRow(
                     symbol: windowShortcutReadiness.symbol,
                     title: windowShortcutReadiness.title,
                     subtitle: windowShortcutReadiness.subtitle
@@ -143,7 +143,7 @@ struct WindowManagementSettingsPane: View {
                     EmptyView()
                 }
                 .foregroundStyle(windowShortcutReadiness.color)
-                SpotlightSettingsRow(
+                NativeSettingsRow(
                     symbol: "keyboard",
                     title: "Recommended Shortcuts",
                     subtitle: "Control-Option keys that apps and text editing don't use"
@@ -161,7 +161,7 @@ struct WindowManagementSettingsPane: View {
             }
 
             ForEach(WindowActionGroup.allCases.filter(\.isAvailable), id: \.self) { group in
-                SpotlightSettingsCard(group.title) {
+                NativeSettingsCard(group.title) {
                     ForEach(group.actions, id: \.self) { action in
                         shortcutRow(
                             for: .action(action),
@@ -190,8 +190,8 @@ struct WindowManagementSettingsPane: View {
     // MARK: - Cards
 
     private var sizesCard: some View {
-        SpotlightSettingsCard("Sizes") {
-            SpotlightSettingsRow(
+        NativeSettingsCard("Sizes") {
+            NativeSettingsRow(
                 title: "Resize Step",
                 subtitle: "How far Make Larger and Make Smaller change a window"
             ) {
@@ -203,7 +203,7 @@ struct WindowManagementSettingsPane: View {
                 .labelsHidden()
                 .frame(width: 100)
             }
-            SpotlightSettingsRow(
+            NativeSettingsRow(
                 title: "Almost Maximize",
                 subtitle: "Share of the screen an almost maximized window fills"
             ) {
@@ -215,13 +215,13 @@ struct WindowManagementSettingsPane: View {
                 .labelsHidden()
                 .frame(width: 100)
             }
-            SpotlightSettingsRow(
+            NativeSettingsRow(
                 title: "Screen Edge Gap",
                 subtitle: "Space between windows and the edges of the screen, including Maximize"
             ) {
                 gapPicker("Screen Edge Gap", keyPath: \.screenEdgeGap)
             }
-            SpotlightSettingsRow(
+            NativeSettingsRow(
                 title: "Gap Between Windows",
                 subtitle: "Space between windows placed side by side"
             ) {
@@ -231,8 +231,8 @@ struct WindowManagementSettingsPane: View {
     }
 
     private var behaviorCard: some View {
-        SpotlightSettingsCard("Behavior") {
-            SpotlightSettingsRow(
+        NativeSettingsCard("Behavior") {
+            NativeSettingsRow(
                 title: "When Pressed Again",
                 subtitle: "Left Half again goes from half, to a third, to two thirds"
             ) {
@@ -244,7 +244,7 @@ struct WindowManagementSettingsPane: View {
                 .labelsHidden()
                 .frame(width: 190)
             }
-            SpotlightSettingsRow(
+            NativeSettingsRow(
                 title: "Snap by Dragging",
                 subtitle: preferences.windowManagement.dragToSnapEnabled && macOSTilesDraggedWindows
                     ? "Paused while macOS tiles dragged windows. Turn this off and on again to change that"
@@ -265,7 +265,7 @@ struct WindowManagementSettingsPane: View {
 
     private var ignoredApplicationsCard: some View {
         Group {
-            SpotlightSettingsCard("Ignored Applications") {
+            NativeSettingsCard("Ignored Applications") {
                 ForEach(ignoredApplications) { application in
                     IgnoredApplicationRow(application: application) {
                         var value = preferences.windowManagement
@@ -294,7 +294,7 @@ struct WindowManagementSettingsPane: View {
     }
 
     private var customLayoutsCard: some View {
-        SpotlightSettingsCard("Custom Layouts") {
+        NativeSettingsCard("Custom Layouts") {
             ForEach(preferences.windowManagement.customLayouts) { layout in
                 shortcutRow(for: .layout(layout.id), title: layout.name, subtitle: layout.summary) {
                     Menu {
@@ -321,7 +321,7 @@ struct WindowManagementSettingsPane: View {
     }
 
     private var workspacesCard: some View {
-        SpotlightSettingsCard("Workspaces") {
+        NativeSettingsCard("Workspaces") {
             ForEach(preferences.windowManagement.workspaces) { workspace in
                 shortcutRow(for: .workspace(workspace.id), title: workspace.name, subtitle: workspace.summary) {
                     Button {
@@ -357,7 +357,7 @@ struct WindowManagementSettingsPane: View {
         subtitle: String,
         @ViewBuilder trailing: () -> Trailing
     ) -> some View {
-        SpotlightSettingsRow(title: title, subtitle: subtitle) {
+        NativeSettingsRow(title: title, subtitle: subtitle) {
             HStack(spacing: 8) {
                 ShortcutRecorderRepresentable(
                     configuration: preferences.windowManagement.shortcut(for: target),

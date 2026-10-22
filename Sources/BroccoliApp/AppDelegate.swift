@@ -222,7 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
-    /// Opening Broccoli again, from Finder, Spotlight, Launchpad, or its own result, shows
+    /// Opening Broccoli again, from Finder, system search, Launchpad, or its own result, shows
     /// Settings. Returning false keeps SwiftUI from revealing the suppressed launcher scene.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showPreferences()

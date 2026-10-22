@@ -412,7 +412,7 @@ final class WindowManagementTests: XCTestCase {
             "60": ["enabled": false, "value": ["parameters": [32, 49, 1 << 18], "type": "standard"]],
         ])
         XCTAssertNil(reserved.owner(of: HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_4), modifiers: UInt32(shiftKey | cmdKey))))
-        XCTAssertEqual(reserved.owner(of: HotKeyConfiguration(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey))), "Spotlight")
+        XCTAssertEqual(reserved.owner(of: HotKeyConfiguration(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey))), "System Search")
         XCTAssertNil(reserved.owner(of: HotKeyConfiguration(keyCode: UInt32(kVK_Space), modifiers: UInt32(cmdKey))))
         XCTAssertNil(reserved.owner(of: HotKeyConfiguration(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey))))
         XCTAssertEqual(
@@ -479,7 +479,7 @@ final class WindowManagementTests: XCTestCase {
         XCTAssertEqual(
             WindowShortcutRegistrationSummary.message(
                 failedTitles: ["Left Half"],
-                reserved: [("Maximize Height", "screenshots"), ("Restore Previous Size", "Spotlight")]
+                reserved: [("Maximize Height", "screenshots"), ("Restore Previous Size", "System Search")]
             ),
             "The Left Half shortcut is already in use or unavailable. macOS keeps 2 of these shortcuts for itself: Maximize Height, Restore Previous Size."
         )

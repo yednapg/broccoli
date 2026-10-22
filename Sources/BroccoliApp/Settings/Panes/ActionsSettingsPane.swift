@@ -11,9 +11,9 @@ struct ActionsSettingsPane: View {
         Group {
             ActionGroupCard(title: "Appearance & Audio", definitions: actionDefinitions(prefixes: ["appearance.", "audio."]), preferences: preferences)
             ActionGroupCard(title: "System", definitions: actionDefinitions(prefixes: ["screensaver.", "catalog."]), preferences: preferences)
-            SpotlightSettingsCard("Recovery") {
+            NativeSettingsCard("Recovery") {
                 ForEach(recoveryActionDefinitions, id: \.id) { definition in
-                    SpotlightSettingsRow(
+                    NativeSettingsRow(
                         symbol: SettingsActionIconSource.symbolName(for: definition),
                         title: definition.id == "broccoli.preferences"
                             ? "Open Broccoli Settings"
