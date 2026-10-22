@@ -2930,7 +2930,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         let context = theme.iconContext
         return IconRenderContext(appearance: context.appearance,
             increasesContrast: context.increasesContrast, pointSize: context.pointSize,
-            backingScale: panel.screen?.backingScaleFactor ?? context.backingScale)
+            backingScale: panel.screen?.backingScaleFactor ?? context.backingScale,
+            nativeAppearance: context.nativeAppearance)
     }
 
     func refreshDisplayedNativeIcons() {

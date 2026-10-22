@@ -299,6 +299,8 @@ final class LauncherCoordinator {
     private var searchCancellationToken: SearchCancellationToken?
     private var snapshotBuildGeneration = 0
     private var snapshotBuildTask: Task<Void, Never>?
+    private var nativeIconAppearance: UUID
+    private var nativeIconWarmupTask: Task<Void, Never>?
     private var previousApplication: NSRunningApplication?
     private weak var previousKeyWindow: NSWindow?
     private weak var previousFirstResponder: NSResponder?
@@ -327,6 +329,7 @@ final class LauncherCoordinator {
         environmentProvider: @escaping @MainActor () -> LauncherAppearanceEnvironment = { .current }
     ) {
         self.environmentProvider = environmentProvider
+        nativeIconAppearance = environmentProvider().nativeIconAppearance
         self.panel = panel
         self.preferences = preferences
         self.usageStore = usageStore
@@ -415,6 +418,7 @@ final class LauncherCoordinator {
             panel.dismiss()
             return
         }
+        NativeIconAppearance.shared.refresh()
         // A panel can remain nominally visible while its process is no longer active during
         // an AppKit ordering transition. Treat that as stale presentation state: close it
         // without reactivating its old owner, then make this hotkey press a fresh presentation.
@@ -481,6 +485,22 @@ final class LauncherCoordinator {
         // System/contrast/transparency state can change while the persisted preference value
         // remains identical, so this is the one path that deliberately forces a restyle.
         panel.applyAppearance(preferences.appearance, force: true)
+        let nextNativeIconAppearance = environmentProvider().nativeIconAppearance
+        if nativeIconAppearance != nextNativeIconAppearance {
+            nativeIconAppearance = nextNativeIconAppearance
+            nativeIconWarmupTask?.cancel()
+            // A new native style makes the catalog's warmed bitmaps cold even when Aqua
+            // stays unchanged. Queue the existing bounded warmup before the next query;
+            // keep the old artwork available while its replacement resolves off-thread.
+            nativeIconWarmupTask = Task { @MainActor [weak self] in
+                await Task.yield()
+                guard !Task.isCancelled, let self else { return }
+                self.panel.prepareIcons(for: self.snapshot.entries.filter {
+                    $0.kind == .application || ($0.kind == .systemSetting && $0.id == $0.iconKey)
+                })
+                self.nativeIconWarmupTask = nil
+            }
+        }
         // Styling and indexed action wording have separate lifecycles. Accessibility-only
         // updates need no catalog rebuild; a Light/Dark change must refresh both paths.
         guard snapshotIsDarkMode != systemIsDarkMode else { return }

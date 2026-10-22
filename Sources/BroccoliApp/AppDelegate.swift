@@ -238,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        NativeIconAppearance.shared.refresh()
         panel?.restoreSearchFocusIfVisible()
         panel?.refreshDisplayedNativeIcons()
     }
@@ -475,8 +476,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     private func observeDisplayPreferences() {
+        workspaceObservers.append(NotificationCenter.default.addObserver(
+            forName: NativeIconAppearance.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.coordinator.refreshAppearanceForSystemChange() }
+        })
         effectiveAppearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor [weak self] in
+                NativeIconAppearance.shared.refresh()
                 self?.coordinator.refreshAppearanceForSystemChange()
                 self?.updateApplicationIcon()
             }
@@ -497,10 +504,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             // effective appearance. Resolve System-mode launcher colors on the next turn.
             Task { @MainActor [weak self] in
                 await Task.yield()
+                NativeIconAppearance.shared.refresh()
                 self?.coordinator.refreshAppearanceForSystemChange()
                 self?.updateApplicationIcon()
             }
         })
+        NativeIconAppearance.shared.refresh()
     }
 
     /// Window features depend on Accessibility access and VoiceOver as well as preferences.

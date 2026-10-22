@@ -21,6 +21,7 @@ final class IconCache {
     private var refreshEntries: [IconRenderContext: [String: SearchEntry]] = [:]
     private let systemSettingsIconStore: SystemSettingsNativeIconStore
     private var systemSettingsIconObserver: NSObjectProtocol?
+    private var nativeAppearanceObserver: NSObjectProtocol?
     private let interactiveQueue = DispatchQueue(
         label: "dev.gauravpandey.broccoli.icons.interactive",
         qos: .userInitiated,
@@ -45,7 +46,7 @@ final class IconCache {
         category: "Performance"
     )
     private var applicationIconLoadSignposts: [IconCacheKey: OSSignpostIntervalState] = [:]
-    private let defaultContext: IconRenderContext
+    private var defaultContext: IconRenderContext
     private let nativeCache = NativeIconBitmapCache(costLimit: 16 * 1_024 * 1_024)
     private let resolvesNativeSettingsIcons: Bool
     private let genericApplication = NSImage(
@@ -90,6 +91,15 @@ final class IconCache {
         self.systemSettingsIconStore = systemSettingsIconStore
         defaultContext = LauncherAppearanceEnvironment.current.iconContext(mode: .system, pointSize: 40, backingScale: backingScale)
         resolvesNativeSettingsIcons = startsNativeIconResolution
+        nativeAppearanceObserver = NotificationCenter.default.addObserver(
+            forName: NativeIconAppearance.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.defaultContext = LauncherAppearanceEnvironment.current.iconContext(
+                    mode: .system, pointSize: 40, backingScale: self.defaultContext.backingScale)
+            }
+        }
         cache.totalCostLimit = 16 * 1_024 * 1_024
         systemSettingsIconObserver = NotificationCenter.default.addObserver(
             forName: SystemSettingsNativeIconStore.didLoadNotification,
@@ -110,6 +120,7 @@ final class IconCache {
     }
 
     deinit {
+        if let nativeAppearanceObserver { NotificationCenter.default.removeObserver(nativeAppearanceObserver) }
         if let systemSettingsIconObserver {
             NotificationCenter.default.removeObserver(systemSettingsIconObserver)
         }
@@ -338,6 +349,14 @@ final class IconCache {
     /// Coalesce presentation/activation bursts. Keep cached artwork visible while native
     /// sources are sampled again, without polling or consulting private appearance settings.
     func refreshNativeIcons(_ entries: [SearchEntry], context: IconRenderContext) {
+        // A witnessed style already identifies the native rendition. Forced activation or
+        // presentation refreshes must not redo catalog warmup, in either launcher or preview.
+        // New generations load missing artwork normally; provisional answers remain retryable.
+        if context.nativeAppearance != NativeIconAppearance.emptyIdentity {
+            prewarm(entries, context: context)
+            refreshProvisionalIcons(entries, context: context)
+            return
+        }
         let sourceApplications = entries.compactMap { clipboardArtworkProvider?.sourceApplication(for: $0) }
         for entry in entries + sourceApplications where entry.kind == .application || entry.kind == .systemSetting {
             refreshEntries[context, default: [:]][entry.iconKey] = entry
