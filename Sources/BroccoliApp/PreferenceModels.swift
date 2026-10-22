@@ -144,6 +144,61 @@ struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
 
 struct FileSearchPreferences: Codable, Equatable, Sendable {
     var enabled = true
+    var scope: FileSearchScope = .allLocations
+    var folders: [FileSearchFolder] = []
+
+    init(enabled: Bool = true, scope: FileSearchScope = .allLocations, folders: [FileSearchFolder] = []) {
+        self.enabled = enabled
+        self.scope = scope
+        self.folders = folders
+        sanitize()
+    }
+
+    private enum CodingKeys: String, CodingKey { case enabled, scope, folders }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = (try? values.decode(Bool.self, forKey: .enabled)) ?? true
+        let rawScope = try? values.decode(String.self, forKey: .scope)
+        // An invalid restricted scope must never widen a search to the whole home folder.
+        scope = values.contains(.scope) ? rawScope.flatMap(FileSearchScope.init(rawValue:)) ?? .selectedFolders : .allLocations
+        folders = (try? values.decode([FileSearchFolder].self, forKey: .folders)) ?? []
+        sanitize()
+    }
+
+    mutating func sanitize() {
+        var seen = Set<String>()
+        folders = folders.compactMap { folder in
+            guard folder.path.hasPrefix("/"), !folder.bookmark.isEmpty else { return nil }
+            let path = URL(fileURLWithPath: folder.path).standardizedFileURL.path
+            guard seen.insert(path).inserted else { return nil }
+            return FileSearchFolder(path: path, bookmark: folder.bookmark)
+        }
+    }
+
+    mutating func remember(_ folder: FileSearchFolder) {
+        folders.removeAll { $0.path == folder.path }
+        folders.append(folder)
+        sanitize()
+    }
+}
+
+enum FileSearchScope: String, Codable, CaseIterable, Identifiable, Sendable {
+    case allLocations, selectedFolders
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .allLocations: "Home and mounted volumes"
+        case .selectedFolders: "Only these folders"
+        }
+    }
+}
+
+/// Explicitly chosen search locations, not queries or selected search results.
+struct FileSearchFolder: Codable, Equatable, Identifiable, Sendable {
+    var path: String
+    var bookmark: Data
+    var id: String { path }
 }
 
 struct CalculatorPreferences: Codable, Equatable, Sendable {

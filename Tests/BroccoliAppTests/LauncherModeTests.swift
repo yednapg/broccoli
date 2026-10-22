@@ -516,7 +516,8 @@ final class LauncherModeTests: XCTestCase {
             let start = ContinuousClock.now
             var delivered = false
             service.search(query: "README", generation: generation, limit: 7) { _, outcome in
-                guard case .results(let items) = outcome, !items.isEmpty, !delivered else {
+                let items = outcome.items
+                guard !items.isEmpty, !delivered else {
                     return
                 }
                 delivered = true
@@ -528,7 +529,7 @@ final class LauncherModeTests: XCTestCase {
 
         let sorted = latencies.sorted()
         let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
-        print(String(format: "Live file metadata first useful result p95: %.3f ms", p95))
+        print(String(format: "Live file metadata first useful result median: %.3f ms, p95: %.3f ms", sorted[sorted.count / 2], p95))
         XCTAssertLessThanOrEqual(p95, 150)
 
         let replacementDelivered = expectation(description: "Replacement metadata query")
@@ -539,8 +540,7 @@ final class LauncherModeTests: XCTestCase {
         }
         service.search(query: "README", generation: 102, limit: 7) { generation, outcome in
             guard generation == 102,
-                  case .results(let items) = outcome,
-                  !items.isEmpty,
+                  !outcome.items.isEmpty,
                   !replacementCallbackDelivered else {
                 return
             }

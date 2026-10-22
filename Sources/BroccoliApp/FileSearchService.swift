@@ -24,15 +24,28 @@ struct FileSearchItem: Equatable, Sendable {
 
 enum FileSearchOutcome: Sendable {
     case results([FileSearchItem])
+    case restricted(items: [FileSearchItem], issues: [FileSearchAccessIssue], needsFolders: Bool)
     case unavailable
+
+    var items: [FileSearchItem] {
+        switch self {
+        case .results(let items), .restricted(let items, _, _): items
+        case .unavailable: []
+        }
+    }
 }
 
 enum FileSearchPolicy {
     static func isAllowed(
         path: String,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        searchScopes: [URL]? = nil
     ) -> Bool {
         let url = URL(fileURLWithPath: path).standardizedFileURL
+        if let searchScopes,
+           !searchScopes.contains(where: { FileSearchFolderAccess.contains(url.path, in: $0.standardizedFileURL.path) }) {
+            return false
+        }
         let components = url.pathComponents
         guard !components.contains(where: {
             ($0.hasPrefix(".") && $0 != "." && $0 != "..")
@@ -67,13 +80,14 @@ final class FileSearchService {
         return queue
     }()
     private var pendingTask: Task<Void, Never>?
+    private var timeoutTask: Task<Void, Never>?
     private var activeQuery: NSMetadataQuery?
     private var observers: [NSObjectProtocol] = []
     private var volumeObservers: [NSObjectProtocol] = []
     private var activeGeneration = 0
     private var lastDeliveredPaths: [String] = []
-    private var searchScopeGeneration = 0
-    private var searchScopeURLs = [FileManager.default.homeDirectoryForCurrentUser]
+    private var scopePreferences = FileSearchPreferences()
+    private var scopePreparationTask: Task<FileSearchScopeSnapshot, Never>?
 
     init() {
         refreshSearchScopes()
@@ -91,9 +105,17 @@ final class FileSearchService {
 
     isolated deinit {
         pendingTask?.cancel()
+        timeoutTask?.cancel()
         observers.forEach(NotificationCenter.default.removeObserver)
         activeQuery?.stop()
         volumeObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+    }
+
+    func configure(_ preferences: FileSearchPreferences) {
+        guard preferences != scopePreferences else { return }
+        cancel()
+        scopePreferences = preferences
+        refreshSearchScopes()
     }
 
     func search(
@@ -117,10 +139,34 @@ final class FileSearchService {
                 return
             }
             guard let self, generation == self.activeGeneration else { return }
+            guard let scopes = await self.scopePreparationTask?.value,
+                  generation == self.activeGeneration, !Task.isCancelled else { return }
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            let roots = FileSearchFolderAccess.accessRoots(scopes: scopes.urls, home: home)
+            let accessIssues = await Task.detached(priority: .userInitiated) {
+                roots.compactMap { root in
+                    // A standard home folder that does not exist is not a broken choice.
+                    if !FileManager.default.fileExists(atPath: root.path),
+                       ["Desktop", "Documents", "Downloads"].contains(root.lastPathComponent),
+                       root.deletingLastPathComponent() == home { return nil as FileSearchAccessIssue? }
+                    return FileSearchFolderAccess.issue(for: root)
+                }
+            }.value
+            guard generation == self.activeGeneration, !Task.isCancelled else { return }
+            let issues = scopes.issues + accessIssues
+            let needsFolders = self.scopePreferences.scope == .selectedFolders && self.scopePreferences.folders.isEmpty
+            if !issues.isEmpty || needsFolders {
+                self.deliverIfChanged([], issues: issues, needsFolders: needsFolders,
+                                      generation: generation, completion: completion)
+            }
+            guard !scopes.urls.isEmpty else { return }
             self.startMetadataQuery(
                 text: query,
                 generation: generation,
                 limit: limit,
+                scopes: scopes,
+                accessRoots: roots,
+                issues: issues,
                 completion: completion
             )
         }
@@ -130,6 +176,8 @@ final class FileSearchService {
         activeGeneration &+= 1
         pendingTask?.cancel()
         pendingTask = nil
+        timeoutTask?.cancel()
+        timeoutTask = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
         activeQuery?.stop()
@@ -141,6 +189,9 @@ final class FileSearchService {
         text: String,
         generation: Int,
         limit: Int,
+        scopes: FileSearchScopeSnapshot,
+        accessRoots: [URL],
+        issues: [FileSearchAccessIssue],
         completion: @escaping @MainActor (Int, FileSearchOutcome) -> Void
     ) {
         let query = NSMetadataQuery()
@@ -149,7 +200,7 @@ final class FileSearchService {
         // Scope discovery can touch Disk Arbitration and volume resource properties. Keep a
         // prepared URL-only snapshot so the per-keystroke file-search path never does that
         // synchronous work on the main actor.
-        query.searchScopes = searchScopeURLs
+        query.searchScopes = scopes.urls
         query.predicate = NSCompoundPredicate(orPredicateWithSubpredicates: [
             NSPredicate(format: "%K CONTAINS[cd] %@", NSMetadataItemFSNameKey, text),
             NSPredicate(format: "%K CONTAINS[cd] %@", NSMetadataItemPathKey, text),
@@ -168,13 +219,15 @@ final class FileSearchService {
             query.disableUpdates()
             let values = query.results
             query.enableUpdates()
-            let items = Self.makeItems(from: values, searchText: text, limit: limit)
-            guard !items.isEmpty else { return }
+            let batch = Self.makeItems(from: values, searchText: text, limit: limit,
+                                       scopes: scopes.urls, accessRoots: accessRoots)
+            guard !batch.items.isEmpty || !batch.issues.isEmpty else { return }
             Task { @MainActor [weak self] in
                 guard let self,
                       generation == self.activeGeneration,
                       self.activeQuery.map(ObjectIdentifier.init) == queryIdentifier else { return }
-                self.deliverIfChanged(items, generation: generation, completion: completion)
+                self.deliverIfChanged(batch.items, issues: issues + batch.issues,
+                                      generation: generation, completion: completion)
             }
         })
 
@@ -187,7 +240,8 @@ final class FileSearchService {
             query.disableUpdates()
             let values = query.results
             query.stop()
-            let items = Self.makeItems(from: values, searchText: text, limit: limit)
+            let batch = Self.makeItems(from: values, searchText: text, limit: limit,
+                                       scopes: scopes.urls, accessRoots: accessRoots)
             Task { @MainActor [weak self] in
                 guard let self,
                       generation == self.activeGeneration,
@@ -195,7 +249,10 @@ final class FileSearchService {
                 self.observers.forEach(NotificationCenter.default.removeObserver)
                 self.observers.removeAll()
                 self.activeQuery = nil
-                self.deliverIfChanged(items, generation: generation, completion: completion, force: true)
+                self.timeoutTask?.cancel()
+                self.timeoutTask = nil
+                self.deliverIfChanged(batch.items, issues: issues + batch.issues,
+                                      generation: generation, completion: completion, force: true)
             }
         })
 
@@ -205,30 +262,62 @@ final class FileSearchService {
             completion(generation, .unavailable)
             return
         }
+        timeoutTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            guard let self, generation == self.activeGeneration,
+                  self.activeQuery.map(ObjectIdentifier.init) == queryIdentifier else { return }
+            self.cancel()
+            self.activeGeneration = generation
+            completion(generation, .unavailable)
+        }
     }
 
     private func deliverIfChanged(
         _ items: [FileSearchItem],
+        issues: [FileSearchAccessIssue] = [],
+        needsFolders: Bool = false,
         generation: Int,
         completion: @escaping @MainActor (Int, FileSearchOutcome) -> Void,
         force: Bool = false
     ) {
-        let paths = items.map(\.path)
+        var seen = Set<String>()
+        let issues = issues.filter { seen.insert($0.path).inserted }
+        let paths = items.map(\.path) + issues.map { "issue:\($0.path):\($0.reason)" }
+            + (needsFolders ? ["needs-folders"] : [])
         guard force || paths != lastDeliveredPaths else { return }
         lastDeliveredPaths = paths
-        completion(generation, .results(items))
+        completion(generation, issues.isEmpty && !needsFolders ? .results(items)
+                   : .restricted(items: items, issues: issues, needsFolders: needsFolders))
     }
 
     private func refreshSearchScopes() {
-        searchScopeGeneration &+= 1
-        let generation = searchScopeGeneration
         let home = FileManager.default.homeDirectoryForCurrentUser
-        Task { [weak self] in
-            let scopes = await Task.detached(priority: .utility) {
-                Self.discoverSearchScopes(home: home)
-            }.value
-            guard let self, generation == self.searchScopeGeneration else { return }
-            self.searchScopeURLs = scopes
+        let preferences = scopePreferences
+        scopePreparationTask = Task.detached(priority: .utility) {
+            var urls: [URL] = []
+            var accessed: [URL] = []
+            var issues: [FileSearchAccessIssue] = []
+            for folder in preferences.folders {
+                do {
+                    var stale = false
+                    let url = try URL(resolvingBookmarkData: folder.bookmark,
+                                      options: [.withSecurityScope, .withoutUI, .withoutMounting], bookmarkDataIsStale: &stale)
+                    guard FileSearchPolicy.isAllowed(path: url.resolvingSymlinksInPath().path) else {
+                        if preferences.scope == .selectedFolders {
+                            issues.append(.init(path: folder.path, reason: .unavailable))
+                        }
+                        continue
+                    }
+                    if url.startAccessingSecurityScopedResource() { accessed.append(url) }
+                    if preferences.scope == .selectedFolders { urls.append(url.standardizedFileURL) }
+                } catch {
+                    if preferences.scope == .selectedFolders {
+                        issues.append(.init(path: folder.path, reason: .accessRequired))
+                    }
+                }
+            }
+            if preferences.scope == .allLocations { urls = Self.discoverSearchScopes(home: home) }
+            return FileSearchScopeSnapshot(urls: urls, issues: issues, accessedURLs: accessed)
         }
     }
 
@@ -251,9 +340,12 @@ final class FileSearchService {
     nonisolated private static func makeItems(
         from values: [Any],
         searchText: String,
-        limit: Int
-    ) -> [FileSearchItem] {
+        limit: Int,
+        scopes: [URL],
+        accessRoots: [URL]
+    ) -> (items: [FileSearchItem], issues: [FileSearchAccessIssue]) {
         var seen: Set<String> = []
+        var issues: [String: FileSearchAccessIssue] = [:]
         var ranked: [(item: FileSearchItem, score: Int)] = []
         ranked.reserveCapacity(min(values.count, 200))
 
@@ -263,10 +355,15 @@ final class FileSearchService {
                 continue
             }
             let path = URL(fileURLWithPath: rawPath).standardizedFileURL.path
-            guard seen.insert(path).inserted, FileSearchPolicy.isAllowed(path: path) else { continue }
+            guard seen.insert(path).inserted, FileSearchPolicy.isAllowed(path: path, searchScopes: scopes) else { continue }
             let url = URL(fileURLWithPath: path)
             let resourceValues = try? url.resourceValues(forKeys: [.isDirectoryKey, .isReadableKey])
-            guard resourceValues?.isReadable != false else { continue }
+            guard resourceValues?.isReadable == true else {
+                let root = accessRoots.first { FileSearchFolderAccess.contains(path, in: $0.path) }
+                    ?? url.deletingLastPathComponent()
+                issues[root.path] = .init(path: root.path, reason: .accessRequired)
+                continue
+            }
             let title = (metadata.value(forAttribute: NSMetadataItemDisplayNameKey) as? String)
                 ?? url.lastPathComponent
             guard !title.isEmpty else { continue }
@@ -290,7 +387,7 @@ final class FileSearchService {
             if order != .orderedSame { return order == .orderedAscending }
             return lhs.item.path < rhs.item.path
         }
-        return Array(ranked.prefix(max(1, limit)).map(\.item))
+        return (Array(ranked.prefix(max(1, limit)).map(\.item)), issues.values.sorted { $0.path < $1.path })
     }
 
     nonisolated private static func score(item: FileSearchItem, query: String) -> Int {

@@ -671,6 +671,7 @@ final class LauncherCoordinator {
     }
 
     private func execute(_ result: RankedResult) {
+        if recoverFileSearchAccess(result) { return }
         let dispatchState = signposter.beginInterval("ReturnToDispatch")
         let dispatchStart = ContinuousClock.now
 
@@ -1092,6 +1093,15 @@ final class LauncherCoordinator {
         generation: Int,
         showsLoadingState: Bool
     ) {
+        fileSearchService.configure(preferences.fileSearch)
+        guard preferences.fileSearch.enabled else {
+            fileSearchService.cancel()
+            panel.apply([RankedResult(entry: SearchEntry(
+                id: "files.settings", kind: .file, title: "File Search is off",
+                subtitle: "Open Files settings to enable it", iconKey: NSHomeDirectory(),
+                target: .action(id: "files.settings")), score: 0)])
+            return
+        }
         // The field's placeholder already asks for a name or path. An empty query presents
         // the bare search field rather than a status row repeating that prompt.
         if query.isEmpty {
@@ -1106,8 +1116,9 @@ final class LauncherCoordinator {
                 iconKey: "status:file-searching",
                 target: .none
             )
-            clearAccentForArrivingResults([RankedResult(entry: loading, score: 0)])
-            panel.apply([RankedResult(entry: loading, score: 0)])
+            let loadingResult = [RankedResult(entry: loading, score: 0)]
+            clearAccentForArrivingResults(loadingResult)
+            panel.apply(loadingResult)
         }
         fileSearchService.search(
             query: query,
@@ -1116,44 +1127,43 @@ final class LauncherCoordinator {
         ) { [weak self] returnedGeneration, outcome in
             guard let self, returnedGeneration == self.queryGeneration,
                   case .fileSearch = self.modeController.mode else { return }
-            switch outcome {
-            case .results(let items):
-                let results = items.enumerated().map {
-                    RankedResult(entry: $0.element.searchEntry, score: 1_000 - $0.offset)
-                }
-                if results.isEmpty {
-                    guard !self.panel.query.isEmpty else {
-                        self.panel.apply([])
-                        return
-                    }
-                    let entry = SearchEntry(
-                        id: "status:no-files",
-                        kind: .status,
-                        title: "No files found",
-                        subtitle: "Try a different name or path",
-                        iconKey: "status:no-files",
-                        target: .none
-                    )
-                    self.panel.apply([RankedResult(entry: entry, score: 0)])
-                } else {
-                    // Metadata queries stream additional matches. Keep the user's chosen
-                    // stable entry selected while rows reorder around it so Return cannot
-                    // silently jump to a different file.
-                    self.clearAccentForArrivingResults(results)
-                    self.panel.apply(results, preservingSelection: true)
-                }
-            case .unavailable:
-                let entry = SearchEntry(
-                    id: "file:unavailable",
-                    kind: .file,
-                    title: "File search is unavailable",
-                    subtitle: "Check Spotlight privacy and indexing settings",
-                    iconKey: "file:unavailable",
-                    target: .setting(route: "x-apple.systempreferences:com.apple.Spotlight-Settings.extension")
-                )
-                self.panel.apply([RankedResult(entry: entry, score: 0)])
-            }
+            let results = FileSearchPresentation.results(for: outcome, query: self.panel.query,
+                                                        limit: LauncherSearchLimits.resultSetCap)
+            self.clearAccentForArrivingResults(results)
+            self.panel.apply(results, preservingSelection: true)
         }
+    }
+
+    /// Recovery rows are transient controls. Never record a folder path as learned usage.
+    private func recoverFileSearchAccess(_ result: RankedResult) -> Bool {
+        guard case .fileSearch = modeController.mode,
+              case .action(let id) = result.entry.target, id == result.entry.id else { return false }
+        if id == "files.settings" {
+            panel.dismiss(notify: false)
+            onOpenPreferences?(.files)
+            return true
+        }
+        guard id == FileSearchPresentation.chooseFoldersAction || id.hasPrefix(FileSearchPresentation.authorizePrefix) else {
+            return false
+        }
+        let query = panel.query
+        let path = id.hasPrefix(FileSearchPresentation.authorizePrefix)
+            ? String(id.dropFirst(FileSearchPresentation.authorizePrefix.count)) : nil
+        fileSearchService.cancel()
+        panel.dismiss(notify: false)
+        let folders = FileSearchFolderAccess.chooseFolders(startingAt: path.map { URL(fileURLWithPath: $0) })
+        if !folders.isEmpty {
+            var value = preferences.fileSearch
+            if let path { value.folders.removeAll { $0.path == path } }
+            folders.forEach { value.remember($0) }
+            preferences.fileSearch = value
+        }
+        // The folder picker may outlive the search window. Restore the same mode and query
+        // after either choosing or cancelling, then retry with the current access state.
+        panel.show(on: activeScreen())
+        panel.setMode(.fileSearch(query: query), initialQuery: query)
+        search(query)
+        return true
     }
 
     private func searchClipboard(_ query: String) {
@@ -1334,7 +1344,7 @@ private struct SearchConfiguration: Equatable {
     let recentItemsEnabled: Bool
     let adaptiveRankingEnabled: Bool
     let calculatorPreferences: CalculatorPreferences
-    let fileSearchEnabled: Bool
+    let fileSearchPreferences: FileSearchPreferences
 
     @MainActor
     init(preferences: AppPreferences) {
@@ -1350,7 +1360,7 @@ private struct SearchConfiguration: Equatable {
         recentItemsEnabled = preferences.recentItemsEnabled
         adaptiveRankingEnabled = preferences.adaptiveRankingEnabled
         calculatorPreferences = preferences.calculator
-        fileSearchEnabled = preferences.fileSearch.enabled
+        fileSearchPreferences = preferences.fileSearch
     }
 }
 

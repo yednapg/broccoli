@@ -6,13 +6,21 @@ import Foundation
 /// search generation.
 enum LauncherInlineSuggestionManager {
     static let noResultsEntryID = "status:no-results"
+    static let noFilesEntryID = "status:no-files"
 
-    static func suggestion(from results: [RankedResult]) -> RankedResult? {
-        results.first { $0.entry.id == "calculator:answer" || $0.entry.id == noResultsEntryID }
+    static func suggestion(from results: [RankedResult], mode: LauncherMode = .main) -> RankedResult? {
+        switch mode {
+        case .main:
+            results.first { $0.entry.id == "calculator:answer" || $0.entry.id == noResultsEntryID }
+        case .fileSearch:
+            results.first { $0.entry.id == noFilesEntryID }
+        case .clipboard:
+            nil
+        }
     }
 
     static func displayText(for result: RankedResult, query: String) -> String {
-        if result.entry.id == noResultsEntryID { return "— \(result.entry.title)" }
+        if result.entry.id == noResultsEntryID || result.entry.id == noFilesEntryID { return "— \(result.entry.title)" }
         guard result.entry.kind == .calculator else { return result.entry.title }
         let answer: String
         if let separator = result.entry.title.range(of: " = ", options: .backwards) {
