@@ -2767,7 +2767,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         environmentProvider: @escaping @MainActor () -> LauncherAppearanceEnvironment = { .current },
         expansionAnimationDuration: (@MainActor () -> TimeInterval)? = nil,
         iconCache: IconCache? = nil,
-        requestApplicationActivation: @escaping @MainActor () -> Void = {}
+        requestApplicationActivation: @escaping @MainActor () -> Void = { NSApp.activate() }
     ) {
         self.environmentProvider = environmentProvider
         self.requestApplicationActivation = requestApplicationActivation
