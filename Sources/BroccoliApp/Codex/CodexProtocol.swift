@@ -87,12 +87,12 @@ enum CodexQuoteToolPolicy {
     static func remoteName(for name: String, arguments: CodexJSON) throws -> String {
         switch name {
         case "ibkr_search_contracts":
-            guard Set(arguments.object.keys()).isSubset(of: ["query", "language"]),
+            guard Set(arguments.object.keys).isSubset(of: ["query", "language"]),
                   let query = arguments["query"].string,
                   !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   query.count <= 128 else { throw CodexAssistantError.unsupportedRequest }
         case "ibkr_get_price_snapshot":
-            guard Set(arguments.object.keys()).isSubset(of: ["contract_id", "exchange", "market_data_names"]),
+            guard Set(arguments.object.keys).isSubset(of: ["contract_id", "exchange", "market_data_names"]),
                   let contract = arguments["contract_id"].number,
                   contract.isFinite, contract > 0, contract <= Double(Int64.max),
                   contract.rounded() == contract,
