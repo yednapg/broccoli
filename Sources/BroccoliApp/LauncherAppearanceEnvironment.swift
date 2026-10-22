@@ -11,15 +11,18 @@ struct LauncherAppearanceEnvironment: Equatable, Hashable, Sendable {
     let resolvedAppearance: LauncherPreviewResolvedAppearance
     let reducesMotion: Bool
     let backingScale: CGFloat
+    let nativeIconAppearance: UUID
 
     init(reducesTransparency: Bool, increasesContrast: Bool,
          resolvedAppearance: LauncherPreviewResolvedAppearance = .light,
-         reducesMotion: Bool = false, backingScale: CGFloat = 2) {
+         reducesMotion: Bool = false, backingScale: CGFloat = 2,
+         nativeIconAppearance: UUID = NativeIconAppearance.emptyIdentity) {
         self.reducesTransparency = reducesTransparency
         self.increasesContrast = increasesContrast
         self.resolvedAppearance = resolvedAppearance
         self.reducesMotion = reducesMotion
         self.backingScale = backingScale.isFinite ? max(1, backingScale) : 2
+        self.nativeIconAppearance = nativeIconAppearance
     }
 
     @MainActor static var current: Self {
@@ -28,7 +31,8 @@ struct LauncherAppearanceEnvironment: Equatable, Hashable, Sendable {
             increasesContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
             resolvedAppearance: NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light,
             reducesMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-            backingScale: NSScreen.main?.backingScaleFactor ?? 2
+            backingScale: NSScreen.main?.backingScaleFactor ?? 2,
+            nativeIconAppearance: NativeIconAppearance.shared.identity
         )
     }
 
@@ -37,7 +41,7 @@ struct LauncherAppearanceEnvironment: Equatable, Hashable, Sendable {
         IconRenderContext(
             appearance: mode == .system ? resolvedAppearance : (mode == .dark ? .dark : .light),
             increasesContrast: increasesContrast, pointSize: pointSize,
-            backingScale: backingScale ?? self.backingScale
+            backingScale: backingScale ?? self.backingScale, nativeAppearance: nativeIconAppearance
         )
     }
 }
@@ -51,13 +55,40 @@ struct IconRenderContext: Hashable, Sendable {
     let increasesContrast: Bool
     let pointSize: CGFloat
     let backingScale: CGFloat
+    let nativeAppearance: UUID
+    private let identityHash: Int
 
     init(appearance: LauncherPreviewResolvedAppearance, increasesContrast: Bool = false,
-         pointSize: CGFloat = 40, backingScale: CGFloat = 2) {
+         pointSize: CGFloat = 40, backingScale: CGFloat = 2,
+         nativeAppearance: UUID = NativeIconAppearance.emptyIdentity) {
         self.appearance = appearance
         self.increasesContrast = increasesContrast
         self.pointSize = pointSize.isFinite ? min(512, max(1, pointSize)) : 40
         self.backingScale = backingScale.isFinite ? min(8, max(1, backingScale)) : 2
+        self.nativeAppearance = nativeAppearance
+        var hasher = Hasher()
+        // Once native artwork has been sampled, that generation owns its appearance.
+        // A Dark Always icon must keep the same bitmap when Aqua changes to Dark Aqua.
+        hasher.combine(nativeAppearance == NativeIconAppearance.emptyIdentity ? appearance : .light)
+        hasher.combine(increasesContrast)
+        hasher.combine(self.pointSize)
+        hasher.combine(self.backingScale)
+        hasher.combine(nativeAppearance)
+        identityHash = hasher.finalize()
+    }
+
+    func hash(into hasher: inout Hasher) {
+        // Contexts are immutable and reused for all visible rows. Fold their identity
+        // once at construction, keeping the bitmap-cache lookup a single scalar hash.
+        hasher.combine(identityHash)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.nativeAppearance == rhs.nativeAppearance
+            && lhs.increasesContrast == rhs.increasesContrast
+            && lhs.pointSize == rhs.pointSize
+            && lhs.backingScale == rhs.backingScale
+            && (lhs.nativeAppearance != NativeIconAppearance.emptyIdentity || lhs.appearance == rhs.appearance)
     }
 
     var drawingAppearance: NSAppearance {
@@ -79,7 +110,8 @@ struct IconCacheKey: Hashable, Sendable {
     // Only Quick Look's NSCache needs an Objective-C key. Native icon lookups hash the
     // immutable values directly instead of formatting strings for every visible row.
     var thumbnailKey: NSString {
-        "\(context.appearance.rawValue):\(context.increasesContrast):\(context.pointSize):\(context.backingScale):\(source)" as NSString
+        let appearance = context.nativeAppearance == NativeIconAppearance.emptyIdentity ? context.appearance.rawValue : "native"
+        return "\(appearance):\(context.increasesContrast):\(context.pointSize):\(context.backingScale):\(context.nativeAppearance.uuidString):\(source)" as NSString
     }
 }
 

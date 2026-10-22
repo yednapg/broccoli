@@ -168,6 +168,7 @@ final class LauncherPreviewRenderer: ObservableObject {
 
     func beginSettingsSession() {
         guard !isSettingsSessionActive else { return }
+        NativeIconAppearance.shared.refresh()
         sampledEnvironment = environmentProvider()
         isSettingsSessionActive = true
         startEnvironmentObservation()
@@ -233,13 +234,15 @@ final class LauncherPreviewRenderer: ObservableObject {
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                        self?.iconProvider.refreshPreparedIcons()
+                NativeIconAppearance.shared.refresh()
+                self?.iconProvider.refreshPreparedIcons()
             }
         }
         effectiveAppearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor [weak self] in self?.refreshEnvironment() }
         }
-        for name in [NSApplication.didChangeScreenParametersNotification, NSWindow.didChangeBackingPropertiesNotification] {
+        for name in [NSApplication.didChangeScreenParametersNotification, NSWindow.didChangeBackingPropertiesNotification,
+                     NativeIconAppearance.didChangeNotification] {
             displayObservers.append(NotificationCenter.default.addObserver(
                 forName: name, object: nil, queue: .main
             ) { [weak self] _ in
@@ -470,7 +473,8 @@ final class LauncherPreviewContentView: NSView,
     private var iconContext: IconRenderContext {
         let context = descriptor.iconContext
         return IconRenderContext(appearance: context.appearance, increasesContrast: context.increasesContrast,
-            pointSize: context.pointSize, backingScale: window?.backingScaleFactor ?? context.backingScale)
+            pointSize: context.pointSize, backingScale: window?.backingScaleFactor ?? context.backingScale,
+            nativeAppearance: context.nativeAppearance)
     }
 
     override func viewDidChangeBackingProperties() {

@@ -910,7 +910,8 @@ final class LauncherThemeController {
         return descriptor(for: preferences, environment: .init(
             reducesTransparency: reducedTransparency, increasesContrast: increasedContrast,
             resolvedAppearance: resolvedSystemDark.map { $0 ? .dark : .light } ?? current.resolvedAppearance,
-            reducesMotion: current.reducesMotion, backingScale: current.backingScale))
+            reducesMotion: current.reducesMotion, backingScale: current.backingScale,
+            nativeIconAppearance: current.nativeIconAppearance))
     }
 
     func descriptor(for preferences: LauncherAppearancePreferences,

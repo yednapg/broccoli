@@ -9,6 +9,7 @@ import Foundation
 /// own version — a bundle's modification date, or the running OS build for system-vended
 /// content-type artwork — so an updated application or a macOS upgrade invalidates its
 /// entries instead of pinning stale pixels.
+/// `nativeAppearance` identifies the independent Icon & widget style generation.
 struct NativeIconDiskCacheKey: Hashable, Sendable {
     let source: String
     let validityToken: String
@@ -16,17 +17,27 @@ struct NativeIconDiskCacheKey: Hashable, Sendable {
     let increasesContrast: Bool
     let pointSize: CGFloat
     let backingScale: CGFloat
+    let nativeAppearance: UUID
 
     var fileName: String {
-        let descriptor = [
+        var components = [
             source,
             validityToken,
             NativeIconDiskCache.operatingSystemToken,
             appearance,
+        ]
+        // Explicit drawing contexts and startup before the first style sample can keep
+        // their old cache. A witnessed native style never consumes those legacy pixels.
+        if nativeAppearance != NativeIconAppearance.emptyIdentity {
+            components.insert("native-style-v1", at: 0)
+            components.append(nativeAppearance.uuidString)
+        }
+        components += [
             increasesContrast ? "contrast" : "standard",
             String(format: "%.2f", pointSize),
             String(format: "%.2f", backingScale),
-        ].joined(separator: "|")
+        ]
+        let descriptor = components.joined(separator: "|")
         let digest = SHA256.hash(data: Data(descriptor.utf8))
         return digest.map { String(format: "%02x", $0) }.joined() + ".png"
     }
@@ -54,10 +65,15 @@ final class NativeIconDiskCache: @unchecked Sendable {
 
     private let directory: URL?
     private let lock = NSLock()
-    private var hasPruned = false
+    private let maximumEntries: Int
+    private let pruneInterval: Int
+    private var writesUntilPrune = 0
 
-    init(directory: URL? = NativeIconDiskCache.defaultDirectory()) {
+    init(directory: URL? = NativeIconDiskCache.defaultDirectory(),
+         entryLimit: Int = NativeIconDiskCache.entryLimit, pruneInterval: Int = 64) {
         self.directory = directory
+        maximumEntries = max(1, entryLimit)
+        self.pruneInterval = max(1, pruneInterval)
     }
 
     static func defaultDirectory() -> URL? {
@@ -87,10 +103,11 @@ final class NativeIconDiskCache: @unchecked Sendable {
         return NativeIconDiskCacheKey(
             source: url.standardizedFileURL.path,
             validityToken: String(Int(modifiedAt.timeIntervalSince1970)),
-            appearance: context.appearance.rawValue,
+            appearance: context.nativeAppearance == NativeIconAppearance.emptyIdentity ? context.appearance.rawValue : "native",
             increasesContrast: context.increasesContrast,
             pointSize: context.pointSize,
-            backingScale: context.backingScale
+            backingScale: context.backingScale,
+            nativeAppearance: context.nativeAppearance
         )
     }
 
@@ -101,10 +118,11 @@ final class NativeIconDiskCache: @unchecked Sendable {
         NativeIconDiskCacheKey(
             source: "uti:" + identifier,
             validityToken: operatingSystemToken,
-            appearance: context.appearance.rawValue,
+            appearance: context.nativeAppearance == NativeIconAppearance.emptyIdentity ? context.appearance.rawValue : "native",
             increasesContrast: context.increasesContrast,
             pointSize: context.pointSize,
-            backingScale: context.backingScale
+            backingScale: context.backingScale,
+            nativeAppearance: context.nativeAppearance
         )
     }
 
@@ -153,27 +171,28 @@ final class NativeIconDiskCache: @unchecked Sendable {
         pruneIfNeeded(in: directory)
     }
 
-    /// One bounded sweep per process. The directory only grows when the user installs
-    /// applications or changes appearance, so continuous bookkeeping is not warranted.
+    /// Amortize sweeps across writes, including style generations created while the app
+    /// stays running. Disk entries remain bounded by the limit plus one write interval.
     private func pruneIfNeeded(in directory: URL) {
         lock.lock()
-        if hasPruned {
+        writesUntilPrune -= 1
+        if writesUntilPrune > 0 {
             lock.unlock()
             return
         }
-        hasPruned = true
+        writesUntilPrune = pruneInterval
         lock.unlock()
 
         guard let entries = try? FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles]
-        ), entries.count > Self.entryLimit else { return }
+        ), entries.count > maximumEntries else { return }
         let dated = entries.map { url -> (URL, Date) in
             let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
             return (url, values?.contentModificationDate ?? .distantPast)
         }.sorted { $0.1 < $1.1 }
-        for (url, _) in dated.prefix(dated.count - Self.entryLimit) {
+        for (url, _) in dated.prefix(dated.count - maximumEntries) {
             try? FileManager.default.removeItem(at: url)
         }
     }
