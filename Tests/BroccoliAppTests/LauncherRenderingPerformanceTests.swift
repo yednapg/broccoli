@@ -7,6 +7,29 @@ import XCTest
 /// preparation, not WindowServer compositing or the latency of pixels reaching the display.
 @MainActor
 final class LauncherRenderingPerformanceTests: XCTestCase {
+    func testNativeGlassSizingMeasurements() {
+        _ = NSApplication.shared
+        let reference = LauncherLiquidGlassSurfaceView(stabilizesMaterial: false)
+        let stable = LauncherLiquidGlassSurfaceView()
+        let isolated = LauncherLiquidGlassSurfaceView()
+        // Recreate the regressed ownership for a same-process CPU-layout comparison.
+        isolated.glass.contentView = isolated.contentHost
+        for surface in [reference, stable, isolated] {
+            surface.appearance = NSAppearance(named: .darkAqua)
+            surface.setContentView(NSView())
+        }
+        // Compare both policies in one process under the same load. These are CPU layout
+        // costs; the installed-window check still owns native compositing verification.
+        for (name, surface) in [("native", reference), ("stable", stable), ("isolated content", isolated)] {
+            measureSamples("\(name) glass resize cycle", count: 80) {
+                for height: CGFloat in [57, 241, 664, 57] {
+                    surface.setFrameSize(NSSize(width: 640, height: height))
+                    surface.layoutSubtreeIfNeeded()
+                }
+            }
+        }
+    }
+
     func testActionAppearancePublicationMeasurements() throws {
         _ = NSApplication.shared
         let isDark = LauncherAppearanceEnvironment.current.resolvedAppearance == .dark
@@ -112,6 +135,15 @@ final class LauncherRenderingPerformanceTests: XCTestCase {
         samples.sort()
         print(String(format: "RENDER background pane refresh: median %.4f ms, p95 %.4f ms",
                      samples[samples.count / 2], samples[Int(Double(samples.count) * 0.95)]))
+    }
+
+    func testNativeIconAppearanceSampleMeasurements() throws {
+        _ = NSApplication.shared
+        let appearance = LauncherAppearanceEnvironment.current.resolvedAppearance
+        let expected = try XCTUnwrap(NativeIconAppearance.sampleSystem(appearance))
+        measureSamples("native icon style sample (background in production)", count: 60) {
+            XCTAssertEqual(NativeIconAppearance.sampleSystem(appearance), expected)
+        }
     }
 
     private func measureSamples(_ label: String, count: Int, operation: () -> Void) {

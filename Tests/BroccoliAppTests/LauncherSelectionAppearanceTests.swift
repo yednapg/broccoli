@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class LauncherSelectionAppearanceTests: XCTestCase {
-    func testLightLiquidGlassUsesAccentSelectionAndMatchingForegrounds() throws {
+    func testLightLiquidGlassUsesSpotlightsNeutralBandAndKeepsForegrounds() throws {
         _ = NSApplication.shared
         var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
         preferences.mode = .light
@@ -16,9 +16,11 @@ final class LauncherSelectionAppearanceTests: XCTestCase {
             increasedContrast: false
         )
 
-        XCTAssertTrue(theme.selectionColor.isEqual(NSColor.controlAccentColor))
-        XCTAssertTrue(theme.selectedTextColor.isEqual(NSColor.alternateSelectedControlTextColor))
-        XCTAssertTrue(theme.selectedShortcutTextColor.isEqual(NSColor.alternateSelectedControlTextColor))
+        let band = try XCTUnwrap(theme.selectionColor.usingColorSpace(.sRGB))
+        XCTAssertEqual(band.redComponent, 0)
+        XCTAssertEqual(band.alphaComponent, LauncherLiquidGlassMetrics.lightSelectionOpacity, accuracy: 0.0001)
+        XCTAssertFalse(theme.selectionRecolorsContent)
+        XCTAssertNil(theme.selectionBandInkBlend)
 
         let result = try XCTUnwrap(LauncherPreviewFixture.standard.results.first)
         let row = ResultRowView()
@@ -35,9 +37,9 @@ final class LauncherSelectionAppearanceTests: XCTestCase {
             .first { $0.stringValue == LauncherNumericShortcut.label(forRow: 0, visibleResultCount: theme.visibleResultCount) })
 
         row.effectiveAppearance.performAsCurrentDrawingAppearance {
-            XCTAssertEqual(row.layer?.backgroundColor, theme.selectionColor.cgColor)
+            XCTAssertEqual(row.selectionBandView.layer?.backgroundColor, theme.selectionColor.cgColor)
         }
-        XCTAssertTrue(shortcut.textColor?.isEqual(NSColor.alternateSelectedControlTextColor) == true)
+        XCTAssertTrue(shortcut.textColor?.isEqual(NSColor.tertiaryLabelColor) == true)
 
         row.setSelected(false)
         XCTAssertTrue(shortcut.textColor?.isEqual(NSColor.tertiaryLabelColor) == true)
@@ -114,7 +116,7 @@ final class LauncherSelectionAppearanceTests: XCTestCase {
         XCTAssertTrue(contrasted.shortcut?.isEqual(NSColor.secondaryLabelColor) == true)
     }
 
-    func testDarkLiquidGlassUsesTheSameAccentSelectionContract() {
+    func testDarkLiquidGlassUsesSpotlightsNeutralBand() throws {
         _ = NSApplication.shared
         var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
         preferences.mode = .dark
@@ -125,8 +127,64 @@ final class LauncherSelectionAppearanceTests: XCTestCase {
             increasedContrast: false
         )
 
-        XCTAssertTrue(theme.selectionColor.isEqual(NSColor.controlAccentColor))
-        XCTAssertTrue(theme.selectedTextColor.isEqual(NSColor.alternateSelectedControlTextColor))
+        let band = try XCTUnwrap(theme.selectionColor.usingColorSpace(.sRGB))
+        XCTAssertEqual(band.redComponent, 35.0 / 255, accuracy: 0.0001)
+        XCTAssertEqual(band.greenComponent, 35.0 / 255, accuracy: 0.0001)
+        XCTAssertEqual(band.blueComponent, 35.0 / 255, accuracy: 0.0001)
+        XCTAssertEqual(band.alphaComponent, 1)
+        XCTAssertEqual(theme.selectionBandInkBlend, .plusLighter)
+        XCTAssertFalse(theme.selectionRecolorsContent)
+
+        let contrasted = LauncherThemeController().descriptor(
+            for: preferences,
+            reducedTransparency: false,
+            increasedContrast: true
+        )
+        XCTAssertTrue(contrasted.selectionColor.isEqual(NSColor.controlAccentColor))
+        XCTAssertTrue(contrasted.selectedTextColor.isEqual(NSColor.alternateSelectedControlTextColor))
+        XCTAssertTrue(contrasted.selectionRecolorsContent)
+        XCTAssertNil(contrasted.selectionBandInkBlend)
+    }
+
+    func testSelectionBlendResetsWhenAReusedRowChangesBandOrTheme() throws {
+        _ = NSApplication.shared
+        let result = try XCTUnwrap(LauncherPreviewFixture.standard.results.first)
+        let row = ResultRowView()
+        var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
+        preferences.mode = .dark
+        var usesAccent = false
+        row.selectionBandColor = { theme in usesAccent ? .controlAccentColor : theme.selectionColor }
+
+        func configure(contrast: Bool = false) {
+            let theme = LauncherThemeController().descriptor(
+                for: preferences, reducedTransparency: false, increasedContrast: contrast)
+            row.configure(
+                result: result, icon: LauncherPreviewIconProvider().image(for: result.entry),
+                confirmation: false, row: 0, selected: true, theme: theme)
+        }
+
+        configure()
+        XCTAssertEqual(LauncherInkBlend.applied(to: row.selectionBandView), .plusLighter)
+        row.setSelected(false)
+        XCTAssertNil(LauncherInkBlend.applied(to: row.selectionBandView))
+        row.setSelected(true)
+        XCTAssertEqual(LauncherInkBlend.applied(to: row.selectionBandView), .plusLighter)
+        usesAccent = true
+        row.setSelected(true)
+        XCTAssertNil(LauncherInkBlend.applied(to: row.selectionBandView))
+        usesAccent = false
+        row.setSelected(true)
+        XCTAssertEqual(LauncherInkBlend.applied(to: row.selectionBandView), .plusLighter)
+        configure(contrast: true)
+        XCTAssertNil(LauncherInkBlend.applied(to: row.selectionBandView))
+        configure()
+        XCTAssertEqual(LauncherInkBlend.applied(to: row.selectionBandView), .plusLighter)
+        preferences.mode = .light
+        configure()
+        XCTAssertNil(LauncherInkBlend.applied(to: row.selectionBandView))
+        preferences.design = .minimal
+        configure()
+        XCTAssertNil(LauncherInkBlend.applied(to: row.selectionBandView))
     }
 
     /// Typing or erasing used to keep the previous query's pick. When that entry ranked lower
