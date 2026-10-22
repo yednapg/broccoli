@@ -3232,7 +3232,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         } else {
             nil
         }
-        inlineSuggestion = LauncherInlineSuggestionManager.suggestion(from: results)
+        inlineSuggestion = LauncherInlineSuggestionManager.suggestion(from: results, mode: currentMode)
         let listedResults = results.filter {
             $0.entry.id != inlineSuggestion?.entry.id
         }
