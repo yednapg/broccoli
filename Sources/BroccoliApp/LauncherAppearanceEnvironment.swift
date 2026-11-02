@@ -119,6 +119,8 @@ extension LauncherAppearancePreferences {
     func hasSameLayout(as other: Self) -> Bool {
         var lhs = self
         var rhs = other
+        lhs.glassColour = LauncherGlassColourPreferences()
+        rhs.glassColour = LauncherGlassColourPreferences()
         lhs.mode = .system
         rhs.mode = .system
         lhs.originX = 0

@@ -904,6 +904,11 @@ struct LauncherSearchFieldResult {
 }
 
 final class LauncherNativeSearchField: NSSearchField {
+    /// Editing claims this nonactivating panel's keyboard focus without activating its app.
+    override var needsPanelToBecomeKey: Bool {
+        isEnabled && isEditable && super.acceptsFirstResponder
+    }
+
     private let centeredPlaceholderView = LauncherSearchPlaceholderView(frame: .zero)
     private let accessoryInkView = LauncherSearchAccessoryInkView(frame: .zero)
     private let inkCeilingView = LauncherSearchInkCeilingView(frame: .zero)
@@ -1732,6 +1737,8 @@ private final class LauncherPanel: NSPanel {
         let implementation = unsafeBitCast(method_getImplementation(method), to: Function.self)
         return implementation(window, shadowOptionsSelector)
     }
+
+    override func cancelOperation(_ sender: Any?) { onCommand?(.cancel) }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if let forward = LauncherCategoryShortcut.direction(for: event) {
@@ -2731,7 +2738,6 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private let iconCache: IconCache
     private let themeController = LauncherThemeController()
     private let environmentProvider: @MainActor () -> LauncherAppearanceEnvironment
-    private let requestApplicationActivation: @MainActor () -> Void
     private var needsPresentationIconRefresh = false
     /// AppKit's first table display is slow enough to postpone the first Minimal expansion.
     /// It is paid once while the compact bar is already visible.
@@ -2764,6 +2770,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private var resultsMotionHeightConstraint: NSLayoutConstraint?
     private var currentMode: LauncherMode = .main
     private var presentationSessionActive = false
+    /// Queued responder work belongs to one opening, never a later reopening or drag.
+    private var presentationGeneration: UInt64 = 0
     /// Liquid Glass starts as one compact search capsule. Any useful match opens one stable
     /// result viewport so a single Finder/application result is never hidden in the header.
     private var liquidResultsExpanded = false
@@ -2785,13 +2793,12 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private var resizeDeadline: LauncherScheduledMotionCallback?
     /// Liquid Glass's height spring and appearance pop share one display-refresh clock, so a
     /// keystroke during the pop still moves the window once per frame.
-    private lazy var motionClock = LauncherMotionClock { [weak self] time in
+    private lazy var motionClock = LauncherMotionClock(now: motionTime) { [weak self] time in
         self?.stepMotion(at: time)
     }
     private var heightSpring: LauncherSpringMotion?
     /// Horizontal scale about the panel's center; 1 is the theme's width.
-    private var appearSpring: LauncherSpringMotion?
-    private var appearStartsOnNextFrame = false
+    private var appearMotion: LauncherPresentationMotion?
     /// When the last stepped frame reaches the screen. A retarget continues from there.
     private var lastMotionFrameTime: CFTimeInterval = 0
     private let expansionAnimationDuration: (@MainActor () -> TimeInterval)?
@@ -2811,6 +2818,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private var nativeDragLocalMouseUpMonitor: Any?
     private var nativeDragGlobalMouseUpMonitor: Any?
     private var nativeDragEndPoll: Timer?
+    private let alignmentGuides = LauncherAlignmentGuides()
 
     private var searchField: NSTextField { nativeSearchField }
 
@@ -2838,11 +2846,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         environmentProvider: @escaping @MainActor () -> LauncherAppearanceEnvironment = { .current },
         expansionAnimationDuration: (@MainActor () -> TimeInterval)? = nil,
         iconCache: IconCache? = nil,
-        requestApplicationActivation: @escaping @MainActor () -> Void = { NSApp.activate() },
         motionTime: @escaping @MainActor () -> CFTimeInterval = { CACurrentMediaTime() }
     ) {
         self.environmentProvider = environmentProvider
-        self.requestApplicationActivation = requestApplicationActivation
         self.expansionAnimationDuration = expansionAnimationDuration
         self.motionTime = motionTime
         self.iconCache = iconCache ?? IconCache()
@@ -2899,7 +2905,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         resizeAnimation != nil || pendingExpansionTarget != nil || heightSpring != nil
     }
     /// True while Liquid Glass's appearance pop is still moving the panel's sides.
-    var isAppearMotionInFlight: Bool { appearSpring != nil }
+    var isAppearMotionInFlight: Bool { appearMotion != nil }
     /// The display-refresh clock runs only while a spring is moving.
     var isMotionClockRunning: Bool { motionClock.isRunning }
     var windowCornerMaskRadius: CGFloat? { panel.cornerMaskRadius }
@@ -2956,6 +2962,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private func applyVisualAppearance(_ next: LauncherThemeDescriptor) {
         theme = next
         panel.appearance = theme.appearance
+        liquidGlassSurface.updateAppearance(theme)
         searchField.textColor = theme.searchTextColor
         // Updating foreground attributes does not replace the field editor or its marked text.
         if let editor = searchField.currentEditor() as? NSTextView {
@@ -3042,6 +3049,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private func applyAppearanceNow(_ preferences: LauncherAppearancePreferences, descriptor: LauncherThemeDescriptor? = nil) {
         let oldFrame = panel.frame
         cancelPendingPanelMotion()
+        cancelAppearMotion()
         pendingAppearance = nil
         appliedAppearance = preferences
         theme = descriptor ?? themeController.descriptor(for: preferences, environment: environmentProvider())
@@ -3123,22 +3131,23 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     static let automatedTestOrigin = NSPoint(x: -16_000, y: -16_000)
 
     func show(on screen: NSScreen?) {
-        present(on: screen, origin: nil, animatesAppearance: true, activatesApplication: true)
+        present(on: screen, origin: nil, animatesAppearance: true)
     }
 
     /// Presents a real key window off-screen so tests can use the field editor without
     /// placing the launcher on the developer's desktop.
-    func showForAutomatedTests(animatesAppearance: Bool = false, activatesApplication: Bool = false) {
-        present(on: nil, origin: Self.automatedTestOrigin, animatesAppearance: animatesAppearance,
-                activatesApplication: activatesApplication)
+    func showForAutomatedTests(animatesAppearance: Bool = false) {
+        present(on: nil, origin: Self.automatedTestOrigin, animatesAppearance: animatesAppearance)
     }
 
-    private func present(on screen: NSScreen?, origin: NSPoint?, animatesAppearance: Bool,
-                         activatesApplication: Bool) {
+    private func present(on screen: NSScreen?, origin: NSPoint?, animatesAppearance: Bool) {
         NSAnimationContext.beginGrouping()
         NSAnimationContext.current.duration = 0
         NSAnimationContext.current.allowsImplicitAnimation = false
         defer { NSAnimationContext.endGrouping() }
+        presentationGeneration &+= 1
+        let generation = presentationGeneration
+        cancelAppearMotion()
         if let appliedAppearance { applyAppearance(appliedAppearance) }
         needsPresentationIconRefresh = true
         presentationSessionActive = true
@@ -3173,24 +3182,26 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         } else {
             position(on: screen ?? NSScreen.main ?? NSScreen.screens.first)
         }
-        if animatesAppearance { beginAppearMotion() }
         panel.ignoresMouseEvents = false
         panel.acceptsMouseMovedEvents = true
+        // Order and focus without exposing the hidden window's inactive glass or its
+        // pre-editor contents. Input is ready in this turn, before the opening is revealed.
+        panel.alphaValue = 0
+        // NSPanel's nonactivating style claims keyboard focus while the preceding app
+        // retains its active-window appearance and menu bar ownership.
+        panel.makeKeyAndOrderFront(nil)
+        focusSearchField(movingCaretToEnd: true)
+        if animatesAppearance { beginAppearMotion() } else { panel.alphaValue = 1 }
         panel.contentView?.layoutSubtreeIfNeeded()
         panel.contentView?.displayIfNeeded()
         if theme.surface == .glass { liquidGlassSurface.finishAppearanceFade() }
         if panel.hasShadow { panel.invalidateShadow() }
-        // Being key inside an inactive app is not sufficient evidence that WindowServer
-        // moved keyboard ownership away from the previous app. Request app activation too;
-        // applicationDidBecomeActive reasserts this responder when the handoff completes.
-        if activatesApplication { requestApplicationActivation() }
-        panel.makeKeyAndOrderFront(nil)
-        focusSearchField(movingCaretToEnd: true)
         warmFirstExpansionDisplay()
-        // Menu tracking, Space transitions, and application activation can delay key-window
+        // Menu tracking and Space transitions can delay key-window
         // commitment. Reassert the field editor on the next AppKit turn as well.
         DispatchQueue.main.async { [weak self] in
-            self?.restoreSearchFocusIfVisible()
+            guard let self, self.presentationGeneration == generation else { return }
+            self.restoreSearchFocusIfVisible()
         }
     }
 
@@ -3242,7 +3253,12 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     func dismiss(notify: Bool = true) {
+        presentationGeneration &+= 1
+        alignmentGuides.hide()
         guard panel.isVisible else {
+            cancelPendingPanelMotion()
+            cancelAppearMotion()
+            motionClock.stop()
             // A panel configured with hidesOnDeactivate can become non-visible just before
             // AppKit delivers its resign-key callback. Finish any queued restyle here so the
             // next hotkey only reattaches the already-prepared view hierarchy.
@@ -3254,19 +3270,19 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         if isNativeWindowDragActive {
             finishNativeWindowDrag()
         }
-        // Drop any pending or in-flight height motion before the panel leaves the screen;
-        // the next presentation reuses this controller with fresh geometry.
-        holdsRowsForCollapse = false
-        rowsHeldForClip = []
-        cancelPendingPanelMotion()
-        cancelAppearMotion()
-        motionClock.invalidate()
         panel.makeFirstResponder(nil)
         panel.endEditing(for: nil)
         panel.acceptsMouseMovedEvents = false
         panel.ignoresMouseEvents = true
         panel.orderOut(nil)
         retainedContentView = panel.contentView
+        // Restore opacity and rest geometry only after ordering out. Cancelling during the
+        // fade must not reveal a fully bright frame before the window disappears.
+        holdsRowsForCollapse = false
+        rowsHeldForClip = []
+        cancelPendingPanelMotion()
+        cancelAppearMotion()
+        motionClock.stop()
         if let pendingAppearance { applyAppearanceNow(pendingAppearance) }
         isProgrammaticallyHiding = false
         confirmationEntryID = nil
@@ -3309,7 +3325,12 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         } else {
             nil
         }
-        inlineSuggestion = LauncherInlineSuggestionManager.suggestion(from: results, mode: currentMode)
+        let emptyCategory = theme.showsCategoryChips
+            && LauncherSearchFieldAccessoryPolicy.hasVisibleQuery(query)
+            && !categoryChips.isEmpty
+            ? categoryChips.active : nil
+        inlineSuggestion = LauncherInlineSuggestionManager.suggestion(
+            from: results, mode: currentMode, emptyCategory: emptyCategory)
         let listedResults = results.filter {
             $0.entry.id != inlineSuggestion?.entry.id
         }
@@ -3580,6 +3601,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     func windowDidMove(_ notification: Notification) {
+        updateNativeDragGuides()
         // `performDrag(with:)` returns immediately. If the drag already ended without a
         // delivered mouse-up, the last move is the signal to persist origin.
         finishNativeWindowDragIfMouseIsUp()
@@ -3598,8 +3620,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         panel.appearance = theme.appearance
         panel.hasShadow = theme.hasShadow
         panel.animationBehavior = .none
-        // The panel can claim key status immediately, while the explicit activation request
-        // on presentation completes the keyboard handoff from the previous application.
+        // Claim keyboard focus immediately; the nonactivating panel leaves its caller active.
         panel.becomesKeyOnlyIfNeeded = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         // Resignation is handled explicitly by windowDidResignKey. Automatic panel hiding can
@@ -3650,6 +3671,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         let surface: NSView
         switch theme.surface {
         case .glass:
+            liquidGlassSurface.updateAppearance(theme)
             liquidGlassSurface.frame = surfaceFrame
             liquidGlassSurface.layoutSubtreeIfNeeded()
             liquidGlassSurface.setContentView(content)
@@ -3889,7 +3911,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     private func focusSearchField(movingCaretToEnd: Bool = true) {
-        guard panel.isVisible else { return }
+        guard panel.isVisible, searchField.isEnabled, searchField.isEditable,
+              searchField.acceptsFirstResponder else { return }
         let previousSelection = (searchField.currentEditor() as? NSTextView)?.selectedRange()
         guard panel.makeFirstResponder(searchField) else { return }
         nativeSearchField.configureCurrentFieldEditor()
@@ -3931,6 +3954,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             placeholder = "Filter history"
         }
         searchField.setAccessibilityLabel(currentMode.searchTitle)
+        searchField.setAccessibilityHelp("Type to search applications, settings, and actions")
         if placeholder.isEmpty {
             nativeSearchField.setCenteredPlaceholder(nil)
         } else {
@@ -4321,20 +4345,33 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             // with the spring's small first step instead of a jump.
             stepMotion(at: max(now, startTime + refreshInterval))
         }
-        if heightSpring != nil || appearSpring != nil { motionClock.start(on: panel.screen) }
+        if heightSpring != nil || appearMotion != nil { motionClock.start(on: panel.screen) }
     }
 
-    /// Liquid Glass's hotkey presentation: the bar opens slightly wide and wobbles to its
-    /// width about a fixed center. Only the frame moves; the field is already key.
+    /// Liquid Glass's hotkey presentation shares one epoch for its horizontal spring and
+    /// whole-window fade. The ordered panel and field editor are already key and ready.
     private func beginAppearMotion() {
-        appearSpring = nil
-        guard theme.design == .liquidGlass, cachedExpansionAnimationDuration > 0 else { return }
-        appearSpring = Self.appearSpring(at: CACurrentMediaTime())
-        appearStartsOnNextFrame = true
-        applyPanelGeometry(
-            appearFrame(scale: LauncherMotionMetrics.liquidGlassAppearInitialScale, height: panel.frame.height),
-            display: false
+        appearMotion = nil
+        guard theme.design == .liquidGlass, cachedExpansionAnimationDuration > 0 else {
+            panel.alphaValue = 1
+            return
+        }
+        let startTime = motionTime()
+        let motion = LauncherPresentationMotion(
+            spring: LauncherMotionMetrics.liquidGlassAppearSpring,
+            initialScale: LauncherMotionMetrics.liquidGlassAppearInitialScale,
+            initialVelocity: LauncherMotionMetrics.liquidGlassAppearInitialVelocity,
+            initialOpacity: LauncherMotionMetrics.liquidGlassAppearInitialOpacity,
+            fadeDuration: LauncherMotionMetrics.liquidGlassAppearFadeDuration,
+            fadeExponent: LauncherMotionMetrics.liquidGlassAppearFadeExponent,
+            at: startTime
         )
+        appearMotion = motion
+        lastMotionFrameTime = startTime
+        applyPanelGeometry(
+            appearFrame(scale: motion.scale(at: startTime), height: panel.frame.height),
+            display: false
+        ) { panel.alphaValue = motion.opacity(at: startTime) }
         motionClock.start(on: panel.screen)
     }
 
@@ -4342,23 +4379,11 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         1 / Double(max(1, panel.screen?.maximumFramesPerSecond ?? 60))
     }
 
-    /// A newly ordered window reaches the screen a few frames after `orderFront`, showing the
-    /// widest frame set before it. The pop's clock starts there, so the first display-link
-    /// frame is the spring's second, as in the reference interface's recording.
-    private static func appearSpring(at time: CFTimeInterval) -> LauncherSpringMotion {
-        LauncherSpringMotion(
-            spring: LauncherMotionMetrics.liquidGlassAppearSpring,
-            from: LauncherMotionMetrics.liquidGlassAppearInitialScale,
-            velocity: LauncherMotionMetrics.liquidGlassAppearInitialVelocity,
-            to: 1,
-            at: time
-        )
-    }
-
     /// Ends the appearance pop early at the theme's width, centered where it was.
     private func cancelAppearMotion() {
-        guard appearSpring != nil else { return }
-        appearSpring = nil
+        panel.alphaValue = 1
+        guard appearMotion != nil else { return }
+        appearMotion = nil
         applyPanelGeometry(appearFrame(scale: 1, height: panel.frame.height), display: panel.isVisible)
         if heightSpring == nil { motionClock.stop() }
     }
@@ -4385,7 +4410,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         guard panel.isVisible, !isNativeWindowDragActive else {
             // Dismissal and the end of a drag commit their own geometry.
             heightSpring = nil
-            appearSpring = nil
+            appearMotion = nil
+            panel.alphaValue = 1
             motionClock.stop()
             return
         }
@@ -4398,25 +4424,23 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         }
         var frame = LauncherPanelGeometry.resizing(panel.frame, toHeight: height)
         var appearSettled = false
-        if appearSpring != nil, appearStartsOnNextFrame {
-            appearSpring = Self.appearSpring(at: time - refreshInterval)
-            appearStartsOnNextFrame = false
-        }
-        if let spring = appearSpring {
+        var opacity = 1.0
+        if let motion = appearMotion {
             // Half a point at either side, in units of scale.
             let sideTolerance = tolerance / max(1, Double(theme.width) / 2)
-            appearSettled = spring.isSettled(at: time, tolerance: sideTolerance)
-            frame = appearFrame(scale: appearSettled ? 1 : spring.value(at: time), height: height)
+            appearSettled = motion.isSettled(at: time, tolerance: sideTolerance)
+            frame = appearFrame(scale: appearSettled ? 1 : motion.scale(at: time), height: height)
+            opacity = appearSettled ? 1 : motion.opacity(at: time)
         }
         let shapeChanged = frame.size != panel.frame.size
-        applyPanelGeometry(frame, display: true)
+        applyPanelGeometry(frame, display: true) { panel.alphaValue = opacity }
         if shapeChanged, panel.hasShadow { panel.invalidateShadow() }
-        if appearSettled { appearSpring = nil }
+        if appearSettled { appearMotion = nil }
         if heightSettled {
             heightSpring = nil
             finishPanelMotion()
         }
-        if heightSpring == nil, appearSpring == nil { motionClock.stop() }
+        if heightSpring == nil, appearMotion == nil { motionClock.stop() }
     }
 
     /// Reduce Motion (sampled through the controller's environment) collapses the motion to
@@ -4566,7 +4590,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         setResultsViewportMotionHeight(nil)
         stopResizeAnimation()
         heightSpring = nil
-        if appearSpring == nil { motionClock.stop() }
+        if appearMotion == nil { motionClock.stop() }
     }
 
     func refreshSelectionBandColor() {
@@ -4654,6 +4678,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     /// persistence is driven by monitors, `windowDidMove`, and a button-state poll.
     private func beginNativeWindowDrag(with event: NSEvent) {
         guard !isNativeWindowDragActive else { return }
+        presentationGeneration &+= 1
         // The pop ends at the theme's width before Window Server takes the frame; the drag's
         // end restarts any height change from where the window was dropped.
         cancelAppearMotion()
@@ -4661,6 +4686,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         heightSpring = nil
         motionClock.stop()
         isNativeWindowDragActive = true
+        updateNativeDragGuides()
         installNativeDragEndObservers()
         panel.performDrag(with: event)
         if NSEvent.pressedMouseButtons & 1 == 0 {
@@ -4705,13 +4731,26 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     private func finishNativeWindowDragIfMouseIsUp() {
-        guard isNativeWindowDragActive, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        guard isNativeWindowDragActive else { return }
+        if NSEvent.pressedMouseButtons & 1 != 0 {
+            updateNativeDragGuides()
+            return
+        }
         finishNativeWindowDrag()
+    }
+
+    private func updateNativeDragGuides() {
+        guard isNativeWindowDragActive, panel.isVisible,
+              let screen = clampingScreen(for: panel.frame) ?? panel.screen else { return }
+        alignmentGuides.update(referenceSize: NSSize(width: theme.width, height: theme.searchHeight),
+                               visibleFrame: screen.visibleFrame,
+                               level: panel.level, appearance: panel.appearance)
     }
 
     private func finishNativeWindowDrag() {
         guard isNativeWindowDragActive else { return }
         isNativeWindowDragActive = false
+        alignmentGuides.hide()
         removeNativeDragEndObservers()
         commitMove()
         if panel.isVisible { resizePanel(to: desiredPanelHeight, display: true) }

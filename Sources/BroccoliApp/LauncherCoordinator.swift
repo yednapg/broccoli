@@ -423,8 +423,8 @@ final class LauncherCoordinator {
             return
         }
         NativeIconAppearance.shared.refresh()
-        // A panel can remain nominally visible while its process is no longer active during
-        // an AppKit ordering transition. Treat that as stale presentation state: close it
+        // A panel can remain nominally visible after losing key status during an AppKit
+        // ordering transition. Treat that as stale presentation state: close it
         // without reactivating its old owner, then make this hotkey press a fresh presentation.
         if panel.isVisible {
             panel.dismiss(notify: false)
@@ -999,8 +999,8 @@ final class LauncherCoordinator {
             previousKeyWindow.makeKeyAndOrderFront(nil)
             previousKeyWindow.makeFirstResponder(previousFirstResponder)
         } else if !previousApplication.isActive {
-            // Presentation explicitly activates Broccoli to own keyboard input. Return to
-            // the captured caller only on an intentional dismissal, never an outside click.
+            // The nonactivating panel normally leaves its caller active. Restore only
+            // when a modal interaction changed activation, never after an outside click.
             previousApplication.activate(
                 options: activateAllWindows ? [.activateAllWindows] : []
             )

@@ -10,6 +10,11 @@ SOURCE_EXECUTABLE="${SOURCE_APP}/Contents/MacOS/Broccoli"
 INSTALLED_EXECUTABLE="${INSTALLED_APP}/Contents/MacOS/Broccoli"
 STAGING_APP="${APPLICATIONS_DIR}/.Broccoli.app.installing-$$"
 BACKUP_APP="${APPLICATIONS_DIR}/.Broccoli.app.previous-$$"
+BACKGROUND_INSTALL="${BROCCOLI_BACKGROUND_INSTALL:-0}"
+if [[ "${BACKGROUND_INSTALL}" != "0" && "${BACKGROUND_INSTALL}" != "1" ]]; then
+  print -u2 "BROCCOLI_BACKGROUND_INSTALL must be 0 or 1."
+  exit 2
+fi
 
 cleanup() {
   [[ ! -e "${STAGING_APP}" ]] || rm -rf -- "${STAGING_APP}"
@@ -36,7 +41,7 @@ stop_running_copy() {
 }
 
 print "==> Verifying Broccoli"
-VERIFY_UNIVERSAL=0 zsh "${SCRIPT_DIR}/verify.sh"
+BROCCOLI_BACKGROUND_INSTALL="${BACKGROUND_INSTALL}" VERIFY_UNIVERSAL="${VERIFY_UNIVERSAL:-0}" zsh "${SCRIPT_DIR}/verify.sh"
 
 [[ -d "${SOURCE_APP}" ]] || {
   print -u2 "Verified build is missing: ${SOURCE_APP}"
@@ -63,7 +68,11 @@ codesign --verify --deep --strict "${INSTALLED_APP}"
 [[ ! -e "${BACKUP_APP}" ]] || rm -rf -- "${BACKUP_APP}"
 
 print "==> Relaunching Broccoli"
-open "${INSTALLED_APP}"
+if [[ "${BACKGROUND_INSTALL}" == "1" ]]; then
+  open -g "${INSTALLED_APP}" --args --background
+else
+  open "${INSTALLED_APP}"
+fi
 INSTALLED_PROCESS_PATTERN="^${INSTALLED_EXECUTABLE}([[:space:]].*)?$"
 SOURCE_PROCESS_PATTERN="^${SOURCE_EXECUTABLE}([[:space:]].*)?$"
 for _ in {1..50}; do

@@ -2,7 +2,7 @@
 import Carbon
 
 /// What a finished launch should present. Opening Broccoli by hand shows Settings.
-/// A login-item launch stays silent.
+/// Login-item and explicit background launches stay silent.
 enum ApplicationLaunchPresentation: Equatable {
     case none
     case launcher
@@ -14,6 +14,7 @@ enum ApplicationLaunchRouter {
         arguments: [String],
         launchedAsLoginItem: Bool
     ) -> ApplicationLaunchPresentation {
+        if arguments.contains("--background") { return .none }
         if arguments.contains("--show-launcher") { return .launcher }
         if arguments.contains("--show-settings") { return .settings }
         return launchedAsLoginItem ? .none : .settings

@@ -27,6 +27,9 @@ struct AppearanceSettingsPane: View {
                     .pickerStyle(.segmented)
                     .frame(width: 230)
                 }
+                if preferences.appearance.design == .liquidGlass {
+                    glassColourControls
+                }
                 NativeSettingsRow(
                     title: "Visible Results",
                     subtitle: "Rows shown before the list scrolls"
@@ -73,6 +76,46 @@ struct AppearanceSettingsPane: View {
                 ) {
                     onNavigate(.launcherPreview)
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var glassColourControls: some View {
+        NativeSettingsRow(title: "Custom Glass Colour", subtitle: "Colour fades from the top into the glass below. Off restores the original appearance.") {
+            Toggle("Custom Glass Colour", isOn: appearanceBinding(\.glassColour.enabled))
+                .labelsHidden()
+                .settingsToggleAccessibility("Custom Glass Colour", isOn: preferences.appearance.glassColour.enabled)
+        }
+        if preferences.appearance.glassColour.enabled {
+            NativeSettingsRow(title: "Glass Colour", subtitle: "Accessibility settings take priority over custom colour.") {
+                ColorPicker("Glass Colour", selection: glassColourBinding, supportsOpacity: false)
+                    .labelsHidden()
+            }
+            NativeSettingsRow(title: "Tint Strength", subtitle: "Controls the colour at the top; the glass below stays translucent.") {
+                HStack(spacing: 8) {
+                    Slider(value: appearanceBinding(\.glassColour.strength), in: 0...1)
+                        .accessibilityLabel("Tint Strength")
+                        .accessibilityValue("\(Int(preferences.appearance.glassColour.strength * 100)) percent")
+                    Text("\(Int(preferences.appearance.glassColour.strength * 100))%")
+                        .monospacedDigit()
+                        .frame(width: 40, alignment: .trailing)
+                }
+                .frame(width: 220)
+            }
+        }
+    }
+
+    private var glassColourBinding: Binding<Color> {
+        Binding {
+            let colour = preferences.appearance.glassColour
+            return Color(.sRGB, red: colour.red, green: colour.green, blue: colour.blue, opacity: 1)
+        } set: { value in
+            guard let colour = NSColor(value).usingColorSpace(.sRGB) else { return }
+            updateAppearance {
+                $0.glassColour.red = colour.redComponent
+                $0.glassColour.green = colour.greenComponent
+                $0.glassColour.blue = colour.blueComponent
             }
         }
     }

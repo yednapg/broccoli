@@ -23,7 +23,12 @@ final class LauncherLiquidGlassSurfaceView: NSView {
     /// The same visible glass fills both the compact capsule and expanded panel.
     let glass = NSGlassEffectView()
     let contentHost = NSView()
+    /// Absent when disabled, so the default renderer has its original layer hierarchy.
+    private(set) var colourGradientLayer: CAGradientLayer?
     private var hostedContent: NSView?
+    private var appliedColourPreferences: LauncherGlassColourPreferences?
+    private var appliedGradientBounds: CGRect?
+    private var appliedGradientScale: CGFloat?
     private let stabilizesMaterial: Bool
 
     private struct MaterialPathKey: Equatable {
@@ -55,7 +60,7 @@ final class LauncherLiquidGlassSurfaceView: NSView {
         _ = interactive
 
         // Configure the persistent surface once. Resizing must not select a different style
-        // or tint; only the appearance selects the tint.
+        // or tint; only the effective appearance selects the native material tint.
         glass.style = LauncherLiquidGlassMetrics.glassStyle
         glass.cornerRadius = Self.cornerRadius
         addSubview(glass)
@@ -113,6 +118,7 @@ final class LauncherLiquidGlassSurfaceView: NSView {
         if glass.cornerRadius != radius { glass.cornerRadius = radius }
         if contentHost.layer?.cornerRadius != radius { contentHost.layer?.cornerRadius = radius }
         if contentHost.layer?.cornerCurve != curve { contentHost.layer?.cornerCurve = curve }
+        if let colourGradientLayer { layoutColourGradient(colourGradientLayer) }
         updateNativeMaterialPath()
     }
 
@@ -159,11 +165,70 @@ final class LauncherLiquidGlassSurfaceView: NSView {
         contentHost.layer?.removeAnimation(forKey: kCATransition)
     }
 
+    func updateAppearance(_ theme: LauncherThemeDescriptor) {
+        // Preserve the system's readable material under accessibility overrides.
+        let eligible = theme.design == .liquidGlass
+            && !theme.environment.reducesTransparency && !theme.environment.increasesContrast
+        updateColourGradient(eligible ? theme.glassColour : nil)
+        updateTint()
+    }
+
     private func updateTint() {
         let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let tint = LauncherLiquidGlassMetrics.glassTint(isDark: isDark)
         if glass.tintColor != tint { glass.tintColor = tint }
         updateNativeMaterialPath()
+    }
+
+    private func updateColourGradient(_ customization: LauncherGlassColourPreferences?) {
+        var colour = customization ?? LauncherGlassColourPreferences()
+        colour.sanitize()
+        guard colour.enabled, colour.strength > 0 else {
+            guard let colourGradientLayer else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            colourGradientLayer.removeFromSuperlayer()
+            self.colourGradientLayer = nil
+            appliedColourPreferences = nil
+            appliedGradientBounds = nil
+            appliedGradientScale = nil
+            CATransaction.commit()
+            return
+        }
+        guard appliedColourPreferences != colour || colourGradientLayer == nil else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let gradient: CAGradientLayer
+        if let colourGradientLayer {
+            gradient = colourGradientLayer
+        } else {
+            gradient = CAGradientLayer()
+            gradient.startPoint = CGPoint(x: 0.5, y: 1)
+            gradient.endPoint = CGPoint(x: 0.5, y: 0)
+            // Use the existing content clip. A second inset rounded mask leaves a
+            // hard strip beside the native rim, making the edge read as two contours.
+            contentHost.layer?.insertSublayer(gradient, at: 0)
+            colourGradientLayer = gradient
+        }
+        gradient.colors = LauncherLiquidGlassMetrics.glassColourGradient(colour)
+        appliedColourPreferences = colour
+        layoutColourGradient(gradient)
+        CATransaction.commit()
+    }
+
+    private func layoutColourGradient(_ gradient: CAGradientLayer) {
+        let scale = window?.backingScaleFactor ?? 2
+        guard appliedGradientBounds != contentHost.bounds || appliedGradientScale != scale else { return }
+        appliedGradientBounds = contentHost.bounds
+        appliedGradientScale = scale
+        // Keep the fade anchored to the search band. Stretching it with the results
+        // would turn the whole expanded panel into a coloured sheet again.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.contentsScale = scale
+        gradient.frame = contentHost.bounds
+        gradient.locations = LauncherLiquidGlassMetrics.glassColourGradientLocations(forHeight: bounds.height)
+        CATransaction.commit()
     }
 
     func setContentView(_ view: NSView) {

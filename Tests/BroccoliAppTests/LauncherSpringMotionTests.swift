@@ -114,13 +114,15 @@ final class LauncherSpringMotionTests: XCTestCase {
             at: 0
         )
         let curve = samples(motion, over: 0.5)
-        XCTAssertEqual(motion.value(at: 0), 1.0214, accuracy: 0.0001, "the reference interface's first frame is 2.1% wide")
+        XCTAssertEqual(motion.value(at: 0) * 1282.3, 1383.972, accuracy: 2,
+                       "The first visible contact line includes the wide initial phase")
         let narrowest = curve.min { $0.value < $1.value }!
-        XCTAssertEqual(narrowest.value, 0.9875, accuracy: 0.003, "The reference narrows by 1.25%")
-        XCTAssertEqual(narrowest.time, 0.067, accuracy: 0.01)
-        let rebound = curve.filter { $0.time > 0.1 }.max { $0.value < $1.value }!
-        XCTAssertEqual(rebound.value, 1.0014, accuracy: 0.001)
-        XCTAssertEqual(rebound.time, 0.2, accuracy: 0.02)
+        XCTAssertEqual(narrowest.value * 1282.3, 1268.296, accuracy: 2,
+                       "The reference narrows about 1.1% past its rest width")
+        XCTAssertEqual(narrowest.time, 0.125, accuracy: 0.01)
+        let rebound = curve.filter { $0.time > 0.2 }.max { $0.value < $1.value }!
+        XCTAssertEqual(rebound.value * 1282.3, 1284.305, accuracy: 2)
+        XCTAssertEqual(rebound.time, 0.285, accuracy: 0.02)
         // Half a point at either side of the 640-point bar.
         let sideTolerance = tolerance / 320
         XCTAssertLessThan(motion.settleDuration(tolerance: sideTolerance), 0.3, "The reference is at rest by 0.3 s")
@@ -336,8 +338,10 @@ final class LauncherSpringMotionTests: XCTestCase {
 
         XCTAssertTrue(controller.isAppearMotionInFlight)
         XCTAssertTrue(controller.isMotionClockRunning)
-        XCTAssertEqual(window.frame.width, width + 2 * (width * 0.0214 / 2).rounded(),
-                       "The first frame is already slightly wide")
+        let recordedInitialScale = CGFloat(1383.972 / 1282.3)
+        XCTAssertEqual(window.frame.width, width + 2 * (width * (recordedInitialScale - 1) / 2).rounded(),
+                       "The first frame includes the reference's complete wide phase")
+        XCTAssertEqual(window.alphaValue, 0.3, accuracy: 0.001)
         XCTAssertTrue(window.firstResponder === controller.searchFieldView.currentEditor(),
                       "Typing never waits for the pop")
         let root = try XCTUnwrap(window.contentView)
@@ -355,6 +359,7 @@ final class LauncherSpringMotionTests: XCTestCase {
         XCTAssertFalse(controller.isMotionClockRunning)
         XCTAssertEqual(window.frame.width, width)
         XCTAssertEqual(window.frame.midX, center)
+        XCTAssertEqual(window.alphaValue, 1)
     }
 
     func testTypingDuringThePopRunsBothMotionsToTheirOwnRest() throws {
@@ -403,6 +408,73 @@ final class LauncherSpringMotionTests: XCTestCase {
         XCTAssertFalse(controller.isAppearMotionInFlight)
         XCTAssertFalse(controller.isMotionClockRunning)
         XCTAssertEqual(window.frame.width, LauncherLiquidGlassMetrics.width)
+        XCTAssertEqual(window.alphaValue, 1)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertFalse(window.isKeyWindow)
+        XCTAssertTrue(window.ignoresMouseEvents)
+        XCTAssertFalse(window.acceptsMouseMovedEvents)
+        XCTAssertNil(controller.searchFieldView.currentEditor(),
+                     "Dismissal releases the editor instead of retaining keyboard ownership")
+    }
+
+    func testDelayedFirstOpeningFrameUsesTheOriginalPresentationEpoch() {
+        _ = NSApplication.shared
+        var time: CFTimeInterval = 100
+        let controller = liquidGlassController(motionTime: { time })
+        controller.showForAutomatedTests(animatesAppearance: true)
+        defer { controller.dismiss(notify: false) }
+        let window = controller.visibilityIsolationWindow
+
+        // The first callback arrives six recording frames late. It must show the
+        // measured 100 ms phase, rather than rebasing to the initial wide frame.
+        time += 0.1
+        controller.stepMotion(at: time)
+        let recordedScale = CGFloat(1272.196 / 1282.3)
+        XCTAssertEqual(window.frame.width, LauncherLiquidGlassMetrics.width * recordedScale,
+                       accuracy: 1.1, "Allow whole-point rounding of the two window edges")
+        XCTAssertEqual(window.alphaValue, 1)
+        XCTAssertTrue(controller.isAppearMotionInFlight)
+    }
+
+    func testRapidDismissAndReopenStartsAFreshOpeningAndReleasesHiddenInput() {
+        _ = NSApplication.shared
+        var time: CFTimeInterval = 100
+        let controller = liquidGlassController(motionTime: { time })
+        controller.showForAutomatedTests(animatesAppearance: true)
+        defer { controller.dismiss(notify: false) }
+        let window = controller.visibilityIsolationWindow
+        time += 0.04
+        controller.stepMotion(at: time)
+        XCTAssertGreaterThan(window.alphaValue, 0.3)
+        XCTAssertLessThan(window.alphaValue, 1)
+
+        controller.dismiss(notify: false)
+        // A late display/activation callback while hidden cannot revive the editor,
+        // geometry, alpha, or display clock of the dismissed presentation.
+        controller.stepMotion(at: 100.1)
+        controller.restoreSearchFocusIfVisible()
+        XCTAssertFalse(window.isVisible)
+        XCTAssertFalse(window.isKeyWindow)
+        XCTAssertNil(controller.searchFieldView.currentEditor())
+        XCTAssertTrue(window.ignoresMouseEvents)
+        XCTAssertFalse(window.acceptsMouseMovedEvents)
+        XCTAssertEqual(window.alphaValue, 1)
+        XCTAssertEqual(window.frame.width, LauncherLiquidGlassMetrics.width)
+        XCTAssertFalse(controller.isMotionClockRunning)
+
+        time = 100.2
+        controller.showForAutomatedTests(animatesAppearance: true)
+        XCTAssertEqual(window.alphaValue, 0.3, accuracy: 0.001)
+        XCTAssertGreaterThan(window.frame.width, LauncherLiquidGlassMetrics.width)
+        XCTAssertFalse(window.ignoresMouseEvents)
+        XCTAssertTrue(window.acceptsMouseMovedEvents)
+        XCTAssertTrue(window.firstResponder === controller.searchFieldView.currentEditor())
+        time += 0.1
+        controller.stepMotion(at: time)
+        XCTAssertEqual(window.frame.width,
+                       LauncherLiquidGlassMetrics.width * CGFloat(1272.196 / 1282.3), accuracy: 1.1,
+                       "The reopened launcher uses its own epoch rather than the dismissed one")
+        XCTAssertEqual(window.alphaValue, 1)
     }
 
     func testReduceMotionPresentsWithoutAPopAndCommitsHeightInstantly() {
@@ -415,6 +487,7 @@ final class LauncherSpringMotionTests: XCTestCase {
         XCTAssertFalse(controller.isAppearMotionInFlight)
         XCTAssertFalse(controller.isMotionClockRunning)
         XCTAssertEqual(window.frame.width, LauncherLiquidGlassMetrics.width)
+        XCTAssertEqual(window.alphaValue, 1, "Reduce Motion also bypasses the opening fade")
 
         controller.setMode(.main, initialQuery: "fixture")
         controller.apply(LauncherPreviewFixture.standard.results)

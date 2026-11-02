@@ -6,15 +6,26 @@ PROJECT_DIR="${SCRIPT_DIR:h}"
 source "${SCRIPT_DIR}/select-xcode.sh"
 
 VERIFY_UNIVERSAL="${VERIFY_UNIVERSAL:-0}"
+BACKGROUND_INSTALL="${BROCCOLI_BACKGROUND_INSTALL:-0}"
 if [[ "${VERIFY_UNIVERSAL}" != "0" && "${VERIFY_UNIVERSAL}" != "1" ]]; then
   print -u2 "VERIFY_UNIVERSAL must be 0 or 1."
+  exit 2
+fi
+if [[ "${BACKGROUND_INSTALL}" != "0" && "${BACKGROUND_INSTALL}" != "1" ]]; then
+  print -u2 "BROCCOLI_BACKGROUND_INSTALL must be 0 or 1."
   exit 2
 fi
 
 cd "${PROJECT_DIR}"
 
-print "==> Running tests"
-swift test
+if [[ "${BACKGROUND_INSTALL}" == "1" ]]; then
+  print "==> Running background-safe tests (desktop tests deferred)"
+  BROCCOLI_ALIGNMENT_WINDOW_TESTS=0 swift test --filter \
+    'BroccoliCoreTests|LauncherAlignmentGuidesTests|ApplicationLifecycleTests/(testHandLaunchOpensSettingsAndLoginLaunchStaysQuiet|testBackgroundLaunchStaysQuiet)'
+else
+  print "==> Running tests"
+  swift test
+fi
 
 print "==> Running performance gates"
 zsh "${SCRIPT_DIR}/run-benchmark.sh"

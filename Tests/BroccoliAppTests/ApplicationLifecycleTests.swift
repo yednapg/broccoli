@@ -5,6 +5,19 @@ import XCTest
 
 @MainActor
 final class ApplicationLifecycleTests: XCTestCase {
+    func testBackgroundLaunchStaysQuiet() {
+        for loginLaunch in [false, true] {
+            for additionalArguments in [[], ["--show-settings"], ["--show-launcher"]] {
+                XCTAssertEqual(
+                    ApplicationLaunchRouter.presentation(
+                        arguments: ["/Applications/Broccoli.app", "--background"] + additionalArguments,
+                        launchedAsLoginItem: loginLaunch),
+                    .none,
+                    "A background install must never activate Settings or the launcher")
+            }
+        }
+    }
+
     func testHandLaunchOpensSettingsAndLoginLaunchStaysQuiet() {
         XCTAssertEqual(
             ApplicationLaunchRouter.presentation(arguments: ["/Applications/Broccoli.app"], launchedAsLoginItem: false),

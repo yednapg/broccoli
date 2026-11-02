@@ -250,8 +250,7 @@ final class LauncherCategoryChipTests: XCTestCase {
             XCTAssertEqual(height, height.rounded(), "Window heights stay whole points")
         }
         XCTAssertEqual(glass.panelHeight(resultCount: 0, showsCategoryRow: true),
-                       glass.searchHeight + LauncherLiquidGlassMetrics.categoryRowHeight,
-                       "A category with no rows keeps the chip band")
+                       104, "An empty category keeps the chip band and 11 points below its chips")
         XCTAssertEqual(glass.panelHeight(resultCount: 3, showsCategoryRow: true), 57 + 39 + 8 + 3 * 56 + 8)
         XCTAssertEqual(glass.panelHeight(resultCount: 30, showsCategoryRow: true),
                        57 + 39 + 8 + CGFloat(glass.visibleResultCount) * 56 + 8, "The viewport stays in complete rows")
@@ -783,10 +782,23 @@ final class LauncherCategoryChipTests: XCTestCase {
         XCTAssertEqual(controller.displayedCategoryChips.categories, Array(LauncherResultCategory.allCases))
         XCTAssertTrue(controller.isCategoryRowVisible)
         XCTAssertFalse(controller.isResultViewportVisible)
+        XCTAssertEqual(controller.inlineSuggestionText, "— No matches in File")
         XCTAssertEqual(
             controller.currentPanelHeight,
-            theme.searchHeight + LauncherLiquidGlassMetrics.categoryRowHeight
+            theme.panelHeight(resultCount: 0, showsCategoryRow: true)
         )
+        XCTAssertFalse(controller.isVisible, "This layout check must not acquire keyboard focus")
+
+        controller.apply(LauncherPreviewFixture.standard.results, categoryChips: LauncherCategoryChips(
+            categories: Array(LauncherResultCategory.allCases), active: nil))
+        XCTAssertNil(controller.inlineSuggestionText, "Clearing the filter removes the empty-category message")
+        XCTAssertEqual(controller.currentPanelHeight, theme.panelHeight(resultCount: 3, showsCategoryRow: true))
+
+        controller.setMode(.main, initialQuery: "")
+        controller.apply([], categoryChips: .none)
+        XCTAssertNil(controller.inlineSuggestionText)
+        XCTAssertFalse(controller.isCategoryRowVisible)
+        XCTAssertEqual(controller.currentPanelHeight, theme.searchHeight)
     }
 
     // MARK: - Helpers
