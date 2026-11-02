@@ -8,14 +8,32 @@ enum LauncherInlineSuggestionManager {
     static let noResultsEntryID = "status:no-results"
     static let noFilesEntryID = "status:no-files"
 
-    static func suggestion(from results: [RankedResult], mode: LauncherMode = .main) -> RankedResult? {
+    static func suggestion(
+        from results: [RankedResult],
+        mode: LauncherMode = .main,
+        emptyCategory: LauncherResultCategory? = nil
+    ) -> RankedResult? {
         switch mode {
         case .main:
-            results.first { $0.entry.id == "calculator:answer" || $0.entry.id == noResultsEntryID }
+            if let suggestion = results.first(where: {
+                $0.entry.id == "calculator:answer" || $0.entry.id == noResultsEntryID
+            }) {
+                return suggestion
+            }
+            guard results.isEmpty, let emptyCategory else { return nil }
+            return RankedResult(
+                entry: SearchEntry(
+                    id: noResultsEntryID,
+                    kind: .status,
+                    title: "No matches in \(emptyCategory.title)",
+                    target: .none
+                ),
+                score: 0
+            )
         case .fileSearch:
-            results.first { $0.entry.id == noFilesEntryID }
+            return results.first { $0.entry.id == noFilesEntryID }
         case .clipboard:
-            nil
+            return nil
         }
     }
 

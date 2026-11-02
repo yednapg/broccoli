@@ -1,6 +1,19 @@
 @preconcurrency import AppKit
 import BroccoliCore
 
+/// Screen-space feedback while Window Server moves the launcher.
+enum LauncherAlignmentMetrics {
+    /// A stable screen-space target; dragging the launcher never changes these anchors.
+    static let referenceOriginX = LauncherAppearancePreferences.defaultOriginX
+    static let referenceOriginY = LauncherAppearancePreferences.defaultOriginY
+    static let edgeOffset: CGFloat = 2
+    static let lineWidth: CGFloat = 1.5
+    static let dashLength: CGFloat = 6
+    static let dashGap: CGFloat = 10
+    static let grayLevel: CGFloat = 0.6
+    static let opacity: CGFloat = 0.45
+}
+
 /// Minimal keeps its authored controls and typography in a 550-point shell.
 /// The live panel and Settings preview share these metrics so text, icons, rows,
 /// and vertical rhythm cannot shrink accidentally with the window.
@@ -304,6 +317,27 @@ enum LauncherLiquidGlassMetrics {
         isDark ? darkGlassTint : lightGlassTint
     }
 
+    /// Colour lives above the native material, strongest at the top and transparent
+    /// at the search band's bottom. Never tint the entire native glass effect.
+    static let maximumCustomColourOpacity = 0.96
+    static let customColourMiddleOpacity = 0.45
+    static let customColourMiddleLocation = 0.45
+
+    static func glassColourGradient(_ customization: LauncherGlassColourPreferences) -> [CGColor]? {
+        var colour = customization
+        colour.sanitize()
+        guard colour.enabled, colour.strength > 0 else { return nil }
+        let base = NSColor(srgbRed: colour.red, green: colour.green, blue: colour.blue, alpha: 1)
+        return [maximumCustomColourOpacity, customColourMiddleOpacity, 0].map {
+            base.withAlphaComponent($0 * colour.strength).cgColor
+        }
+    }
+
+    static func glassColourGradientLocations(forHeight height: CGFloat) -> [NSNumber] {
+        let fraction = height.isFinite && height > 0 ? min(1, searchHeight / height) : 1
+        return [0, customColourMiddleLocation * fraction, fraction].map { NSNumber(value: Double($0)) }
+    }
+
     /// The results island covers this much of the bar island's lower edge, where the bar's
     /// glass draws its bottom rim: 1.5 points of rim and the start of its glow.
     static let barRimCover: CGFloat = 2
@@ -364,6 +398,8 @@ enum LauncherLiquidGlassMetrics {
     static let categoryRowHeight: CGFloat = 39
     static let categoryChipTopInset: CGFloat = 10
     static let categoryChipHeight: CGFloat = 26
+    /// With no result rows below the chips, keep the bottom edge clear of their corners.
+    static let categoryOnlyBottomInset: CGFloat = 11
     /// The reference interface's chip corners fit a circular arc of this radius; they are not capsules.
     static let categoryChipCornerRadius: CGFloat = 9
     /// The first chip starts on the header rule's leading edge.
@@ -433,14 +469,22 @@ enum LauncherMotionMetrics {
     /// 4.5 points and springs back; a growth runs about 4 points past its rows.
     static let liquidGlassHeightSpring = LauncherSpring(dampingRatio: 0.82, naturalFrequency: 22)
 
-    /// The reference interface's bar pops in with a horizontal wobble about its center. Its first frame is
-    /// 2.1% wider and already narrowing; it is 1.25% narrower 67 ms later, 0.14% wider at
-    /// 0.2 s, and at rest by 0.3 s. Fit: ζ 0.6, ω 27.5 rad/s from that first frame (1.9-pixel
-    /// RMS on a 1282-pixel width). The height stays put and the field is usable at once.
-    static let liquidGlassAppearSpring = LauncherSpring(dampingRatio: 0.6, naturalFrequency: 27.5)
-    /// Horizontal scale of the first appearing frame, and its rate of change per second.
-    static let liquidGlassAppearInitialScale: Double = 1.0214
-    static let liquidGlassAppearInitialVelocity: Double = -1.37
+    /// The recorded reference opens about 8% wide, narrows through rest at 75 ms, and
+    /// reaches its 1.1% undershoot near 125 ms. Fit the entire clean opening, including
+    /// its faint first frame, rather than treating an already-moving frame as the start.
+    /// The second capture and the phase-aligned first capture fit this spring with a
+    /// 0.65-pixel RMS error on the 1282-pixel contact width. Capture timing and WindowServer
+    /// presentation still require a new live recording to verify the installed motion.
+    static let liquidGlassAppearSpring = LauncherSpring(dampingRatio: 0.592, naturalFrequency: 24.25)
+    /// Horizontal scale and scale change per second at the first appearing frame.
+    static let liquidGlassAppearInitialScale: Double = 1.0786
+    static let liquidGlassAppearInitialVelocity: Double = -1.2565
+
+    /// Recorded text contrast rises from about 30% to full strength over five 60 Hz
+    /// frames. One opacity envelope keeps the glass, rim, text, and shadow together.
+    static let liquidGlassAppearInitialOpacity: Double = 0.30
+    static let liquidGlassAppearFadeDuration: TimeInterval = 1.0 / 12
+    static let liquidGlassAppearFadeExponent: Double = 1.5
 
     /// AppKit rounds a window's frame out to whole points, so a spring is at rest once it can
     /// no longer move an edge by half a point.
@@ -503,6 +547,7 @@ struct LauncherThemeDescriptor {
     /// (3...10). Liquid Glass uses that preference capped at `liquidGlassVisibleResultCap`.
     /// Panel height and the result table both read this value.
     let visibleResultCount: Int
+    var glassColour = LauncherGlassColourPreferences()
 
     /// Liquid Glass shows at most this many rows at once. Extra matches still scroll.
     static let liquidGlassVisibleResultCap = 7
@@ -862,10 +907,16 @@ struct LauncherThemeDescriptor {
     /// Liquid Glass narrows a search by result category with a row of chips under the rule.
     var showsCategoryChips: Bool { design == .liquidGlass }
 
-    /// The fixed band the chips add between the header rule and the results. It stays
-    /// when the active category has no rows, so the chips do not disappear with the list.
+    /// The band stays when the active category has no rows, with its own bottom clearance
+    /// instead of relying on the result list's insets to separate chips from the glass edge.
     func categoryRowHeight(resultCount: Int, showsCategoryRow: Bool) -> CGFloat {
         guard showsCategoryChips, showsCategoryRow, resultCount >= 0 else { return 0 }
+        if resultCount == 0 {
+            return max(LauncherLiquidGlassMetrics.categoryRowHeight,
+                       LauncherLiquidGlassMetrics.categoryChipTopInset
+                       + LauncherLiquidGlassMetrics.categoryChipHeight
+                       + LauncherLiquidGlassMetrics.categoryOnlyBottomInset)
+        }
         return LauncherLiquidGlassMetrics.categoryRowHeight
     }
 
@@ -1017,7 +1068,8 @@ final class LauncherThemeController {
                 originX: CGFloat(preferences.originX),
                 originY: CGFloat(preferences.originY),
                 visibleResultCount: LauncherThemeDescriptor.visibleResultCount(
-                    for: preferences.design, preference: preferences.visibleResultCount)
+                    for: preferences.design, preference: preferences.visibleResultCount),
+                glassColour: preferences.glassColour
             )
         }
     }

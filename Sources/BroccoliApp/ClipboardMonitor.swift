@@ -9,6 +9,13 @@ final class ClipboardMonitor {
     private var preferences: ClipboardPreferences
     private var timer: DispatchSourceTimer?
     private var activationObserver: NSObjectProtocol?
+    private var windowObservers: [NSObjectProtocol] = []
+    private let notificationCenter: NotificationCenter
+    private let workspaceNotificationCenter: NotificationCenter
+    private let frontmostBundleIdentifier: @MainActor () -> String?
+    private let ownsKeyboardFocus: @MainActor () -> Bool
+    private let broccoliBundleIdentifier: String?
+    private var ownedKeyboardFocus = false
     private var lastChangeCount: Int
     private var suppressedChangeCount: Int?
     private var activeBundleIdentifier: String?
@@ -22,13 +29,35 @@ final class ClipboardMonitor {
     init(
         store: ClipboardStore,
         preferences: ClipboardPreferences,
-        pasteboard: NSPasteboard = .general
+        pasteboard: NSPasteboard = .general,
+        notificationCenter: NotificationCenter = .default,
+        workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        frontmostBundleIdentifier: @escaping @MainActor () -> String? = {
+            NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        },
+        ownsKeyboardFocus: @escaping @MainActor () -> Bool = {
+            guard let window = NSApp?.keyWindow else { return false }
+            return window.isVisible && window.isKeyWindow
+        },
+        broccoliBundleIdentifier: String? = Bundle.main.bundleIdentifier
     ) {
         self.store = store
         self.pasteboard = pasteboard
         self.preferences = preferences
+        self.notificationCenter = notificationCenter
+        self.workspaceNotificationCenter = workspaceNotificationCenter
+        self.frontmostBundleIdentifier = frontmostBundleIdentifier
+        self.ownsKeyboardFocus = ownsKeyboardFocus
+        self.broccoliBundleIdentifier = broccoliBundleIdentifier
         lastChangeCount = pasteboard.changeCount
-        activeBundleIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        activeBundleIdentifier = frontmostBundleIdentifier()
+    }
+
+    isolated deinit {
+        timer?.setEventHandler(handler: Self.inactiveTimerHandler)
+        timer?.cancel()
+        if let activationObserver { workspaceNotificationCenter.removeObserver(activationObserver) }
+        for observer in windowObservers { notificationCenter.removeObserver(observer) }
     }
 
     func start() {
@@ -38,8 +67,10 @@ final class ClipboardMonitor {
         // Enabling history begins at the current pasteboard generation. Content copied while
         // monitoring was disabled must never be captured retroactively.
         lastChangeCount = pasteboard.changeCount
-        activeBundleIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        activeBundleIdentifier = frontmostBundleIdentifier()
+        ownedKeyboardFocus = ownsKeyboardFocus()
         installActivationObserver()
+        installWindowObservers()
         let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
         source.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(350))
         // The timer runs off the main actor. A closure written directly in this method is
@@ -74,9 +105,12 @@ final class ClipboardMonitor {
         timer?.cancel()
         timer = nil
         if let activationObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+            workspaceNotificationCenter.removeObserver(activationObserver)
             self.activationObserver = nil
         }
+        for observer in windowObservers { notificationCenter.removeObserver(observer) }
+        windowObservers.removeAll()
+        ownedKeyboardFocus = false
     }
 
     func filteredSummaries(query: String) -> [ClipboardItemSummary] {
@@ -148,27 +182,62 @@ final class ClipboardMonitor {
 
     private func installActivationObserver() {
         guard activationObserver == nil else { return }
-        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+        activationObserver = workspaceNotificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
         ) { [weak self] notification in
             let bundleIdentifier = (notification.userInfo?[NSWorkspace.applicationUserInfoKey]
                 as? NSRunningApplication)?.bundleIdentifier
-            Task { @MainActor [weak self, bundleIdentifier] in
+            MainActor.assumeIsolated {
                 guard let self else { return }
-                // A copy commonly happens immediately before the source app loses focus. Poll
-                // once using that previous app so password-manager exclusions stay accurate.
-                self.poll(sourceBundleIdentifier: self.activeBundleIdentifier)
+                // Flush the former input owner before changing sources. A nonactivating
+                // panel can own input while the workspace still names an external app.
+                self.poll(sourceBundleIdentifier: self.ownedKeyboardFocus
+                    ? self.broccoliBundleIdentifier : self.activeBundleIdentifier)
                 self.activeBundleIdentifier = bundleIdentifier
             }
         }
     }
 
-    private func poll(
-        sourceBundleIdentifier: String? = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-    ) {
-        guard preferences.enabled else { return }
+    private func installWindowObservers() {
+        guard windowObservers.isEmpty else { return }
+        // These are passive notifications from this process's windows, never input hooks.
+        // AppKit posts key-window changes on the main thread; flush synchronously so Copy
+        // followed immediately by Escape cannot be attributed to the external caller.
+        windowObservers.append(notificationCenter.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.ownsKeyboardFocus() else { return }
+                // The nonactivating panel leaves the external app in front. Read it
+                // now: its workspace activation notification may still be queued, and
+                // a stale cached app must never bypass a password-manager exclusion.
+                self.poll(sourceBundleIdentifier: self.ownedKeyboardFocus
+                    ? self.broccoliBundleIdentifier : self.frontmostBundleIdentifier())
+                self.ownedKeyboardFocus = true
+            }
+        })
+        windowObservers.append(notificationCenter.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.ownedKeyboardFocus else { return }
+                self.poll(sourceBundleIdentifier: self.broccoliBundleIdentifier)
+                self.ownedKeyboardFocus = false
+            }
+        })
+    }
+
+    func poll() {
+        guard preferences.enabled, timer != nil else { return }
+        // Query current ownership rather than retaining an exclusion after the panel hides.
+        poll(sourceBundleIdentifier: ownsKeyboardFocus()
+            ? broccoliBundleIdentifier : frontmostBundleIdentifier())
+    }
+
+    private func poll(sourceBundleIdentifier: String?) {
+        guard preferences.enabled, timer != nil else { return }
         let pasteboard = self.pasteboard
         let changeCount = pasteboard.changeCount
         guard changeCount != lastChangeCount else { return }
@@ -181,7 +250,7 @@ final class ClipboardMonitor {
         if ClipboardCaptureBuilder.shouldIgnoreSource(
             sourceBundleIdentifier,
             preferences: preferences,
-            broccoliBundleIdentifier: Bundle.main.bundleIdentifier
+            broccoliBundleIdentifier: broccoliBundleIdentifier
         ) {
             return
         }

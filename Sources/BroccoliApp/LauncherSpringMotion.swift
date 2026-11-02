@@ -145,6 +145,48 @@ struct LauncherSpringMotion: Equatable, Sendable {
     }
 }
 
+/// Opening scale and opacity share one absolute epoch. A delayed first display callback
+/// samples the elapsed presentation instead of restarting either part of the opening.
+struct LauncherPresentationMotion: Equatable, Sendable {
+    let startTime: CFTimeInterval
+    private let spring: LauncherSpringMotion
+    private let initialOpacity: Double
+    private let fadeDuration: TimeInterval
+    private let fadeExponent: Double
+
+    init(
+        spring: LauncherSpring,
+        initialScale: Double,
+        initialVelocity: Double,
+        initialOpacity: Double,
+        fadeDuration: TimeInterval,
+        fadeExponent: Double = 1.5,
+        at time: CFTimeInterval
+    ) {
+        startTime = time
+        self.spring = LauncherSpringMotion(
+            spring: spring, from: initialScale, velocity: initialVelocity, to: 1, at: time)
+        self.initialOpacity = min(1, max(0, initialOpacity))
+        self.fadeDuration = max(0, fadeDuration)
+        self.fadeExponent = max(.ulpOfOne, fadeExponent)
+    }
+
+    func scale(at time: CFTimeInterval) -> Double {
+        spring.value(at: time)
+    }
+
+    func opacity(at time: CFTimeInterval) -> Double {
+        guard fadeDuration > 0 else { return 1 }
+        let progress = min(1, max(0, (time - startTime) / fadeDuration))
+        let easedProgress = 1 - pow(1 - progress, fadeExponent)
+        return initialOpacity + (1 - initialOpacity) * easedProgress
+    }
+
+    func isSettled(at time: CFTimeInterval, tolerance: Double) -> Bool {
+        time >= startTime + fadeDuration && spring.isSettled(at: time, tolerance: tolerance)
+    }
+}
+
 /// Calls `onFrame` once per display refresh with the time that frame will reach the screen,
 /// and runs only between `start` and `stop`, so a settled launcher costs nothing.
 @MainActor

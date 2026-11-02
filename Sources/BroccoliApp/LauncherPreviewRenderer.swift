@@ -408,6 +408,7 @@ final class LauncherPreviewContentView: NSView,
     func updateAppearance(_ next: LauncherThemeDescriptor) {
         descriptor = next
         appearance = next.drawingAppearance
+        liquidGlassSurface.updateAppearance(next)
         searchField.textColor = next.searchTextColor
         if let editor = searchField.currentEditor() as? NSTextView {
             editor.textColor = next.searchTextColor
@@ -591,6 +592,7 @@ final class LauncherPreviewContentView: NSView,
         let surface: NSView
         switch descriptor.surface {
         case .glass:
+            liquidGlassSurface.updateAppearance(descriptor)
             liquidGlassSurface.frame = bounds
             liquidGlassSurface.layoutSubtreeIfNeeded()
             liquidGlassSurface.setContentView(content)

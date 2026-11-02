@@ -404,9 +404,9 @@ final class GlobalHotKey {
                     if binding.repeatsWhileHeld {
                         owner.startRepeating(identifier.id, action: binding.action)
                     }
-                    // Claim the launcher's key window in this callback turn, before the next
-                    // key-down. Its app-activation request is nonblocking. Window-management
-                    // bindings still defer their execution and any modal permission UI.
+                    // Claim the nonactivating launcher's key window in this callback turn,
+                    // before the next key-down, while leaving the caller active. Window
+                    // management still defers its execution and any modal permission UI.
                     GlobalHotKeyActionDelivery.perform(
                         binding.deliveryTiming,
                         action: binding.action

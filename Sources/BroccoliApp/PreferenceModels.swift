@@ -48,6 +48,26 @@ enum LauncherScreenPreference: String, Codable, CaseIterable, Identifiable, Send
     }
 }
 
+/// Portable sRGB components keep colour preferences independent of AppKit archives.
+struct LauncherGlassColourPreferences: Codable, Equatable, Sendable {
+    var enabled = false
+    var red = 0.2
+    var green = 0.45
+    var blue = 0.9
+    var strength = 0.5
+
+    mutating func sanitize() {
+        red = Self.component(red, fallback: 0.2)
+        green = Self.component(green, fallback: 0.45)
+        blue = Self.component(blue, fallback: 0.9)
+        strength = Self.component(strength, fallback: 0.5)
+    }
+
+    private static func component(_ value: Double, fallback: Double) -> Double {
+        value.isFinite ? min(1, max(0, value)) : fallback
+    }
+}
+
 struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
     var design: LauncherDesign
     var mode: LauncherAppearanceMode
@@ -59,6 +79,7 @@ struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
     var originY: Double
     var showsSubtitles: Bool
     var showsShortcuts: Bool
+    var glassColour = LauncherGlassColourPreferences()
 
     static let defaultOriginX: Double = 0.5
     static let defaultOriginY: Double = 0.18
@@ -77,6 +98,7 @@ struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
     }
 
     mutating func sanitize() {
+        glassColour.sanitize()
         visibleResultCount = min(10, max(3, visibleResultCount))
         originX = Self.sanitizedOrigin(originX, fallback: Self.defaultOriginX)
         originY = Self.sanitizedOrigin(originY, fallback: Self.defaultOriginY)
@@ -90,7 +112,7 @@ struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case design, mode, visibleResultCount, screen
         case originX, originY, verticalPosition
-        case showsSubtitles, showsShortcuts
+        case showsSubtitles, showsShortcuts, glassColour
     }
 
     init(
@@ -121,6 +143,9 @@ struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
         screen = try container.decodeIfPresent(LauncherScreenPreference.self, forKey: .screen) ?? .active
         showsSubtitles = try container.decodeIfPresent(Bool.self, forKey: .showsSubtitles) ?? true
         showsShortcuts = try container.decodeIfPresent(Bool.self, forKey: .showsShortcuts) ?? true
+        // A damaged optional customization must not reset unrelated appearance choices.
+        glassColour = (try? container.decode(LauncherGlassColourPreferences.self, forKey: .glassColour))
+            ?? LauncherGlassColourPreferences()
         let decodedX = try container.decodeIfPresent(Double.self, forKey: .originX)
         let decodedY = try container.decodeIfPresent(Double.self, forKey: .originY)
         let legacyY = try container.decodeIfPresent(Double.self, forKey: .verticalPosition)
@@ -139,6 +164,7 @@ struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
         try container.encode(originY, forKey: .originY)
         try container.encode(showsSubtitles, forKey: .showsSubtitles)
         try container.encode(showsShortcuts, forKey: .showsShortcuts)
+        try container.encode(glassColour, forKey: .glassColour)
     }
 }
 

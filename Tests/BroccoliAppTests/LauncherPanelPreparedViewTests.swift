@@ -363,28 +363,30 @@ final class LauncherPanelPreparedViewTests: XCTestCase {
         XCTAssertFalse(requestedPreviousApplicationRestore)
     }
 
-    func testPresentationRequestsActivationAndKeepsTheSearchEditorReady() throws {
+    func testNonactivatingPresentationKeepsTheSearchEditorReady() throws {
         _ = NSApplication.shared
         for design in LauncherDesign.allCases {
             for mode in [LauncherAppearanceMode.light, .dark] {
-                var activationRequests = 0
-                let controller = LauncherPanelController(requestApplicationActivation: {
-                    activationRequests += 1
-                })
+                let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                let applicationWasActive = NSApp.isActive
+                let controller = LauncherPanelController()
                 var preferences = LauncherAppearancePreferences.defaults(design: design)
                 preferences.mode = mode
                 controller.applyAppearance(preferences)
-                controller.showForAutomatedTests(activatesApplication: true)
+                controller.showForAutomatedTests()
                 defer { controller.dismiss(notify: false) }
-                XCTAssertEqual(activationRequests, 1)
                 let window = controller.visibilityIsolationWindow
+                XCTAssertTrue(window.styleMask.contains(.nonactivatingPanel))
                 XCTAssertTrue(window.isKeyWindow)
+                XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmostPID)
+                XCTAssertEqual(NSApp.isActive, applicationWasActive)
+                XCTAssertTrue(controller.searchFieldView.needsPanelToBecomeKey)
                 let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
                 editor.insertText("focus fixture", replacementRange: NSRange(location: 0, length: 0))
                 XCTAssertEqual(controller.query, "focus fixture")
                 editor.setSelectedRange(NSRange(location: 2, length: 3))
-                // The application-activation callback arrives after presentation. It must keep the
-                // same editable search session and its current selection, rather than resetting it.
+                // A delayed key-window callback keeps the editable session and caret
+                // without activating Broccoli or changing the caller's active appearance.
                 controller.restoreSearchFocusIfVisible()
                 XCTAssertTrue(window.firstResponder === editor)
                 XCTAssertEqual(controller.query, "focus fixture")
@@ -398,15 +400,36 @@ final class LauncherPanelPreparedViewTests: XCTestCase {
                                   "Changing glass style must keep the live editor")
                     XCTAssertEqual(controller.query, "focus fixture")
                     XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 3))
+                    XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmostPID)
+                    XCTAssertEqual(NSApp.isActive, applicationWasActive)
                 }
             }
         }
     }
 
-    func testDelayedActivationDoesNotReopenADismissedLauncher() {
+    func testOnlyAnEnabledEditableSearchFieldRequestsPanelKeyboardFocus() {
         _ = NSApplication.shared
-        let controller = LauncherPanelController(requestApplicationActivation: {})
-        controller.showForAutomatedTests(activatesApplication: true)
+        let field = LauncherNativeSearchField(frame: .zero)
+        field.isEnabled = true
+        field.isEditable = true
+        XCTAssertTrue(field.acceptsFirstResponder)
+        XCTAssertTrue(field.needsPanelToBecomeKey)
+
+        field.isEnabled = false
+        XCTAssertFalse(field.needsPanelToBecomeKey)
+        field.isEnabled = true
+        field.isEditable = false
+        field.isSelectable = true
+        XCTAssertFalse(field.needsPanelToBecomeKey,
+                       "A selectable read-only field must not claim launcher keyboard ownership")
+        field.isEditable = true
+        XCTAssertTrue(field.needsPanelToBecomeKey)
+    }
+
+    func testDelayedFocusRestorationDoesNotReopenADismissedLauncher() {
+        _ = NSApplication.shared
+        let controller = LauncherPanelController()
+        controller.showForAutomatedTests()
         controller.dismiss(notify: false)
         controller.restoreSearchFocusIfVisible()
         XCTAssertFalse(controller.isVisible)
