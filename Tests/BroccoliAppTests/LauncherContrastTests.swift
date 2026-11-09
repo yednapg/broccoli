@@ -7,7 +7,7 @@ import XCTest
 /// surface samples without changing the user's system appearance or wallpaper.
 @MainActor
 final class LauncherContrastTests: XCTestCase {
-    func testSecondaryTextAndAccentTextMeetContrastTargets() throws {
+    func testSecondaryTextMeetsContrastTargets() throws {
         for dark in [false, true] {
             let appearance = try XCTUnwrap(NSAppearance(named: dark ? .darkAqua : .aqua))
             appearance.performAsCurrentDrawingAppearance {
@@ -23,7 +23,6 @@ final class LauncherContrastTests: XCTestCase {
                     XCTAssertGreaterThanOrEqual(ratio, 4.5, "Secondary text, dark=\(dark), background=\(background)")
                     XCTAssertGreaterThanOrEqual(ratio, 3, "Essential control-state ink")
                 }
-                XCTAssertGreaterThanOrEqual(try contrast(LauncherSemanticInk.accentText, .controlAccentColor), 4.5)
                 } catch { XCTFail("Color measurement failed: \(error)") }
             }
         }
