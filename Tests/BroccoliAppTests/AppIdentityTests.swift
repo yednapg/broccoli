@@ -27,6 +27,16 @@ final class AppIdentityTests: XCTestCase {
         )
     }
 
+    func testDisplayVersionUsesThePackagedChannelLabel() {
+        for version in ["0.1.0", "0.1.0-beta", "0.1.0-dev"] {
+            XCTAssertEqual(AppIdentity.displayVersion(in: [
+                "CFBundleShortVersionString": "0.1.0", "BroccoliDisplayVersion": version
+            ]), version)
+        }
+        XCTAssertEqual(AppIdentity.displayVersion(in: ["CFBundleShortVersionString": "0.0.1"]), "0.0.1")
+        XCTAssertEqual(AppIdentity.displayVersion(in: [:]), "Development")
+    }
+
     func testRecoveryActionsUseTheVisibleNameAndKeepTheirIdentifiers() throws {
         let settings = try XCTUnwrap(ActionRegistry.definition(id: "broccoli.preferences"))
         let quit = try XCTUnwrap(ActionRegistry.definition(id: "broccoli.quit"))

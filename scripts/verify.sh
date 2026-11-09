@@ -61,6 +61,16 @@ if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APP_PATH}/Con
   print -u2 "The application identity does not match the selected release channel."
   exit 1
 fi
+python3 - "${APP_PATH}/Contents/Info.plist" "${BROCCOLI_CHANNEL}" <<'PYTHON'
+import plistlib, re, sys
+from pathlib import Path
+info = plistlib.loads(Path(sys.argv[1]).read_bytes())
+version = info["CFBundleShortVersionString"]
+assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "Bundle version must stay numeric"
+expected = version + {"dev": "-dev", "beta": "-beta"}.get(sys.argv[2], "")
+assert info["BroccoliDisplayVersion"] == expected, "Displayed version/channel mismatch"
+print(f"Verified version: {expected} ({info['CFBundleVersion']})")
+PYTHON
 if [[ -d "${APP_PATH}/Contents/Frameworks/Sparkle.framework" ]]; then
   cmp "${PROJECT_DIR}/Support/ThirdParty/Sparkle-LICENSE.txt" "${APP_PATH}/Contents/Resources/ThirdParty/Sparkle-LICENSE.txt"
   if [[ "${BROCCOLI_CHANNEL}" != ai ]]; then

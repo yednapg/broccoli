@@ -47,6 +47,18 @@ broccoli_configure_channel_metadata() {
   /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile ${BROCCOLI_ICON_NAME}" "${info_path}"
   /usr/libexec/PlistBuddy -c "Set :CFBundleIconName ${BROCCOLI_ICON_NAME}" "${info_path}"
   /usr/libexec/PlistBuddy -c "Set :BroccoliReleaseChannel ${BROCCOLI_CHANNEL}" "${info_path}"
+  python3 - "${info_path}" "${BROCCOLI_CHANNEL}" "${BROCCOLI_VERSION:-}" <<'PYTHON'
+from pathlib import Path
+import plistlib, re, sys
+path = Path(sys.argv[1])
+info = plistlib.loads(path.read_bytes())
+version = sys.argv[3] or info["CFBundleShortVersionString"]
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+    raise ValueError("Use a numeric base version, such as 0.1.0; the channel adds its display suffix.")
+info["CFBundleShortVersionString"] = version
+info["BroccoliDisplayVersion"] = version + ({"dev": "-dev", "beta": "-beta"}.get(sys.argv[2], ""))
+path.write_bytes(plistlib.dumps(info))
+PYTHON
   plutil -convert binary1 "${localized_info}"
   plutil -replace CFBundleName -string "${BROCCOLI_APP_NAME}" "${localized_info}"
   plutil -replace CFBundleDisplayName -string "${BROCCOLI_APP_NAME}" "${localized_info}"
