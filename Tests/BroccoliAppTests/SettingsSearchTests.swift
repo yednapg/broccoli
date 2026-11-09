@@ -30,6 +30,15 @@ final class SettingsSearchTests: XCTestCase {
         }
     }
 
+    func testRemovedAboutRowsHaveNoSearchTargets() {
+        for id in ["privacy-summary", "project-website", "license"] {
+            XCTAssertFalse(SettingsSearchItem.all.contains { $0.id == id })
+        }
+        XCTAssertTrue(SettingsSearchItem.results(for: "MIT License").isEmpty)
+        XCTAssertTrue(SettingsSearchItem.results(for: "Your Data").isEmpty)
+        XCTAssertTrue(SettingsSearchItem.results(for: "Project Website").isEmpty)
+    }
+
     func testVersionDoesNotMatchInsideConversion() {
         let results = SettingsSearchItem.results(for: "version")
         XCTAssertEqual(results.first?.id, "version")

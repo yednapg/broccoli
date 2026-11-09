@@ -45,6 +45,8 @@ struct AboutSettingsPane: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .id("GitHub")
+                NativeSettingsDivider()
                 Button(action: onExportDiagnostics) {
                     NativeSettingsRow(symbol: "square.and.arrow.up", title: "Export Diagnostics", subtitle: "Create a sanitized local report") {
                         Image(systemName: "square.and.arrow.up")
@@ -64,7 +66,7 @@ struct AboutSettingsPane: View {
     }
 
     private var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development"
+        AppIdentity.displayVersion(in: Bundle.main.infoDictionary ?? [:])
     }
 
     private var appBuild: String {
