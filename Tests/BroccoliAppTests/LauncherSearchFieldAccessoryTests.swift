@@ -152,7 +152,7 @@ final class LauncherSearchFieldAccessoryTests: XCTestCase {
             let origin = field.convert(try XCTUnwrap(field.completionTextOrigin), to: nil)
             XCTAssertEqual(height - origin.y, 37, accuracy: 0.5, "On the query's baseline")
             XCTAssertGreaterThanOrEqual(highlight.minX, origin.x)
-            XCTAssertLessThan(highlight.minX - origin.x, 0.5, "The highlight starts on the caret's pixel")
+            XCTAssertLessThan(highlight.minX - origin.x, 1 / window.backingScaleFactor, "The highlight starts on the caret's pixel")
             let text = try XCTUnwrap(field.completionText)
             let width = (text as NSString).size(withAttributes: [.font: field.searchMetrics.font]).width
             XCTAssertEqual(highlight.maxX - (origin.x + width), 7.25, accuracy: 0.5)
