@@ -42,7 +42,7 @@ struct SettingsSearchItem: Identifiable {
         .init(id: "window-management", title: "Window Management", subtitle: "", destination: .section(.windows), terms: "rectangle snap tile resize move window shortcut monitor display larger smaller quarter third sixth nudge almost maximize"),
         .init(id: "actions-section", title: "Actions", subtitle: "", destination: .section(.actions), terms: "commands system power audio"),
         .init(id: "permissions-section", title: "Permissions", subtitle: "", destination: .section(.privacy), terms: "privacy access automation diagnostics"),
-        .init(id: "about", title: "About", subtitle: "", destination: .section(.about), terms: "broccoli information support"),
+        .init(id: "about", title: "About", subtitle: "", destination: .section(.about), terms: "broccoli version updates diagnostics"),
         .init(id: "shortcut", title: "Global Shortcut", subtitle: "General", destination: .section(.general), terms: "hotkey command space registered unavailable", anchor: "Global Shortcut"),
         .init(id: "shortcut-help", title: "Shortcut Troubleshooting", subtitle: "General", destination: .shortcutTroubleshooting, terms: "system search conflict keyboard shortcuts recover trouble invalid unavailable having shortcut"),
         .init(id: "login", title: "Launch at Login", subtitle: "General", destination: .section(.general), terms: "startup automatic sign in", anchor: "Launch at Login"),
@@ -108,9 +108,9 @@ struct SettingsSearchItem: Identifiable {
         .init(id: "automation", title: "Automation", subtitle: "Permissions", destination: .automation, terms: "system events permission denied"),
         .init(id: "permissions-window-control", title: "Window Control", subtitle: "Permissions", destination: .section(.privacy), terms: "accessibility access status", anchor: "Window Control"),
         .init(id: "permissions-files", title: "Files & Folders", subtitle: "Permissions", destination: .section(.privacy), terms: "access search permissions", anchor: "Files & Folders"),
+        .init(id: "github", title: "GitHub", subtitle: "About", destination: .section(.about), terms: "downloads release notes support", anchor: "GitHub"),
         .init(id: "diagnostics", title: "Export Diagnostics", subtitle: "Permissions", destination: .section(.privacy), terms: "local json errors performance report", anchor: "Export Diagnostics"),
         .init(id: "version", title: "Version", subtitle: "About", destination: .section(.about), terms: "build number broccoli information", anchor: "Version"),
-        .init(id: "github", title: "GitHub", subtitle: "About", destination: .section(.about), terms: "support github issues feedback help", anchor: "GitHub"),
     ] + ActionRegistry.definitions.filter { !$0.id.hasPrefix("window.") }.map { definition in
         Self(
             id: "action-setting-\(definition.id)",

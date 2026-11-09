@@ -13,7 +13,7 @@ class ReleasePolicyTests(unittest.TestCase):
     def metadata(self, branch, **kwargs):
         return policy.release_metadata(branch, kwargs.get("revision", "a" * 40),
                                        kwargs.get("build", "42"),
-                                       {"CFBundleShortVersionString": kwargs.get("version", "0.0.1")})
+                                       {"CFBundleShortVersionString": kwargs.get("version", "0.1.0")})
 
     def test_stable_requires_publish_but_testing_channels_are_prereleases(self):
         for branch, channel, name, draft in (
@@ -24,7 +24,10 @@ class ReleasePolicyTests(unittest.TestCase):
             result = self.metadata(branch)
             self.assertEqual((result["channel"], result["app_name"], result["draft"]),
                              (channel, name, draft))
-            self.assertEqual(result["tag"], f"{channel}-v0.0.1-build42")
+            expected = "0.1.0" + (f"-{channel}" if channel != "public" else "")
+            self.assertEqual(result["display_version"], expected)
+            self.assertEqual(result["version"], "0.1.0")
+            self.assertEqual(result["tag"], f"v{expected}-build42")
 
     def test_ai_and_untrusted_branches_cannot_release(self):
         for branch in ("ai", "feature/test", "refs/heads/main", "", "MAIN"):

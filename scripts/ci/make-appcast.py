@@ -13,15 +13,16 @@ def appcast(metadata, signature, size):
     if channel not in ("dev", "beta", "public"):
         raise ValueError("Unsupported update channel")
     tag = metadata["tag"]
-    if tag != f'{channel}-v{metadata["version"]}-build{metadata["build"]}':
+    display_version = metadata["version"] + (f"-{channel}" if channel != "public" else "")
+    if metadata.get("display_version") != display_version or tag != f'v{display_version}-build{metadata["build"]}':
         raise ValueError("Release identity mismatch")
     root = ET.Element("rss", version="2.0")
     feed = ET.SubElement(root, "channel")
     ET.SubElement(feed, "title").text = metadata["app_name"]
     item = ET.SubElement(feed, "item")
-    ET.SubElement(item, "title").text = f'{metadata["app_name"]} {metadata["version"]}'
+    ET.SubElement(item, "title").text = f'{metadata["app_name"]} {display_version}'
     ET.SubElement(item, f"{{{SPARKLE}}}version").text = metadata["build"]
-    ET.SubElement(item, f"{{{SPARKLE}}}shortVersionString").text = metadata["version"]
+    ET.SubElement(item, f"{{{SPARKLE}}}shortVersionString").text = display_version
     ET.SubElement(item, f"{{{SPARKLE}}}minimumSystemVersion").text = "26.0.0"
     ET.SubElement(item, "enclosure", {
         "url": f"https://github.com/yednapg/broccoli-releases/releases/download/{tag}/{tag}.zip",

@@ -10,14 +10,17 @@ final class AppUpdater: ObservableObject {
     @Published private(set) var isConfigured = false
     @Published private(set) var automaticallyChecksForUpdates = false
     private var controller: SPUStandardUpdaterController?
+    private var versionDisplay: AppUpdateVersionDisplay?
     private var observations = Set<AnyCancellable>()
 
     func start() {
         guard controller == nil,
               Self.configuration(in: Bundle.main.infoDictionary ?? [:]) != nil else { return }
         // Configuration is embedded at packaging time; never use a branch name at runtime.
+        let versionDisplay = AppUpdateVersionDisplay(displayVersion: AppIdentity.displayVersion(in: Bundle.main.infoDictionary ?? [:]))
+        self.versionDisplay = versionDisplay
         let controller = SPUStandardUpdaterController(
-            startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+            startingUpdater: false, updaterDelegate: nil, userDriverDelegate: versionDisplay)
         self.controller = controller
         isConfigured = true
         controller.updater.publisher(for: \.canCheckForUpdates)

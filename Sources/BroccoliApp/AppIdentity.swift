@@ -49,6 +49,13 @@ enum AppIdentity {
         "CFBundleIdentifier": bundleIdentifier,
     ].compactMapValues { $0 })
 
+    static func displayVersion(in info: [String: Any]) -> String {
+        if let version = info["BroccoliDisplayVersion"] as? String, !version.isEmpty {
+            return version
+        }
+        return info["CFBundleShortVersionString"] as? String ?? "Development"
+    }
+
     static func displayName(in info: [String: Any]) -> String {
         for key in ["CFBundleDisplayName", "CFBundleName"] {
             if let name = info[key] as? String,

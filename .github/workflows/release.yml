@@ -75,7 +75,7 @@ jobs:
           tag=$(jq -r .tag release/metadata.json)
           revision=$(jq -r .revision release/metadata.json)
           name=$(jq -r .app_name release/metadata.json)
-          version=$(jq -r .version release/metadata.json)
+          version=$(jq -r .display_version release/metadata.json)
           build=$(jq -r .build release/metadata.json)
           test "$revision" = "$GITHUB_SHA"
           (cd release && sha256sum --check SHA256SUMS)
