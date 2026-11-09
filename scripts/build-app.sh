@@ -57,6 +57,13 @@ cp "${PROJECT_DIR}/Support/Info.plist" "${CONTENTS_DIR}/Info.plist"
 mkdir -p "${RESOURCES_DIR}/en.lproj"
 cp "${PROJECT_DIR}/Support/en.lproj/InfoPlist.strings" "${RESOURCES_DIR}/en.lproj/InfoPlist.strings"
 broccoli_configure_channel_metadata "${CONTENTS_DIR}"
+if [[ -f "${PROJECT_DIR}/.broccoli-source.json" ]]; then
+  cp "${PROJECT_DIR}/.broccoli-source.json" "${RESOURCES_DIR}/BroccoliSource.json"
+fi
+# Older AI snapshots include authored preview backgrounds.
+if [[ -d "${PROJECT_DIR}/Support/LauncherDesign" ]]; then
+  cp "${PROJECT_DIR}/Support/LauncherDesign/"*.jpg "${RESOURCES_DIR}/"
+fi
 ICON_COMPOSER_DOCUMENT="${PROJECT_DIR}/Support/${BROCCOLI_ICON_NAME}.icon"
 if [[ -d "${ICON_COMPOSER_DOCUMENT}" ]] && ACTOOL="$(xcrun --find actool 2>/dev/null)"; then
   ICON_PARTIAL_INFO="${CONTENTS_DIR}/BroccoliIconInfo.plist"

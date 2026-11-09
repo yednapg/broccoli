@@ -86,6 +86,17 @@ if [[ "${ASSET_CATALOG_INFO}" != *'"Appearance" : "NSAppearanceNameAqua"'* \
 fi
 
 BUILT_ARCHITECTURES="$(lipo -archs "${EXECUTABLE_PATH}")"
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "${APP_PATH}/Contents/Info.plist")" != "26.0" ]]; then
+  print -u2 "The bundle must retain the macOS 26.0 deployment floor."
+  exit 1
+fi
+for ARCHITECTURE in ${=BUILT_ARCHITECTURES}; do
+  BUILD_VERSION="$(xcrun vtool -arch "${ARCHITECTURE}" -show-build "${EXECUTABLE_PATH}")"
+  if [[ "${BUILD_VERSION}" != *'platform MACOS'* || "${BUILD_VERSION}" != *'minos 26.0'* ]]; then
+    print -u2 "Expected ${ARCHITECTURE} to target macOS 26.0."
+    exit 1
+  fi
+done
 if [[ "${VERIFY_UNIVERSAL}" == "1" ]]; then
   if [[ "${BUILT_ARCHITECTURES}" != *arm64* || "${BUILT_ARCHITECTURES}" != *x86_64* ]]; then
     print -u2 "Expected arm64 and x86_64, found: ${BUILT_ARCHITECTURES}"

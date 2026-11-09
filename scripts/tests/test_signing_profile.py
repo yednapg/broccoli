@@ -56,16 +56,18 @@ class SigningProfileTests(unittest.TestCase):
         value["Entitlements"]["com.apple.application-identifier"] = PREFIX + ".*"
         self.assertEqual(self.resolve(value)["keychain-access-groups"], [APP_ID])
 
-    def test_beta_requires_its_own_provisioned_identity_and_private_group(self):
-        beta_id = BUNDLE_ID + ".beta"
-        with self.assertRaises(signing.ProfileError):
-            signing.resolve_entitlements(profile(), beta_id, {}, now=NOW)
-        beta_profile = profile()
-        beta_profile["Entitlements"]["com.apple.application-identifier"] = PREFIX + "." + beta_id
-        result = signing.resolve_entitlements(beta_profile, beta_id, {}, now=NOW)
-        self.assertEqual(result["keychain-access-groups"], [PREFIX + "." + beta_id])
-        with self.assertRaises(signing.ProfileError):
-            signing.resolve_entitlements(beta_profile, BUNDLE_ID, {}, now=NOW)
+    def test_prereleases_require_their_own_provisioned_identity_and_private_group(self):
+        for channel in ("beta", "dev", "ai"):
+            with self.subTest(channel=channel):
+                bundle_id = BUNDLE_ID + "." + channel
+                with self.assertRaises(signing.ProfileError):
+                    signing.resolve_entitlements(profile(), bundle_id, {}, now=NOW)
+                channel_profile = profile()
+                channel_profile["Entitlements"]["com.apple.application-identifier"] = PREFIX + "." + bundle_id
+                result = signing.resolve_entitlements(channel_profile, bundle_id, {}, now=NOW)
+                self.assertEqual(result["keychain-access-groups"], [PREFIX + "." + bundle_id])
+                with self.assertRaises(signing.ProfileError):
+                    signing.resolve_entitlements(channel_profile, BUNDLE_ID, {}, now=NOW)
 
     def test_rejects_wrong_bundle_identifier(self):
         value = profile()

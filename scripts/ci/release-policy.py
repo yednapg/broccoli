@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Select release identity from a trusted branch, never from user-provided branding."""
+import argparse
+import json
+import plistlib
+import re
+from pathlib import Path
+
+
+def release_metadata(branch, revision, build, info):
+    channels = {"main": ("public", "Broccoli"), "beta": ("beta", "Broccoli Beta"),
+                "dev": ("dev", "Broccoli Dev")}
+    if branch not in channels:
+        raise ValueError("Releases are restricted to main, beta, and dev.")
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("An exact source commit is required.")
+    if not re.fullmatch(r"[1-9][0-9]*", str(build)):
+        raise ValueError("Build number must be a positive integer.")
+    version = info["CFBundleShortVersionString"]
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", version):
+        raise ValueError("App version must have one to three numeric components.")
+    channel, name = channels[branch]
+    return dict(branch=branch, channel=channel, app_name=name, revision=revision,
+                version=version, build=str(build), tag=f"{channel}-v{version}-build{build}",
+                draft=branch == "main")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("branch")
+    parser.add_argument("revision")
+    parser.add_argument("build")
+    parser.add_argument("--info", default="Support/Info.plist")
+    args = parser.parse_args()
+    with Path(args.info).open("rb") as stream:
+        info = plistlib.load(stream)
+    print(json.dumps(release_metadata(args.branch, args.revision, args.build, info), indent=2))

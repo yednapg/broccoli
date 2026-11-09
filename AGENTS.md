@@ -36,16 +36,16 @@ ownership throughout development.
 | --- | --- | --- | --- | --- |
 | `main` | Approved stable product | Broccoli | Green | As needed |
 | `beta` | Weekly testing candidate | Broccoli Beta | Purple | Weekly, after checks pass |
-| `alpha` | Daily development candidate | Broccoli Alpha | Purple | Daily, after checks pass |
-| `ai` | Experimental AI and Ask development | No separate release channel | No separate app identity | No scheduled release |
+| `dev` | Daily development candidate | Broccoli Dev | Yellow | Daily, after checks pass |
+| `ai` | Experimental AI and Ask development | Broccoli AI | Yellow | No scheduled release |
 
-- The promotion direction is `ai` features into `alpha` when ready, then
-  `alpha` into `beta`, then `beta` into `main`. An AI feature can stay on `ai`
+- The promotion direction is `ai` features into `dev` when ready, then
+  `dev` into `beta`, then `beta` into `main`. An AI feature can stay on `ai`
   until explicitly selected for integration. Ordinary development can start on
-  `alpha` without involving `ai`.
+  `dev` without involving `ai`.
 - A cadence is a release opportunity, not an instruction to publish broken or
   unchanged builds. Branch creation does not schedule daily or weekly jobs.
-- Creating `alpha` and `beta` from `main` initially gives them identical code.
+- Creating `dev` and `beta` from `main` initially gives them identical code.
   After that, promote reviewed changes deliberately; do not silently copy all
   branches over each other or treat `ai` as the latest product baseline.
 - Promotion, merges, backports, tags, and publishing require the user's Git
@@ -60,33 +60,34 @@ ownership throughout development.
 
 ### Current channel implementation
 
-The branch model above is the repository policy. Check the actual implementation
-before building: the current channel-aware code supports `public` and `beta`.
-Alpha packaging, a third installed identity, and automatic update delivery are
-not implemented merely by creating an `alpha` branch. The older AI prototype may
-not yet contain the current channel-aware scripts or product fixes.
+Channel selection happens at build time, never at app runtime. Without an explicit
+`BROCCOLI_CHANNEL`, `main` selects public, `beta` selects beta, `ai` selects AI,
+and `dev`, other branches, detached sources, or non-Git sources select dev.
+Use explicit selectors for verification and installation. Merging does not rebuild
+or update installed apps; rebuild the destination channel after approved promotion.
 
 | Channel | Selector | Bundle identifier | Installed app |
 | --- | --- | --- | --- |
-| Stable | `BROCCOLI_CHANNEL=public` | `dev.gauravpandey.broccoli` | `/Applications/Broccoli.app` |
-| Beta | `BROCCOLI_CHANNEL=beta` | `dev.gauravpandey.broccoli.beta` | `/Applications/Broccoli Beta.app` |
-| Alpha, planned | Not supported yet | `dev.gauravpandey.broccoli.alpha`, reserved for implementation | `/Applications/Broccoli Alpha.app`, planned |
+| Stable | `public` | `dev.gauravpandey.broccoli` | `/Applications/Broccoli.app` |
+| Beta | `beta` | `dev.gauravpandey.broccoli.beta` | `/Applications/Broccoli Beta.app` |
+| Dev | `dev` | `dev.gauravpandey.broccoli.dev` | `/Applications/Broccoli Dev.app` |
+| AI | `ai` | `dev.gauravpandey.broccoli.ai` | `/Applications/Broccoli AI.app` |
 
-- Use an explicit supported selector. The current beta default must not choose a
-  release identity by accident. Never substitute a beta bundle and call it Alpha.
-- Before claiming three apps can run independently, implement and verify the
-  alpha identity through the existing identity, packaging, signing, and test paths.
-- Each installed channel needs separate preferences, Application Support data,
-  caches, clipboard keys and storage, permissions, signing/provisioning identity,
-  launcher shortcut, and update feed when an updater exists.
-- Public remains green; beta and alpha are purple. Any additional badge, shade,
-  or icon distinction needs a design decision, not an incidental artwork edit.
-- Never migrate private data between channels automatically, borrow another
-  channel's permissions, or publish prerelease builds over the stable download.
-- Concurrent installation must not create duplicate launcher shortcuts. Only one
-  channel should control desktop window automation at a time.
-- No automatic updater or release schedule currently exists. Do not promise
-  automatic daily or weekly delivery until the pipeline and separate feeds exist.
+- Public remains green, beta purple, and Dev and AI share yellow artwork.
+- Every channel has separate preferences, Application Support data, caches,
+  clipboard keys and storage, permissions, and signing/provisioning identity.
+- Never migrate private data or borrow another channel's permissions automatically.
+- Preserve saved shortcuts. Fresh installations have distinct launcher defaults;
+  report conflicts rather than silently replacing the user's choices.
+- Only one channel should control desktop window automation at a time.
+- No automatic updater or release schedule exists. Future updates need separate feeds.
+- `scripts/install-branch.sh main|beta|dev|ai` exports an isolated branch snapshot
+  and applies the current channel compatibility support before using the supported
+  installer. It performs no checkout, merge, or Git mutation. The old AI prototype
+  has checked adapters for its data, cache, clipboard, and connection namespaces.
+  Such builds include a local overlay, recorded in `BroccoliSource.json`; they must
+  not be described as unmodified remote commits. Keep adapters narrow and fail closed
+  when source patterns change. Do not copy product features between branches.
 
 ## Where things live
 
@@ -119,7 +120,7 @@ not yet contain the current channel-aware scripts or product fixes.
 | Preferences and persistence | `AppPreferences.swift`, `PreferenceModels.swift`, `BroccoliCore/Persistence.swift` | Keep old stored values decodable and sanitize invalid values instead of crashing or silently changing unrelated preferences. |
 | Settings | `Settings/BroccoliSettingsView.swift`, `SettingsDetailView.swift`, `SettingsModels.swift`, `NativeSettingsComponents.swift` | The shell owns navigation and search. Individual panes own only their feature state. Shared visual decisions belong in the shared components. |
 | Launcher preview | `LauncherPreviewRenderer.swift`, `LauncherInteractivePreview.swift` | The preview uses the production measurements and rendering decisions. It must not become a second approximation of the launcher. |
-| Channel identity and packaging | `AppIdentity.swift`, `scripts/release-channel.sh`, `scripts/build-app.sh`, `scripts/verify-signing.sh` | Extend the existing distribution path for alpha; do not derive app identity from a Git branch name at runtime. Inspect availability on older branches. |
+| Channel identity and packaging | `AppIdentity.swift`, `scripts/release-channel.sh`, `scripts/build-app.sh`, `scripts/verify-signing.sh` | Use the existing channel identity path; do not derive app identity from a Git branch name at runtime. Inspect availability on older branches. |
 | AI and Ask prototype | `Assistant/LocalAssistantService.swift`, `Assistant/AssistantConnections.swift`, `LauncherModeController.swift`, `ASSISTANT.md` on `ai` | Keep connection secrets in the existing secure path, retrieved content untrusted, and tool policy separate from model output. Integration must preserve current launcher, clipboard, and permission fixes. |
 | Updates, when implemented | Existing channel policy and `Settings/Panes/AboutSettingsPane.swift` | Keep eligibility, policy, presentation, and updater callbacks separate. Background checks stay quiet; download and installation consent remain explicit. |
 | Bundle and release work | `Support/`, `scripts/` | Keep the bundle identifier, signing requirements, entitlements, version metadata, architecture checks, and appcast expectations aligned. |
@@ -150,18 +151,19 @@ The table below describes branches with the current channel-aware scripts.
 | Build or run Broccoli for the user | `zsh scripts/install-local.sh` |
 
 Build and install the channel the user requested. For current channel-aware
-scripts, `main` maps to `public` and `beta` maps to `beta`; alpha must wait for its
-packaging implementation. Do not refresh the stable app with experimental code
+scripts, `main` maps to `public`, `beta` to `beta`, `ai` to `ai`, and other branches to `dev`. Do not refresh the stable app with experimental code
 merely because another channel received a fix. When the user requests multiple
 channels, run the supported installer separately for each authorized channel.
 Keep channel identities, data, permissions, and icon assets separate. Consult
-`RELEASING.md` when present; it currently documents public and beta packaging.
+`RELEASING.md` when present; it documents all four channel identities.
 
 Background verification examples for supported channels:
 
 ```sh
 BROCCOLI_CHANNEL=public BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/verify.sh
 BROCCOLI_CHANNEL=beta BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/verify.sh
+BROCCOLI_CHANNEL=dev BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/verify.sh
+BROCCOLI_CHANNEL=ai BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/verify.sh
 ```
 
 `BROCCOLI_BACKGROUND_INSTALL=1` selects background checks; it is not evidence that
@@ -174,8 +176,8 @@ The installer must stop only the selected channel's processes launched from its 
 
 ## Release acceptance
 
-- Alpha, beta, and stable releases all require passing relevant tests and
-  performance gates. Daily alpha cadence does not waive permission, privacy,
+- Dev, beta, and stable releases all require passing relevant tests and
+  performance gates. Daily dev cadence does not waive permission, privacy,
   persistence, or signing checks.
 - For external distribution, verify the selected channel's Developer ID signing,
   provisioning, notarization, stapled ticket, downloaded artifact, and Gatekeeper
@@ -188,7 +190,7 @@ The installer must stop only the selected channel's processes launched from its 
 - Record visual and keyboard acceptance in an agreed desktop window. List any
   incomplete gate explicitly instead of declaring the candidate release-ready.
 - Publish only the authorized channel and revision. Keep the last approved stable
-  download available while alpha and beta development continues.
+  download available while dev and beta development continues.
 
 ## Make changes without creating new problems
 

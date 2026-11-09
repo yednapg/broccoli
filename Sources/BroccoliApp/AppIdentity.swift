@@ -3,15 +3,19 @@ import Foundation
 enum AppDistribution: String, CaseIterable, Sendable {
     case publicRelease = "public"
     case beta
+    case dev
+    case ai
 
     init(bundleIdentifier: String?) {
-        self = bundleIdentifier == "dev.gauravpandey.broccoli.beta" ? .beta : .publicRelease
+        self = Self.allCases.first { $0.bundleIdentifier == bundleIdentifier } ?? .publicRelease
     }
 
     var bundleIdentifier: String {
         switch self {
         case .publicRelease: "dev.gauravpandey.broccoli"
         case .beta: "dev.gauravpandey.broccoli.beta"
+        case .dev: "dev.gauravpandey.broccoli.dev"
+        case .ai: "dev.gauravpandey.broccoli.ai"
         }
     }
 
@@ -19,6 +23,17 @@ enum AppDistribution: String, CaseIterable, Sendable {
         switch self {
         case .publicRelease: "Broccoli"
         case .beta: "Broccoli Beta"
+        case .dev: "Broccoli Dev"
+        case .ai: "Broccoli AI"
+        }
+    }
+
+    var defaultLauncherShortcut: HotKeyConfiguration {
+        switch self {
+        case .publicRelease: .commandSpace
+        case .beta: .commandShiftSpace
+        case .dev: .commandControlShiftSpace
+        case .ai: .commandOptionShiftSpace
         }
     }
 }

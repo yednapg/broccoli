@@ -13,6 +13,8 @@ SCRIPT = ROOT / "scripts/release-channel.sh"
 EXPECTED = {
     "public": ("Broccoli", "dev.gauravpandey.broccoli", "Broccoli"),
     "beta": ("Broccoli Beta", "dev.gauravpandey.broccoli.beta", "BroccoliBeta"),
+    "dev": ("Broccoli Dev", "dev.gauravpandey.broccoli.dev", "BroccoliDev"),
+    "ai": ("Broccoli AI", "dev.gauravpandey.broccoli.ai", "BroccoliDev"),
 }
 
 
@@ -28,12 +30,35 @@ def run_channel(channel, action, *arguments):
 
 
 class ReleaseChannelTests(unittest.TestCase):
-    def test_unset_channel_defaults_to_beta_and_explicit_channels_are_distinct(self):
-        for channel in (None, "beta", "public"):
+    def test_branch_defaults_and_explicit_override(self):
+        # A fake Git executable exercises branch selection without changing any repository.
+        with tempfile.TemporaryDirectory() as directory:
+            fake_git = pathlib.Path(directory) / "git"
+            fake_git.write_text('#!/bin/sh\nprintf "%s\\n" "$TEST_BRANCH"\n')
+            fake_git.chmod(0o755)
+            for branch, expected in (("main", "public"), ("beta", "beta"), ("dev", "dev"),
+                                     ("ai", "ai"), ("feature/example", "dev"), ("", "dev")):
+                with self.subTest(branch=branch):
+                    environment = os.environ.copy()
+                    environment.pop("BROCCOLI_CHANNEL", None)
+                    environment["PATH"] = directory + os.pathsep + environment["PATH"]
+                    environment["TEST_BRANCH"] = branch
+                    action = 'source "$1"; print -r -- "$BROCCOLI_CHANNEL"'
+                    result = subprocess.run(["zsh", "-c", action, "test", str(SCRIPT)],
+                                            env=environment, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), expected)
+                    environment["BROCCOLI_CHANNEL"] = "beta"
+                    result = subprocess.run(["zsh", "-c", action, "test", str(SCRIPT)],
+                                            env=environment, capture_output=True, text=True)
+                    self.assertEqual(result.stdout.strip(), "beta")
+
+    def test_explicit_channels_are_distinct(self):
+        for channel in EXPECTED:
             with self.subTest(channel=channel):
                 result = run_channel(channel, 'print -r -- "$BROCCOLI_CHANNEL|$BROCCOLI_APP_NAME|$BROCCOLI_BUNDLE_IDENTIFIER|$BROCCOLI_ICON_NAME"')
                 self.assertEqual(result.returncode, 0, result.stderr)
-                selected = channel or "beta"
+                selected = channel
                 self.assertEqual(result.stdout.strip(), "|".join((selected, *EXPECTED[selected])))
 
     def test_unknown_channel_stops_before_bundle_mutation(self):
@@ -41,7 +66,7 @@ class ReleaseChannelTests(unittest.TestCase):
             marker = pathlib.Path(directory) / "unexpected"
             result = run_channel("preview", 'touch "$2"', marker)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("beta or public", result.stderr)
+            self.assertIn("public, beta, dev, or ai", result.stderr)
             self.assertFalse(marker.exists())
 
     def test_packaging_namespaces_each_app_without_mutating_source_templates(self):

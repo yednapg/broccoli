@@ -1,18 +1,26 @@
-# Broccoli beta and public releases
+# Broccoli release channels
 
-Broccoli and Broccoli Beta are separate macOS apps built from the same codebase.
-Both can be installed at once. A beta build never replaces the public app.
+Broccoli, Broccoli Beta, Broccoli Dev, and Broccoli AI are independent installed apps.
+Dev replaces the former Alpha name. Dev and AI intentionally share yellow artwork.
 
-| | Public | Beta |
-| --- | --- | --- |
-| Application | Broccoli.app | Broccoli Beta.app |
-| Bundle identifier | dev.gauravpandey.broccoli | dev.gauravpandey.broccoli.beta |
-| Icon | Original green artwork | Violet artwork; original black background in Dark |
-| Fresh-install launcher shortcut | Command-Space | Shift-Command-Space |
-| Build selector | BROCCOLI_CHANNEL=public | BROCCOLI_CHANNEL=beta |
+| | Public | Beta | Dev | AI |
+| --- | --- | --- | --- | --- |
+| Application | Broccoli.app | Broccoli Beta.app | Broccoli Dev.app | Broccoli AI.app |
+| Bundle identifier suffix | (none) | .beta | .dev | .ai |
+| Icon | Green | Purple | Yellow | Yellow |
+| Fresh launcher shortcut | Command-Space | Shift-Command-Space | Control-Shift-Command-Space | Option-Shift-Command-Space |
+| Build selector | public | beta | dev | ai |
 
-The default selector is beta while development continues. The public selector
-creates a public-branded build; it does not declare that build ready to release.
+Bundle IDs start with `dev.gauravpandey.broccoli`. Saved shortcuts are preserved;
+if an existing choice conflicts, registration reports it rather than stealing it.
+
+Without `BROCCOLI_CHANNEL`, packaging maps `main` to public, `beta` to beta, `ai`
+to AI, and all other branches to Dev. Detached and non-Git sources default to Dev.
+Explicit selectors override this mapping. The installed identity is fixed: merging
+approved changes into a destination branch changes its next build's branding,
+not any already-installed application. Once the release workflow is activated,
+pushes (including merges) to Dev and Beta publish prereleases; Main prepares a draft.
+No merge installs an app on the development Mac.
 
 ## Build and local verification
 
@@ -27,7 +35,28 @@ Install and relaunch the selected app in the background:
     BROCCOLI_CHANNEL=public BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/install-local.sh
     BROCCOLI_CHANNEL=beta BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/install-local.sh
 
-The bundles are written to build/Broccoli.app and build/Broccoli Beta.app.
+Add the corresponding `BROCCOLI_CHANNEL=dev` or `BROCCOLI_CHANNEL=ai` command for
+those channels. Bundles are written to `build/<Application>.app`.
+
+To install the code from another long-lived branch without changing the checkout:
+
+    BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/install-branch.sh main
+    BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/install-branch.sh beta
+    BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/install-branch.sh dev
+    BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/install-branch.sh ai
+
+This exports source through `git archive`, applies only the current channel
+compatibility files/adapters, and invokes `install-local.sh` inside the snapshot.
+It does not merge, switch branches, commit, or push. Source snapshots and build
+outputs are retained at the printed temporary directory for inspection. Their
+`BroccoliSource.json` records the source revision and a hash of the adapted source.
+These locally adapted builds are not identical to an unmodified GitHub revision.
+Use `install-local.sh` directly to include current uncommitted development work.
+
+The older AI prototype retains its own clipboard implementation, scoped to its
+new AI identity; its encrypted history uses that identity's storage and Keychain
+service. Current public/Beta/Dev ad hoc builds keep history only for the session.
+No old AI connection credentials or clipboard history are migrated automatically.
 The installer stops only the selected app's installed and build-directory
 processes. Existing saved shortcuts stay unchanged.
 
@@ -35,15 +64,15 @@ processes. Existing saved shortcuts stay unchanged.
 
 Each app uses its own preferences domain, Application Support directory, native
 icon cache, clipboard encryption-key service and provisioned Keychain group.
-The public identity and its existing paths remain unchanged. Beta starts fresh;
+The public identity and its existing paths remain unchanged. Each new channel starts fresh;
 do not automatically copy or migrate public clipboard history or preferences.
 
-macOS grants permissions to each app independently. A new beta install does not
+macOS grants permissions to each app independently. A new channel install does not
 inherit the public app's grants. Do not reset or borrow the public grants.
 
 Window shortcuts, drag snapping, automatic tiling and clipboard capture start
 off in a fresh installation. Use one app for desktop window automation at a
-time, since both apps act on the same windows when those features are enabled.
+time, since all apps act on the same windows when those features are enabled.
 
 ## A long beta period
 
@@ -70,7 +99,7 @@ until every required gate below is complete.
   the app. Do not grant or reset the development Mac's privacy permissions.
 - Pass release performance gates. For changed latency-sensitive paths, compare
   equivalent before/after measurements, including median and p95 when repeated.
-- Verify universal public and beta bundles, identities, versions, icons, signing,
+- Verify universal bundles for the selected channels, identities, versions, icons, signing,
   and deployment targets. Install each channel with the supported installer and
   confirm its running executable and installed/build hashes match.
 - Inspect the installed launcher and its Settings preview in both designs and
@@ -97,17 +126,113 @@ Do not run activating UI tests or capture desktop input during routine checks.
 
 ## External distribution setup
 
-The current scripts produce and install local bundles. They do not publish
-downloads, submit notarization requests, or provide automatic updates.
+The local scripts produce and install bundles. The GitHub Actions workflow below
+adds signing, notarization and GitHub Releases after one-time setup. There is no
+in-app automatic updater yet.
 
 For external distribution, use the appropriate Developer ID signing identity
 and provisioning profile for each bundle ID, notarize and staple the app,
 and publish separate beta and public downloads. The provisioning resolver
 rejects a profile that does not authorize the selected app's identity.
 
-When an updater is added, give the two apps separate update feeds so each
+When an updater is added, give all four apps separate update feeds so each
 updates within its own identity. Public users should never receive a beta
 bundle as an automatic replacement.
+
+## Automated release setup
+
+`.github/workflows/release.yml` runs for pushes to `dev`, `beta`, and `main`,
+including merges. It can also be run manually on those branches. AI is excluded.
+The user requested automatic publication through Beta and automatic preparation
+of Stable. The workflow never merges/promotes branches.
+
+| Source | Channel | Result after passing checks |
+| --- | --- | --- |
+| dev | dev | Published GitHub prerelease |
+| beta | beta | Published GitHub prerelease |
+| main | public | Unpublished Stable draft; final publication is manual |
+
+Each run checks out the triggering commit without source overlays. The workflow
+and required scripts/assets must be present on each branch before activation;
+integrate them through reviewed Git operations without copying unrelated features.
+The existing universal verification script runs the full native suite on a
+disposable GitHub-hosted Mac. Human visual/input, fresh-install/upgrade, clipboard
+persistence and Intel runtime acceptance remain separate and are disclosed in the
+generated notes. A passing pipeline does not establish these checks.
+
+Versions come from `Support/Info.plist`. Build numbers use `github.run_number`,
+shared across channels. Before activation, ensure it exceeds any distributed
+build number. Keep workflow numbering history stable. Tags are unique, such as
+`dev-v0.0.1-build42`; an existing release is never overwritten. Rerunning an
+already-published build fails; a new manual workflow run receives a new number.
+
+Prereleases never become the latest stable release. For Main, review the draft's
+revision/evidence, complete acceptance, then use GitHub Releases' Publish button
+and choose whether to make it latest. Publish the prepared asset without rebuilding.
+Older downloads remain available. Releases inherit repository visibility: this
+repository is private, so downloads require repository access. Public downloads
+need separately approved hosting; do not expose the source repository incidentally.
+
+### One-time configuration
+
+1. Export the Developer ID Application certificate **and private key** from
+   Keychain Access as a password-protected `.p12`, and keep a secure backup.
+2. Add the following encrypted repository secrets under Settings → Secrets and
+   variables → Actions. Base64 is transport encoding, not encryption. Never commit
+   credentials or print them in logs.
+3. Confirm the runner's Xcode supports this package's Swift tools version (6.3).
+   The default is Xcode 26.6 on `macos-26`; override the Actions variable
+   `BROCCOLI_XCODE_PATH` with a supported Xcode Contents/Developer path if needed.
+4. Protect release branches so only trusted reviewed code can change workflows
+   or use signing credentials. No secrets run on pull requests. Anyone able to
+   modify trusted workflow code can access release secrets.
+5. Obtain specific approval to commit/push/integrate the files, then run Dev first,
+   Beta next, and Main last. Hosted Mac usage on this private repo may be billable.
+
+| Secret | Value |
+| --- | --- |
+| `APPLE_CERTIFICATE_BASE64` | Base64-encoded signing identity `.p12` |
+| `APPLE_CERTIFICATE_PASSWORD` | The `.p12` export password |
+| `APPLE_SIGNING_IDENTITY` | Full `Developer ID Application: … (TEAMID)` name |
+| `APPLE_PROFILE_PUBLIC_BASE64` | Base64-encoded Stable profile |
+| `APPLE_PROFILE_BETA_BASE64` | Base64-encoded Beta profile |
+| `APPLE_PROFILE_DEV_BASE64` | Base64-encoded Dev profile |
+| `APPLE_API_KEY_BASE64` | Base64-encoded notarization team private key `.p8` |
+| `APPLE_API_KEY_ID` | API Key ID |
+| `APPLE_API_ISSUER_ID` | Issuer ID, not Team ID |
+
+To avoid entering nine secrets by hand, after authorizing credential storage in
+the destination repository, run `zsh scripts/ci/configure-secrets.sh OWNER/REPO
+/path/to/identity.p12 /path/to/AuthKey.p8 KEY_ID ISSUER_ID` as one command. It
+expects the three named profiles in Downloads and prompts for the full signing
+identity and hidden export password. It sends secrets to GitHub on stdin without
+printing them or putting them in shell arguments. It does not commit or push.
+It replaces these nine secrets in the named repository; if interrupted, rerun to
+finish configuring them before enabling the workflow.
+
+The signing job uses a temporary runner Keychain and removes private files on
+exit. Only the separate publishing job has repository write access; it receives
+no Apple secrets. Actions are pinned to verified commit hashes. This workflow
+does not install anything on the development Mac.
+
+### Apple delays and recovery
+
+The job submits once, saves the submission ID, and waits up to two hours. Only an
+Accepted result followed by stapling, signature checks and Gatekeeper assessment
+can publish. It also assesses the extracted final ZIP. Workflow artifacts retain
+release evidence and Apple diagnostics for 30 days, including failed runs.
+Published assets include the ZIP, checksum, source metadata, toolchain and result.
+
+If Apple is still processing at timeout, download `notary-submission.json` from
+the run artifact and use its ID with `notarytool info`/`wait`/`log` and the local
+Keychain profile. No upload is retried automatically. A rerun submits another
+build, so check the existing submission first. Acceptance after timeout does not
+automatically publish. Fix rejected builds before a fresh run. Runner cancellation
+can interrupt cleanup, so signing is restricted to disposable hosted runners.
+
+Disable Release channels in GitHub Actions to suspend publication. Rotate secrets
+when needed and monitor signing certificate/profile expiry. In-app updates and
+their separate channel feeds require a later implementation.
 
 References:
 - https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution

@@ -24,7 +24,7 @@ if [[ ! -f "${PROFILE_PATH}" ]]; then
 fi
 
 security cms -D -i "${PROFILE_PATH}" -o "${SIGNING_TEMP_DIR}/profile.plist"
-codesign -d --extract-certificates "${SIGNING_TEMP_DIR}/certificate" "${APP_PATH}"
+codesign -d --extract-certificates="${SIGNING_TEMP_DIR}/certificate" "${APP_PATH}"
 BUNDLE_IDENTIFIER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APP_PATH}/Contents/Info.plist")"
 SIGNING_TEAM="$(print -r -- "${SIGNING_INFO}" | sed -n 's/^TeamIdentifier=//p')"
 python3 "${SCRIPT_DIR}/signing-profile.py" verify \

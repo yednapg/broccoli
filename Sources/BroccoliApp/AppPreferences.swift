@@ -105,7 +105,7 @@ final class AppPreferences: ObservableObject {
            let decoded = try? PropertyListDecoder().decode(HotKeyConfiguration.self, from: data) {
             hotKey = decoded
         } else {
-            hotKey = distribution == .beta ? .commandShiftSpace : .commandSpace
+            hotKey = distribution.defaultLauncherShortcut
         }
     }
 
