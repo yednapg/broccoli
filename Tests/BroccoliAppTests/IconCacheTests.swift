@@ -1146,7 +1146,8 @@ final class IconCacheTests: XCTestCase {
         let theme = LauncherThemeController().descriptor(
             for: .defaults(design: .minimal),
             reducedTransparency: false,
-            increasedContrast: false
+            increasedContrast: false,
+            resolvedSystemDark: true
         )
         let row = ResultRowView()
         row.frame = NSRect(x: 0, y: 0, width: 540, height: 50)
@@ -1170,6 +1171,23 @@ final class IconCacheTests: XCTestCase {
         let bounds = try XCTUnwrap(nonTransparentBounds(in: bitmap))
         XCTAssertGreaterThan(bounds.minY, 2)
         XCTAssertLessThan(bounds.maxY, CGFloat(bitmap.pixelsHigh - 2))
+        var ink: CGFloat = 0
+        var weightedX: CGFloat = 0
+        var weightedY: CGFloat = 0
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide {
+                let color = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                let weight = max(0, min(color.redComponent, color.greenComponent, color.blueComponent) - 0.2) * color.alphaComponent
+                ink += weight
+                weightedX += (CGFloat(x) + 0.5) * weight
+                weightedY += (CGFloat(y) + 0.5) * weight
+            }
+        }
+        XCTAssertGreaterThan(ink, 0)
+        XCTAssertEqual(weightedX / ink, CGFloat(bitmap.pixelsWide) / 2, accuracy: 0.65,
+                       "Clipboard ink must be optically centered horizontally inside its plate")
+        XCTAssertEqual(weightedY / ink, CGFloat(bitmap.pixelsHigh) / 2, accuracy: 0.65,
+                       "Clipboard ink must be optically centered vertically inside its plate")
     }
 
     func testMinimalActionSymbolSitsOnTheSettingsPlate() throws {

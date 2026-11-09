@@ -3,13 +3,14 @@ set -euo pipefail
 
 SCRIPT_DIR="${0:A:h}"
 PROJECT_DIR="${SCRIPT_DIR:h}"
-SOURCE_APP="${PROJECT_DIR}/build/Broccoli.app"
+source "${SCRIPT_DIR}/release-channel.sh"
+SOURCE_APP="${PROJECT_DIR}/build/${BROCCOLI_APP_NAME}.app"
 APPLICATIONS_DIR="/Applications"
-INSTALLED_APP="${APPLICATIONS_DIR}/Broccoli.app"
+INSTALLED_APP="${APPLICATIONS_DIR}/${BROCCOLI_APP_NAME}.app"
 SOURCE_EXECUTABLE="${SOURCE_APP}/Contents/MacOS/Broccoli"
 INSTALLED_EXECUTABLE="${INSTALLED_APP}/Contents/MacOS/Broccoli"
-STAGING_APP="${APPLICATIONS_DIR}/.Broccoli.app.installing-$$"
-BACKUP_APP="${APPLICATIONS_DIR}/.Broccoli.app.previous-$$"
+STAGING_APP="${APPLICATIONS_DIR}/.${BROCCOLI_APP_NAME}.app.installing-$$"
+BACKUP_APP="${APPLICATIONS_DIR}/.${BROCCOLI_APP_NAME}.app.previous-$$"
 BACKGROUND_INSTALL="${BROCCOLI_BACKGROUND_INSTALL:-0}"
 if [[ "${BACKGROUND_INSTALL}" != "0" && "${BACKGROUND_INSTALL}" != "1" ]]; then
   print -u2 "BROCCOLI_BACKGROUND_INSTALL must be 0 or 1."
@@ -30,17 +31,17 @@ stop_running_copy() {
   local process_pattern="^${executable}([[:space:]].*)?$"
 
   pgrep -f "${process_pattern}" >/dev/null 2>&1 || return 0
-  print "==> Quitting ${label} Broccoli"
+  print "==> Quitting ${label} ${BROCCOLI_APP_NAME}"
   pkill -TERM -f "${process_pattern}"
   for _ in {1..50}; do
     pgrep -f "${process_pattern}" >/dev/null 2>&1 || return 0
     sleep 0.1
   done
-  print -u2 "The ${label} Broccoli instance did not quit. The verified build was not installed."
+  print -u2 "The ${label} ${BROCCOLI_APP_NAME} instance did not quit. The verified build was not installed."
   return 1
 }
 
-print "==> Verifying Broccoli"
+print "==> Verifying ${BROCCOLI_APP_NAME}"
 BROCCOLI_BACKGROUND_INSTALL="${BACKGROUND_INSTALL}" VERIFY_UNIVERSAL="${VERIFY_UNIVERSAL:-0}" zsh "${SCRIPT_DIR}/verify.sh"
 
 [[ -d "${SOURCE_APP}" ]] || {
@@ -67,7 +68,7 @@ mv "${STAGING_APP}" "${INSTALLED_APP}"
 codesign --verify --deep --strict "${INSTALLED_APP}"
 [[ ! -e "${BACKUP_APP}" ]] || rm -rf -- "${BACKUP_APP}"
 
-print "==> Relaunching Broccoli"
+print "==> Relaunching ${BROCCOLI_APP_NAME}"
 if [[ "${BACKGROUND_INSTALL}" == "1" ]]; then
   open -g "${INSTALLED_APP}" --args --background
 else
@@ -80,11 +81,11 @@ for _ in {1..50}; do
   sleep 0.1
 done
 pgrep -f "${INSTALLED_PROCESS_PATTERN}" >/dev/null 2>&1 || {
-  print -u2 "Broccoli did not relaunch from ${INSTALLED_APP}."
+  print -u2 "${BROCCOLI_APP_NAME} did not relaunch from ${INSTALLED_APP}."
   exit 1
 }
 pgrep -f "${SOURCE_PROCESS_PATTERN}" >/dev/null 2>&1 && {
-  print -u2 "A second Broccoli instance is still running from ${SOURCE_APP}."
+  print -u2 "A second ${BROCCOLI_APP_NAME} instance is still running from ${SOURCE_APP}."
   exit 1
 }
 

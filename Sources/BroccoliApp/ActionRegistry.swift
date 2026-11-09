@@ -48,8 +48,8 @@ enum ActionRegistry {
         ActionDefinition(id: action.actionID, title: action.title, aliases: action.aliases, risk: .safe, permission: .accessibility, keepsPanelOpen: false)
     } + [
         ActionDefinition(id: "catalog.refresh", title: "Refresh Applications", aliases: ["reload", "reindex", "apps"], risk: .safe, permission: .none, keepsPanelOpen: false),
-        ActionDefinition(id: "broccoli.preferences", title: "Open Broccoli Settings", aliases: ["preferences", "settings", "options"], risk: .safe, permission: .none, keepsPanelOpen: false),
-        ActionDefinition(id: "broccoli.quit", title: "Quit Broccoli", aliases: ["exit", "close launcher"], risk: .safe, permission: .none, keepsPanelOpen: false),
+        ActionDefinition(id: "broccoli.preferences", title: "Open \(AppIdentity.displayName) Settings", aliases: ["Open Broccoli Settings", "preferences", "settings", "options"], risk: .safe, permission: .none, keepsPanelOpen: false),
+        ActionDefinition(id: "broccoli.quit", title: "Quit \(AppIdentity.displayName)", aliases: ["Quit Broccoli", "exit", "close launcher"], risk: .safe, permission: .none, keepsPanelOpen: false),
         ActionDefinition(id: "power.sleep", title: "Sleep", aliases: ["power", "suspend"], risk: .disruptive, permission: .automation, keepsPanelOpen: false),
         ActionDefinition(id: "power.restart", title: "Restart", aliases: ["power", "reboot"], risk: .disruptive, permission: .automation, keepsPanelOpen: false),
         ActionDefinition(id: "power.shutdown", title: "Shut Down", aliases: ["power", "turn off", "power off"], risk: .disruptive, permission: .automation, keepsPanelOpen: false),
