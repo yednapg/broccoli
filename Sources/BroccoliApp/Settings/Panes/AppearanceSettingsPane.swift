@@ -1,24 +1,26 @@
 import SwiftUI
 
 struct AppearanceSettingsPane: View {
-    let destination: SettingsDestination
     @ObservedObject var preferences: AppPreferences
     let previewRenderer: LauncherPreviewRenderer
-    let onNavigate: (SettingsDestination) -> Void
 
-    @ViewBuilder
     var body: some View {
-        if destination == .launcherPreview {
-            launcherPreviewDestination
-        } else {
-            appearance
-        }
+        appearance
     }
 
     private var appearance: some View {
         Group {
-            NativeSettingsCard("Appearance") {
+            LauncherInteractivePreview(
+                preferences: preferences.appearance,
+                renderer: previewRenderer
+            )
+            .id("Launcher Preview")
+            .accessibilityLabel("Launcher Preview")
+            .accessibilityHint("Type to try sample results. Actions cannot run from this preview.")
+
+            NativeSettingsCard {
                 LauncherDesignChooserRow(selection: appearanceBinding(\.design))
+                    .id("Launcher Design")
                 NativeSettingsRow(title: "Color Mode") {
                     Picker("Color Mode", selection: appearanceBinding(\.mode)) {
                         ForEach(LauncherAppearanceMode.allCases) { Text($0.title).tag($0) }
@@ -29,18 +31,27 @@ struct AppearanceSettingsPane: View {
                 }
                 if preferences.appearance.design == .liquidGlass {
                     glassColourControls
+                } else {
+                    NativeSettingsRow(
+                        title: "Custom Glass Color",
+                        subtitle: "Choose Liquid Glass above to customize its color. Your saved color is kept."
+                    ) {
+                        SettingsStatusAccessory(title: "Liquid Glass Only")
+                    }
                 }
                 NativeSettingsRow(
                     title: "Visible Results",
-                    subtitle: "Rows shown before the list scrolls"
+                    subtitle: preferences.appearance.design == .liquidGlass
+                        ? "Show 3–7 rows before the list scrolls"
+                        : "Show 3–10 rows before the list scrolls"
                 ) {
                     Stepper(
-                        value: appearanceBinding(\.visibleResultCount),
-                        in: 3...10
-                    ) { Text("\(preferences.appearance.visibleResultCount)").monospacedDigit() }
+                        value: visibleResultCountBinding,
+                        in: visibleResultRange
+                    ) { Text("\(visibleResultCountBinding.wrappedValue)").monospacedDigit() }
                         .frame(width: 82)
                         .accessibilityLabel("Visible Results")
-                        .accessibilityValue("\(preferences.appearance.visibleResultCount)")
+                        .accessibilityValue("\(visibleResultCountBinding.wrappedValue)")
                 }
                 NativeSettingsRow(title: "Display") {
                     Picker("Display", selection: appearanceBinding(\.screen)) {
@@ -51,7 +62,12 @@ struct AppearanceSettingsPane: View {
                 }
             }
             NativeSettingsCard("Result Details") {
-                NativeSettingsRow(title: "Show Subtitles") {
+                NativeSettingsRow(
+                    title: "Show Subtitles",
+                    subtitle: preferences.appearance.design == .liquidGlass
+                        ? "Show application locations. Other results keep a single title."
+                        : "Show the details beneath result titles"
+                ) {
                     Toggle("", isOn: appearanceBinding(\.showsSubtitles))
                         .labelsHidden()
                         .settingsToggleAccessibility(
@@ -68,31 +84,23 @@ struct AppearanceSettingsPane: View {
                         )
                 }
             }
-            NativeSettingsCard {
-                SettingsNavigationRow(
-                    symbol: "rectangle.on.rectangle",
-                    title: "Preview Launcher",
-                    subtitle: "Try the production launcher with safe fixture results"
-                ) {
-                    onNavigate(.launcherPreview)
-                }
-            }
+
         }
     }
 
     @ViewBuilder
     private var glassColourControls: some View {
-        NativeSettingsRow(title: "Custom Glass Colour", subtitle: "Colour fades from the top into the glass below. Off restores the original appearance.") {
-            Toggle("Custom Glass Colour", isOn: appearanceBinding(\.glassColour.enabled))
+        NativeSettingsRow(title: "Custom Glass Color", subtitle: "Color fades from the top into the glass below. Off restores the original appearance.") {
+            Toggle("Custom Glass Color", isOn: appearanceBinding(\.glassColour.enabled))
                 .labelsHidden()
-                .settingsToggleAccessibility("Custom Glass Colour", isOn: preferences.appearance.glassColour.enabled)
+                .settingsToggleAccessibility("Custom Glass Color", isOn: preferences.appearance.glassColour.enabled)
         }
         if preferences.appearance.glassColour.enabled {
-            NativeSettingsRow(title: "Glass Colour", subtitle: "Accessibility settings take priority over custom colour.") {
-                ColorPicker("Glass Colour", selection: glassColourBinding, supportsOpacity: false)
+            NativeSettingsRow(title: "Glass Color", subtitle: "Accessibility settings take priority over custom color.") {
+                ColorPicker("Glass Color", selection: glassColourBinding, supportsOpacity: false)
                     .labelsHidden()
             }
-            NativeSettingsRow(title: "Tint Strength", subtitle: "Controls the colour at the top; the glass below stays translucent.") {
+            NativeSettingsRow(title: "Tint Strength", subtitle: "Controls the color at the top; the glass below stays translucent.") {
                 HStack(spacing: 8) {
                     Slider(value: appearanceBinding(\.glassColour.strength), in: 0...1)
                         .accessibilityLabel("Tint Strength")
@@ -120,36 +128,18 @@ struct AppearanceSettingsPane: View {
         }
     }
 
-    private var launcherPreviewDestination: some View {
-        Group {
-            SettingsDestinationIntro(
-                "Try the production launcher surface with safe, deterministic fixture results."
-            )
-            NativeSettingsCard("Interactive Fixture") {
-                VStack(alignment: .leading, spacing: 10) {
-                    LauncherInteractivePreview(
-                        preferences: preferences.appearance,
-                        renderer: previewRenderer
-                    )
-                    Text("Uses production launcher components. Click to edit and use ↑ and ↓ to move selection; Return is disabled. Desktop backgrounds can change how glass looks.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 12)
-            }
-            NativeSettingsCard("Preview Settings") {
-                NativeSettingsRow(symbol: "paintbrush", title: "Launcher Design") {
-                    SettingsStatusAccessory(title: preferences.appearance.design.title)
-                }
-                NativeSettingsRow(symbol: "circle.lefthalf.filled", title: "Color Mode") {
-                    SettingsStatusAccessory(title: preferences.appearance.mode.title)
-                }
-                NativeSettingsRow(symbol: "shield", title: "Safe Preview", subtitle: "Cannot execute actions or update learned usage") {
-                    SettingsStatusAccessory(title: "Read Only", color: .green, showsIndicator: true)
-                }
-            }
-        }
+    private var visibleResultRange: ClosedRange<Int> {
+        3...LauncherThemeDescriptor.visibleResultCount(for: preferences.appearance.design, preference: 10)
+    }
+
+    private var visibleResultCountBinding: Binding<Int> {
+        Binding(
+            get: { LauncherThemeDescriptor.visibleResultCount(
+                for: preferences.appearance.design,
+                preference: preferences.appearance.visibleResultCount
+            ) },
+            set: { value in updateAppearance { $0.visibleResultCount = value } }
+        )
     }
 
     private func updateAppearance(_ mutate: (inout LauncherAppearancePreferences) -> Void) {

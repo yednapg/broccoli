@@ -22,7 +22,7 @@ enum NativeIconCatalog {
         "broccoli.preferences": ["gearshape", "gear"],
         "broccoli.quit": ["xmark.circle", "xmark"],
         "power.sleep": ["powersleep", "moon.zzz", "moon.fill", "moon"],
-        "power.restart": ["restart", "arrow.clockwise"],
+        "power.restart": ["arrow.clockwise", "restart"],
         "power.shutdown": ["poweroff", "power", "power.circle"],
         "power.logout": ["rectangle.portrait.and.arrow.forward", "rectangle.portrait.and.arrow.right", "arrow.right.square"],
     ].merging(

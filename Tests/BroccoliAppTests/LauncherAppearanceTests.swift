@@ -180,13 +180,13 @@ final class LauncherAppearanceTests: XCTestCase {
         XCTAssertEqual(minimal.cornerRadius, 3)
         XCTAssertEqual(minimal.windowCornerMaskRadius, 3)
         XCTAssertEqual(glass.windowCornerMaskRadius, LauncherLiquidGlassMetrics.cornerRadius)
-        XCTAssertEqual(minimal.searchFontSize, 32)
-        XCTAssertEqual(minimal.searchMetrics.fontWeight, .light)
+        XCTAssertEqual(minimal.searchFontSize, 26)
+        XCTAssertEqual(minimal.searchMetrics.fontWeight, .regular)
         XCTAssertEqual(minimal.searchHorizontalInset, 12)
         XCTAssertEqual(minimal.searchHorizontalInset, LauncherMinimalMetrics.contentHorizontalInset)
-        XCTAssertEqual(LauncherMinimalMetrics.searchCaretHeight, 37.6875, accuracy: 0.001)
-        XCTAssertEqual(LauncherMinimalMetrics.searchCaretMargin, 8.5)
-        XCTAssertEqual(minimal.searchLeadingInset, 9.5)
+        XCTAssertEqual(LauncherMinimalMetrics.searchCaretHeight, 30.62109375, accuracy: 0.001)
+        XCTAssertEqual(LauncherMinimalMetrics.searchCaretMargin, 12)
+        XCTAssertEqual(minimal.searchLeadingInset, 12)
         XCTAssertTrue(minimal.searchMetrics.centersCaret)
         XCTAssertFalse(glass.searchMetrics.centersCaret)
         // The magnifier's side sits two points further in than the clear button's side.
@@ -201,9 +201,9 @@ final class LauncherAppearanceTests: XCTestCase {
         XCTAssertEqual(minimal.searchCenterY, 27.5)
         XCTAssertEqual(LauncherLiquidGlassMetrics.searchSymbolTextGap, 20)
         XCTAssertEqual(LauncherLiquidGlassMetrics.searchTextHorizontalOffset, -6.5)
-        XCTAssertEqual(LauncherMinimalMetrics.searchLineHeight, 38)
-        XCTAssertEqual(minimal.searchVerticalInset, 8.5)
-        XCTAssertEqual(minimal.searchHeight - minimal.searchVerticalInset * 2, 38)
+        XCTAssertEqual(LauncherMinimalMetrics.searchLineHeight, 31)
+        XCTAssertEqual(minimal.searchVerticalInset, 12)
+        XCTAssertEqual(minimal.searchHeight - minimal.searchVerticalInset * 2, 31)
         XCTAssertEqual(minimal.surface, minimal.isDark ? .blurredFill : .ultraThick)
         XCTAssertTrue(minimal.hasShadow)
         XCTAssertTrue(minimal.showsHeaderSeparator)
@@ -354,7 +354,7 @@ final class LauncherAppearanceTests: XCTestCase {
         let leftGap = caret.minX - LauncherMinimalMetrics.insertionPointWidth / 2
         let topGap = barTop - caret.maxY
         let bottomGap = caret.maxY - LauncherMinimalMetrics.searchCaretHeight - (barTop - theme.searchHeight)
-        XCTAssertEqual(leftGap, margin, accuracy: 0.01, "Left of the caret")
+        XCTAssertEqual(leftGap, LauncherMinimalMetrics.searchLeadingInset - LauncherMinimalMetrics.insertionPointWidth / 2, accuracy: 0.01, "Left of the caret")
         XCTAssertEqual(topGap, margin, accuracy: 0.01, "Above the caret")
         XCTAssertLessThan(abs(bottomGap - topGap), 1 / window.backingScaleFactor, "Below the caret")
 
@@ -687,7 +687,7 @@ final class LauncherAppearanceTests: XCTestCase {
                 XCTAssertEqual(descriptor.searchFieldInkBlend, .plusLighter)
                 XCTAssertEqual(descriptor.searchAccessoryInkBlend, .plusLighter)
                 XCTAssertEqual(descriptor.headerSeparatorInkBlend, .plusLighter)
-                XCTAssertEqual(LauncherLiquidGlassMetrics.darkInkLift, 0.49)
+                XCTAssertEqual(LauncherLiquidGlassMetrics.darkInkLift, 0.55)
                 let ink = LauncherLiquidGlassMetrics.darkInkLift
                 let query = LauncherLiquidGlassMetrics.darkQueryLift
                 let rule = LauncherLiquidGlassMetrics.darkRuleLift
@@ -705,10 +705,10 @@ final class LauncherAppearanceTests: XCTestCase {
                 XCTAssertEqual(descriptor.searchAccessoryInkBlend, .plusDarker)
                 XCTAssertNil(descriptor.headerSeparatorInkBlend)
                 XCTAssertNil(descriptor.searchAccessoryInkCeiling)
-                XCTAssertEqual(LauncherLiquidGlassMetrics.lightInkOpacity, 0.485)
+                XCTAssertEqual(LauncherLiquidGlassMetrics.lightInkOpacity, 0.55)
                 XCTAssertEqual(LauncherLiquidGlassMetrics.lightQueryOpacity, 0.70)
                 XCTAssertEqual(LauncherLiquidGlassMetrics.lightRuleOpacity, 0.125)
-                assertColor(descriptor.searchIconColor, red: 0, green: 0, blue: 0, alpha: 0.485)
+                assertColor(descriptor.searchIconColor, red: 0, green: 0, blue: 0, alpha: 0.55)
                 assertColor(descriptor.searchTextColor, red: 0, green: 0, blue: 0, alpha: 0.70)
                 assertColor(descriptor.headerSeparatorColor, red: 0, green: 0, blue: 0, alpha: 0.125)
             }
@@ -751,19 +751,19 @@ final class LauncherAppearanceTests: XCTestCase {
             XCTAssertEqual(descriptor.cornerRadius, 3)
             XCTAssertEqual(descriptor.searchHeight, 55)
             XCTAssertEqual(descriptor.rowHeight, 50)
-            XCTAssertEqual(descriptor.searchFontSize, 32)
+            XCTAssertEqual(descriptor.searchFontSize, 26)
             XCTAssertEqual(descriptor.searchHorizontalInset, 12)
-            XCTAssertEqual(descriptor.searchVerticalInset, 8.5)
-            XCTAssertEqual(descriptor.searchHeight - descriptor.searchVerticalInset * 2, 38)
+            XCTAssertEqual(descriptor.searchVerticalInset, 12)
+            XCTAssertEqual(descriptor.searchHeight - descriptor.searchVerticalInset * 2, 31)
             XCTAssertEqual(
                 descriptor.searchHeight - descriptor.searchControlVerticalInset * 2,
-                46
+                39
             )
             XCTAssertTrue(descriptor.hasShadow)
             XCTAssertTrue(descriptor.showsHeaderSeparator)
-            XCTAssertEqual(descriptor.searchMetrics.fontSize, 32)
-            XCTAssertEqual(descriptor.searchMetrics.fontWeight, .light)
-            XCTAssertEqual(descriptor.searchMetrics.font, NSFont.systemFont(ofSize: 32, weight: .light))
+            XCTAssertEqual(descriptor.searchMetrics.fontSize, 26)
+            XCTAssertEqual(descriptor.searchMetrics.fontWeight, .regular)
+            XCTAssertEqual(descriptor.searchMetrics.font, NSFont.systemFont(ofSize: 26, weight: .regular))
             XCTAssertEqual(descriptor.searchMetrics.symbolSize, 0)
             XCTAssertEqual(descriptor.searchMetrics.symbolPointSize, 0)
             XCTAssertEqual(descriptor.searchMetrics.symbolTextGap, 20)
@@ -827,9 +827,9 @@ final class LauncherAppearanceTests: XCTestCase {
         XCTAssertEqual(LauncherMinimalMetrics.resultTitleFontSize, 18)
         XCTAssertEqual(LauncherMinimalMetrics.resultSubtitleFontSize, 12)
         XCTAssertEqual(LauncherMinimalMetrics.resultIconBody, 34)
-        XCTAssertEqual(LauncherMinimalMetrics.resultIconLeadingInset, 9.5)
+        XCTAssertEqual(LauncherMinimalMetrics.resultIconLeadingInset, 12)
         XCTAssertEqual(LauncherMinimalMetrics.resultIconLeadingInset, LauncherMinimalMetrics.searchLeadingInset)
-        XCTAssertEqual(LauncherMinimalMetrics.resultTextLeadingInset, 51.5)
+        XCTAssertEqual(LauncherMinimalMetrics.resultTextLeadingInset, 54)
         XCTAssertEqual(LauncherMinimalMetrics.resultShortcutFontSize, 16)
         XCTAssertEqual(LauncherMinimalMetrics.resultShortcutFontWeight, .regular)
         XCTAssertEqual(LauncherMinimalMetrics.resultTableHorizontalInset, 6)
@@ -849,10 +849,10 @@ final class LauncherAppearanceTests: XCTestCase {
             ),
             metrics: light.searchMetrics
         )
-        XCTAssertEqual(light.searchControlVerticalInset, 4.5)
+        XCTAssertEqual(light.searchControlVerticalInset, 8)
         let expectedButtonRect = NSRect(
             x: 0,
-            y: 23,
+            y: 19.5,
             width: 0,
             height: 0
         )
@@ -890,12 +890,12 @@ final class LauncherAppearanceTests: XCTestCase {
         )
         XCTAssertEqual(
             light.searchVerticalInset,
-            8.5,
+            12,
             "The compact search control keeps an even vertical shell inset"
         )
         XCTAssertEqual(
             light.searchLeadingInset + searchGeometry.searchTextRect.minX,
-            12,
+            14.5,
             "The native cell and compact optical grid share one query origin"
         )
         let caretTopGap = light.searchControlVerticalInset + searchGeometry.searchTextRect.minY
@@ -1284,7 +1284,7 @@ final class LauncherAppearanceTests: XCTestCase {
             XCTAssertEqual(alignment.minX, theme.searchLeadingInset, design.title)
             XCTAssertEqual(containerWidth - alignment.maxX, theme.searchHorizontalInset, design.title)
             if design == .minimal {
-                XCTAssertEqual(live, NSRect(x: 7.5, y: 4.5, width: 532.5, height: 46), design.title)
+                XCTAssertEqual(live, NSRect(x: 10, y: 8, width: 530, height: 39), design.title)
             }
             window.orderOut(nil)
         }
@@ -2028,8 +2028,7 @@ final class LauncherAppearanceTests: XCTestCase {
     func testLiquidSearchMagnifierTemplateRemainsStableAcrossExpansion() throws {
         _ = NSApplication.shared
         let surface = LauncherLiquidGlassSurfaceView(
-            frame: NSRect(x: 0, y: 0, width: 640, height: LauncherLiquidGlassMetrics.searchHeight),
-            interactive: false
+            frame: NSRect(x: 0, y: 0, width: 640, height: LauncherLiquidGlassMetrics.searchHeight)
         )
         let content = NSView(frame: surface.bounds)
         let field = LauncherNativeSearchField(
@@ -2069,8 +2068,7 @@ final class LauncherAppearanceTests: XCTestCase {
     func testLiquidSurfaceChangesMaterialOnlyWithAppearance() throws {
         let compactHeight = LauncherLiquidGlassMetrics.searchHeight
         let surface = LauncherLiquidGlassSurfaceView(
-            frame: NSRect(x: 0, y: 0, width: 640, height: compactHeight),
-            interactive: false
+            frame: NSRect(x: 0, y: 0, width: 640, height: compactHeight)
         )
         let glass = surface.glass
         let content = NSView()
@@ -2727,82 +2725,9 @@ final class LauncherAppearanceTests: XCTestCase {
         XCTAssertEqual(SettingsWindowGeometry.initialContentSize.height, 680)
     }
 
-    func testLauncherDesignChooserShowsDesktopScreenshots() {
-        XCTAssertEqual(LauncherDesign.allCases, [.minimal, .liquidGlass])
-        XCTAssertEqual(LauncherDesignChooserLayout.designs, [.liquidGlass, .minimal])
-        XCTAssertEqual(
-            LauncherDesignChooserLayout.designs.map(\.title),
-            ["Liquid Glass", "Minimal"]
-        )
+    func testLauncherDesignSelectorOffersBothProductionDesigns() {
+        XCTAssertEqual(Set(LauncherDesignChooserLayout.designs), Set(LauncherDesign.allCases))
         XCTAssertEqual(LauncherDesignChooserLayout.accessibilityLabel, "Launcher Design")
-        XCTAssertEqual(
-            LauncherDesignChooserLayout.pickerWidth,
-            LauncherDesignChooserLayout.thumbnailWidth * 2
-                + LauncherDesignChooserLayout.thumbnailSpacing,
-            accuracy: 0.001
-        )
-        XCTAssertEqual(
-            LauncherDesignChooserLayout.neighbor(of: .liquidGlass, offset: 1),
-            .minimal
-        )
-        XCTAssertNil(LauncherDesignChooserLayout.neighbor(of: .liquidGlass, offset: -1))
-        XCTAssertEqual(
-            LauncherDesignChooserLayout.neighbor(of: .minimal, offset: -1),
-            .liquidGlass
-        )
-        XCTAssertNil(LauncherDesignChooserLayout.neighbor(of: .minimal, offset: 1))
-
-        let artwork = LauncherDesignChooserLayout.artworkPixelSize
-        XCTAssertEqual(
-            LauncherDesignChooserLayout.thumbnailHeight / LauncherDesignChooserLayout.thumbnailWidth,
-            artwork.height / artwork.width,
-            accuracy: 0.001
-        )
-        XCTAssertEqual(LauncherDesignChooserLayout.thumbnailHeight, 84.141, accuracy: 0.001)
-    }
-
-    func testLauncherDesignArtworkUsesTheCloserFrames() throws {
-        let directory = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Support/LauncherDesign")
-        let expected: [String: CGSize] = [
-            "LauncherDesignLiquidGlass.jpg": CGSize(width: 240, height: 159),
-            "LauncherDesignMinimal.jpg": CGSize(width: 240, height: 168),
-        ]
-        for (name, size) in expected {
-            let url = directory.appendingPathComponent(name)
-            let image = try XCTUnwrap(NSImage(contentsOf: url))
-            let rep = try XCTUnwrap(image.representations.first)
-            XCTAssertEqual(rep.pixelsWide, Int(size.width), name)
-            XCTAssertEqual(rep.pixelsHigh, Int(size.height), name)
-            let fittedHeight = LauncherDesignChooserLayout.thumbnailWidth * size.height / size.width
-            XCTAssertLessThanOrEqual(
-                fittedHeight,
-                LauncherDesignChooserLayout.thumbnailHeight + 0.01,
-                "\(name) must fit the shared well without clipping"
-            )
-        }
-    }
-
-    func testLauncherDesignChooserKeepsSelectionChromeOnTheClickedCard() {
-        XCTAssertTrue(LauncherDesignChooserLayout.disablesGroupFocusEffect)
-        XCTAssertEqual(LauncherDesignChooserLayout.unselectedStrokeNSColor, .separatorColor)
-        XCTAssertGreaterThan(
-            LauncherDesignChooserLayout.selectedLineWidth,
-            LauncherDesignChooserLayout.unselectedLineWidth
-        )
-        XCTAssertLessThan(
-            LauncherDesignChooserLayout.thumbnailWidth,
-            LauncherDesignChooserLayout.pickerWidth,
-            "Selection chrome is one card, not the whole chooser"
-        )
-        XCTAssertLessThan(
-            LauncherDesignChooserLayout.pickerWidth,
-            SettingsShellLayout.contentWidth - SettingsShellLayout.sidebarWidth,
-            "Chooser cards must not span the full Appearance row"
-        )
     }
 
     func testSettingsSidebarUsesCherryStyleFilledSymbols() {

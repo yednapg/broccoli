@@ -79,46 +79,44 @@ final class LauncherTabHintTests: XCTestCase {
                        "The hint names the search the field announces once Tab enters it")
     }
 
-    func testHintShowsOnlyOnTheSelectedRowTabActsOn() throws {
+    func testSelectedModeRowsShowReturnOpenInsteadOfTheOldTabHint() throws {
         for dark in [false, true] {
             let theme = theme(dark: dark)
-            let label = "dark \(dark)"
-            let clipboardRow = row(clipboard, selected: false, theme: theme)
-            XCTAssertFalse(clipboardRow.isShowingTabHint, label)
-            XCTAssertFalse(try XCTUnwrap(shortcutLabel(in: clipboardRow)).isHidden, "Unselected rows keep ⌘1. \(label)")
-
-            clipboardRow.setSelected(true)
-            XCTAssertTrue(clipboardRow.isShowingTabHint, label)
-            XCTAssertEqual(try XCTUnwrap(clipboardRow.tabHintView).phrase, "Search Clipboard History", label)
-            XCTAssertTrue(try XCTUnwrap(shortcutLabel(in: clipboardRow)).isHidden, "The hint replaces ⌘1. \(label)")
-
-            clipboardRow.setSelected(false)
-            XCTAssertFalse(clipboardRow.isShowingTabHint, label)
-            XCTAssertFalse(try XCTUnwrap(shortcutLabel(in: clipboardRow)).isHidden, label)
-
-            let appRow = row(application("Automator"), selected: true, theme: theme)
-            XCTAssertFalse(appRow.isShowingTabHint, "Tab does nothing on an application. \(label)")
-            XCTAssertNil(appRow.tabHintView, "Rows Tab cannot act on carry no hint views. \(label)")
-            XCTAssertFalse(try XCTUnwrap(shortcutLabel(in: appRow)).isHidden, label)
-
-            // A prepared row reused for another result hides the hint it made before.
-            appRow.configure(result: clipboard, icon: NSImage(size: NSSize(width: 45, height: 45)),
-                             confirmation: false, row: 0, selected: true, theme: theme)
-            XCTAssertTrue(appRow.isShowingTabHint, label)
-            appRow.configure(result: application("Automator"), icon: NSImage(size: NSSize(width: 45, height: 45)),
-                             confirmation: false, row: 0, selected: true, theme: theme)
-            XCTAssertFalse(appRow.isShowingTabHint, label)
-            XCTAssertFalse(try XCTUnwrap(shortcutLabel(in: appRow)).isHidden, label)
+            let modeRow = row(clipboard, selected: false, theme: theme)
+            XCTAssertEqual(modeRow.displayedShortcutBadge, "⌘1")
+            modeRow.setSelected(true)
+            XCTAssertFalse(modeRow.isShowingTabHint)
+            XCTAssertEqual(modeRow.displayedShortcutBadge, "↩ Open")
+            XCTAssertFalse(try XCTUnwrap(shortcutLabel(in: modeRow)).isHidden)
+            modeRow.setSelected(false)
+            XCTAssertEqual(modeRow.displayedShortcutBadge, "⌘1")
+            modeRow.configure(result: application("Automator"), icon: NSImage(size: NSSize(width: 45, height: 45)),
+                              confirmation: false, row: 0, selected: true, theme: theme)
+            XCTAssertEqual(modeRow.displayedShortcutBadge, "⌘1")
+            XCTAssertFalse(modeRow.isShowingTabHint)
         }
     }
 
-    func testShortcutsOffStillShowTheHint() throws {
+    func testShortcutsOffStillShowTheReturnAction() throws {
         var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
         preferences.showsShortcuts = false
         let theme = LauncherThemeController().descriptor(for: preferences, reducedTransparency: false, increasedContrast: false)
         let row = row(clipboard, selected: true, theme: theme)
-        XCTAssertTrue(row.isShowingTabHint)
+        XCTAssertFalse(row.isShowingTabHint)
+        XCTAssertEqual(row.displayedShortcutBadge, "↩ Open")
+        XCTAssertFalse(try XCTUnwrap(shortcutLabel(in: row)).isHidden)
+        row.setSelected(false)
         XCTAssertTrue(try XCTUnwrap(shortcutLabel(in: row)).isHidden)
+
+        let panel = LauncherPanelController(iconCache: IconCache(startsNativeIconResolution: false))
+        panel.applyAppearance(preferences)
+        panel.setMode(.main, initialQuery: "clip")
+        panel.apply([clipboard, application("Automator")])
+        let table = try XCTUnwrap(descendants(try XCTUnwrap(panel.visibilityIsolationWindow.contentView))
+            .compactMap { $0 as? NSTableView }.first)
+        let unselected = try XCTUnwrap(panel.tableView(table, viewFor: nil, row: 1) as? ResultRowView)
+        XCTAssertEqual(unselected.displayedShortcutBadge, "")
+        XCTAssertFalse(panel.isVisible)
     }
 
     func testMinimalNeverShowsTheHint() throws {
@@ -128,9 +126,9 @@ final class LauncherTabHintTests: XCTestCase {
             let row = row(clipboard, selected: true, theme: theme)
             XCTAssertFalse(row.isShowingTabHint)
             XCTAssertNil(row.tabHintView)
-            XCTAssertEqual(try XCTUnwrap(shortcutLabel(in: row)).stringValue, "⌘1")
+            XCTAssertEqual(try XCTUnwrap(shortcutLabel(in: row)).stringValue, "↩ Open")
             XCTAssertFalse(try XCTUnwrap(shortcutLabel(in: row)).isHidden)
-            XCTAssertEqual(row.accessibilityHelp(), "Browse recent clipboard items")
+            XCTAssertEqual(row.accessibilityHelp(), "Browse recent clipboard items. Press Return to open")
         }
     }
 
@@ -152,32 +150,28 @@ final class LauncherTabHintTests: XCTestCase {
         XCTAssertEqual(Metrics.darkTabHintKeycapLift * 255, 35, accuracy: 0.001)
     }
 
-    func testHintSitsWhereNativeDoesInTheLiveLauncherAndPreview() throws {
-        _ = NSApplication.shared
+    func testReturnHintUsesTheSameRowLayoutInLiveAndPreview() throws {
         for dark in [false, true] {
-            var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
-            preferences.mode = dark ? .dark : .light
             let theme = theme(dark: dark)
             let results = [clipboard, application("Automator")]
-
             let controller = LauncherPanelController(expansionAnimationDuration: { 0 })
-            controller.applyAppearance(preferences, force: true)
-            controller.showForAutomatedTests()
-            defer { controller.dismiss(notify: false) }
+            var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
+            preferences.mode = dark ? .dark : .light
+            controller.applyAppearance(preferences)
             controller.setMode(.main, initialQuery: "clip")
             controller.apply(results)
-            let liveRoot = try XCTUnwrap(controller.visibilityIsolationWindow.contentView)
-            liveRoot.layoutSubtreeIfNeeded()
-            let live = try assertNativeHint(in: liveRoot, theme: theme, "live dark \(dark)")
-
-            let preview = LauncherPreviewContentView(
-                descriptor: theme, fixture: LauncherPreviewFixture(query: "clip", results: results),
-                iconProvider: LauncherPreviewIconProvider(), interactive: true)
+            let table = try XCTUnwrap(descendants(try XCTUnwrap(controller.visibilityIsolationWindow.contentView))
+                .compactMap { $0 as? NSTableView }.first)
+            let live = try XCTUnwrap(controller.tableView(table, viewFor: nil, row: 0) as? ResultRowView)
+            let preview = LauncherPreviewContentView(descriptor: theme,
+                fixture: .init(query: "clip", results: results), iconProvider: LauncherPreviewIconProvider(), interactive: true)
             preview.prepareForCapture()
-            let previewHint = try assertNativeHint(in: preview, theme: theme, "preview dark \(dark)")
-            XCTAssertEqual(previewHint.keycap.minX, live.keycap.minX, accuracy: 0.001)
-            XCTAssertEqual(previewHint.phrase.minX, live.phrase.minX, accuracy: 0.001)
-            XCTAssertEqual(previewHint.keycap.midY - previewHint.band.midY, live.keycap.midY - live.band.midY, accuracy: 0.001)
+            let previewRow = try XCTUnwrap(descendants(preview).compactMap { $0 as? ResultRowView }.first)
+            XCTAssertEqual(live.displayedShortcutBadge, "↩ Open")
+            XCTAssertEqual(previewRow.displayedShortcutBadge, live.displayedShortcutBadge)
+            XCTAssertEqual(try XCTUnwrap(shortcutLabel(in: previewRow)).font, try XCTUnwrap(shortcutLabel(in: live)).font)
+            XCTAssertFalse(live.isShowingTabHint)
+            XCTAssertFalse(previewRow.isShowingTabHint)
         }
     }
 
@@ -204,52 +198,28 @@ final class LauncherTabHintTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(row.tabHintView).ink, dark, "The row draws the theme's ink")
     }
 
-    func testHintInkTracksNeutralAccentAndReusedRowsInBothAppearances() throws {
+    func testReturnInkTracksSelectionAndReusedRowsInBothAppearances() throws {
         for dark in [false, true] {
             for contrast in [false, true] {
                 let theme = theme(dark: dark, contrast: contrast)
                 let row = row(clipboard, selected: true, theme: theme)
-                let hint = try XCTUnwrap(row.tabHintView)
                 let shortcut = try XCTUnwrap(shortcutLabel(in: row))
                 var usesAccent = false
                 row.selectionBandColor = { usesAccent ? .controlAccentColor : $0.selectionColor }
-
                 for accent in [false, true, false] {
                     usesAccent = accent
                     row.setSelected(true)
-                    XCTAssertTrue(row.tabHintView === hint)
-                    XCTAssertTrue(row.isShowingTabHint)
-                    XCTAssertTrue(shortcut.isHidden, "The hint still replaces the numeric shortcut")
-                    XCTAssertEqual(hint.phrase, "Search Clipboard History")
+                    XCTAssertEqual(row.displayedShortcutBadge, "↩ Open")
+                    XCTAssertFalse(shortcut.isHidden)
+                    XCTAssertFalse(row.isShowingTabHint)
                     XCTAssertEqual(LauncherModeController.modeEnteredByTab(on: clipboard.entry), .clipboard(query: ""))
-                    let ink = try XCTUnwrap(hint.ink)
-                    if accent || contrast {
-                        XCTAssertTrue(ink.text.isEqual(theme.selectedTextColor))
-                        XCTAssertTrue(ink.keycapFill.isEqual(theme.selectedTextColor))
-                        XCTAssertTrue(ink.keycapLabel.isEqual(NSColor.controlAccentColor))
-                        XCTAssertTrue(descendants(hint).allSatisfy { LauncherInkBlend.applied(to: $0) == nil },
-                                      "No neutral blend survives on the accent hint")
-                    } else {
-                        XCTAssertEqual(ink, theme.tabHintInk, "Returning to automatic selection restores neutral ink")
-                        XCTAssertEqual(descendants(hint).compactMap { LauncherInkBlend.applied(to: $0) },
-                                       [dark ? .plusLighter : .plusDarker, dark ? .plusLighter : .plusDarker])
-                    }
+                    if accent || contrast { XCTAssertTrue(shortcut.textColor?.isEqual(theme.selectedShortcutTextColor) == true) }
+                    else { XCTAssertTrue(shortcut.textColor?.isEqual(theme.resultShortcutColor) == true) }
                 }
-
-                row.setSelected(false)
-                XCTAssertFalse(row.isShowingTabHint)
-                XCTAssertFalse(shortcut.isHidden)
-                usesAccent = true
                 row.configure(result: application("Automator"), icon: NSImage(size: NSSize(width: 45, height: 45)),
                               confirmation: false, row: 0, selected: true, theme: theme)
-                XCTAssertFalse(row.isShowingTabHint, "Reusing the row does not give an application Tab behavior")
-                XCTAssertFalse(shortcut.isHidden)
-                row.configure(result: clipboard, icon: NSImage(size: NSSize(width: 45, height: 45)),
-                              confirmation: false, row: 0, selected: true, theme: theme)
-                XCTAssertTrue(row.tabHintView === hint)
-                XCTAssertTrue(row.isShowingTabHint)
-                XCTAssertTrue(shortcut.isHidden)
-                XCTAssertTrue(try XCTUnwrap(hint.ink).text.isEqual(theme.selectedTextColor))
+                XCTAssertEqual(row.displayedShortcutBadge, "⌘1")
+                XCTAssertFalse(row.isShowingTabHint)
             }
         }
     }
@@ -301,7 +271,7 @@ final class LauncherTabHintTests: XCTestCase {
         XCTAssertTrue(hint.subviews.allSatisfy { !$0.isAccessibilityElement() })
 
         row.setSelected(true)
-        XCTAssertEqual(row.accessibilityHelp(), "Browse recent clipboard items. Press Tab to search Clipboard History")
+        XCTAssertEqual(row.accessibilityHelp(), "Browse recent clipboard items. Press Return to open")
         row.setSelected(false)
         XCTAssertEqual(row.accessibilityHelp(), "Browse recent clipboard items")
         XCTAssertEqual(LauncherTabHint.accessibilityHelp(subtitle: "", phrase: "Search Files"), "Press Tab to search Files")
@@ -329,8 +299,9 @@ final class LauncherTabHintTests: XCTestCase {
 
         XCTAssertTrue(controller.control(NSTextField(), textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown(_:))))
         XCTAssertEqual(controller.selectedResultID, "command:clipboard")
-        XCTAssertEqual(rows().map(\.isShowingTabHint), [false, true])
-        XCTAssertEqual(rows().map { shortcutLabel(in: $0)?.isHidden }, [false, true])
+        XCTAssertEqual(rows().map(\.isShowingTabHint), [false, false])
+        XCTAssertEqual(rows().last?.displayedShortcutBadge, "↩ Open")
+        XCTAssertEqual(rows().map { shortcutLabel(in: $0)?.isHidden }, [false, false])
 
         XCTAssertTrue(controller.control(NSTextField(), textView: NSTextView(), doCommandBy: #selector(NSResponder.insertTab(_:))))
         XCTAssertEqual(executed, clipboard)

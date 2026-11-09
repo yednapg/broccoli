@@ -198,6 +198,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             currencyRates: currencyRateService
         )
 
+        coordinator.onSearchSnapshotChanged = { [weak self] snapshot in
+            self?.settingsContext?.previewRenderer.updateSearchSnapshot(snapshot)
+        }
         coordinator.onOpenPreferences = { [weak self] section in self?.showPreferences(section: section) }
         installSettingsCommandQMonitor()
 
@@ -280,6 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     private func showPreferences(section: PreferencesSection? = nil) {
+        LauncherPreviewWallpaperProvider.shared.preload()
         rememberExternalApplication(NSWorkspace.shared.frontmostApplication)
         lifecycleState.beginSettingsPresentation()
         applyPresentationMode()

@@ -32,10 +32,8 @@ struct SettingsDetailView: View {
             )
         case .appearance:
             AppearanceSettingsPane(
-                destination: destination,
                 preferences: context.preferences,
-                previewRenderer: context.previewRenderer,
-                onNavigate: onNavigate
+                previewRenderer: context.previewRenderer
             )
         case .search:
             SearchSettingsPane(

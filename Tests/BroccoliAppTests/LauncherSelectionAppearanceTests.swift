@@ -39,10 +39,10 @@ final class LauncherSelectionAppearanceTests: XCTestCase {
         row.effectiveAppearance.performAsCurrentDrawingAppearance {
             XCTAssertEqual(row.selectionBandView.layer?.backgroundColor, theme.selectionColor.cgColor)
         }
-        XCTAssertTrue(shortcut.textColor?.isEqual(NSColor.tertiaryLabelColor) == true)
+        XCTAssertTrue(shortcut.textColor?.isEqual(LauncherSemanticInk.secondary) == true)
 
         row.setSelected(false)
-        XCTAssertTrue(shortcut.textColor?.isEqual(NSColor.tertiaryLabelColor) == true)
+        XCTAssertTrue(shortcut.textColor?.isEqual(LauncherSemanticInk.secondary) == true)
     }
 
     func testMinimalRowsUseTheSystemFontAtTheReferenceWeights() throws {
@@ -67,7 +67,7 @@ final class LauncherSelectionAppearanceTests: XCTestCase {
         XCTAssertEqual(shortcut.font?.fontName, NSFont.systemFont(ofSize: 16, weight: .regular).fontName)
     }
 
-    /// Minimal's subtitle and unselected shortcut share 40% of the label color of whichever
+    /// Minimal's subtitle and unselected shortcut share the contrast-tested opacity of the label color of whichever
     /// appearance draws them. Increase Contrast keeps the system's stronger secondary label.
     func testMinimalSubtitleAndShortcutShareTheSecondaryInk() throws {
         _ = NSApplication.shared
@@ -112,8 +112,8 @@ final class LauncherSelectionAppearanceTests: XCTestCase {
             }
         }
         let contrasted = try inks(increasedContrast: true)
-        XCTAssertTrue(contrasted.subtitle?.isEqual(NSColor.secondaryLabelColor) == true)
-        XCTAssertTrue(contrasted.shortcut?.isEqual(NSColor.secondaryLabelColor) == true)
+        XCTAssertTrue(contrasted.subtitle?.isEqual(NSColor.labelColor) == true)
+        XCTAssertTrue(contrasted.shortcut?.isEqual(NSColor.labelColor) == true)
     }
 
     func testDarkLiquidGlassUsesNativeNeutralBand() throws {
@@ -141,7 +141,7 @@ final class LauncherSelectionAppearanceTests: XCTestCase {
             increasedContrast: true
         )
         XCTAssertTrue(contrasted.selectionColor.isEqual(NSColor.controlAccentColor))
-        XCTAssertTrue(contrasted.selectedTextColor.isEqual(NSColor.alternateSelectedControlTextColor))
+        XCTAssertTrue(contrasted.selectedTextColor.isEqual(LauncherSemanticInk.accentText))
         XCTAssertTrue(contrasted.selectionRecolorsContent)
         XCTAssertNil(contrasted.selectionBandInkBlend)
     }

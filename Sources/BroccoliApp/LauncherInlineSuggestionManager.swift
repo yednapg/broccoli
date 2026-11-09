@@ -7,16 +7,19 @@ import Foundation
 enum LauncherInlineSuggestionManager {
     static let noResultsEntryID = "status:no-results"
     static let noFilesEntryID = "status:no-files"
+    static let emptyClipboardEntryID = "status:clipboard-empty"
 
     static func suggestion(
         from results: [RankedResult],
         mode: LauncherMode = .main,
-        emptyCategory: LauncherResultCategory? = nil
+        emptyCategory: LauncherResultCategory? = nil,
+        calculatorFitsInline: Bool = true
     ) -> RankedResult? {
         switch mode {
         case .main:
             if let suggestion = results.first(where: {
-                $0.entry.id == "calculator:answer" || $0.entry.id == noResultsEntryID
+                ($0.entry.id == "calculator:answer" && calculatorFitsInline)
+                    || $0.entry.id == noResultsEntryID
             }) {
                 return suggestion
             }
@@ -33,12 +36,12 @@ enum LauncherInlineSuggestionManager {
         case .fileSearch:
             return results.first { $0.entry.id == noFilesEntryID }
         case .clipboard:
-            return nil
+            return results.first { $0.entry.id == emptyClipboardEntryID || $0.entry.id == "status:clipboard-unavailable" }
         }
     }
 
     static func displayText(for result: RankedResult, query: String) -> String {
-        if result.entry.id == noResultsEntryID || result.entry.id == noFilesEntryID { return "— \(result.entry.title)" }
+        if result.entry.kind == .status { return "— \(result.entry.title)" }
         guard result.entry.kind == .calculator else { return result.entry.title }
         let answer: String
         if let separator = result.entry.title.range(of: " = ", options: .backwards) {
@@ -53,9 +56,13 @@ enum LauncherInlineSuggestionManager {
             : "= \(answer)"
     }
 
+    static func presentationText(for result: RankedResult, query: String) -> String {
+        displayText(for: result, query: query)
+    }
+
     static func accessibilityLabel(for result: RankedResult, query: String) -> String {
         result.entry.kind == .calculator
-            ? "Calculator result \(displayText(for: result, query: query))"
+            ? "Calculator result \(displayText(for: result, query: query)). Press Return to copy"
             : result.entry.title
     }
 }
@@ -74,7 +81,8 @@ enum LauncherSearchFieldAccessoryPolicy {
         showsInlineSuggestion: Bool
     ) -> RankedResult? {
         guard showsAccessories, mode == .main, !showsInlineSuggestion,
-              let selected, selected.entry.kind != .status else { return nil }
+              let selected, selected.entry.kind != .status,
+              selected.entry.kind != .calculator else { return nil }
         return selected
     }
 

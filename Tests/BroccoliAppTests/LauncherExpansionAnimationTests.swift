@@ -169,7 +169,7 @@ final class LauncherExpansionAnimationTests: XCTestCase {
         try await assertDismissDuringAnimation(design: .liquidGlass)
     }
 
-    func testMinimalDismissCancelsTheResizeDeadline() async throws {
+    func testMinimalDismissStopsTheResizeClock() async throws {
         try await assertDismissDuringAnimation(design: .minimal)
     }
 
@@ -233,7 +233,7 @@ final class LauncherExpansionAnimationTests: XCTestCase {
         try await assertInterruptingAnInFlightShrink(design: .liquidGlass)
     }
 
-    func testMinimalRetargetCancelsTheOldResizeDeadline() async throws {
+    func testMinimalRetargetReplacesThePreviousResize() async throws {
         try await assertInterruptingAnInFlightShrink(design: .minimal)
     }
 
@@ -389,8 +389,8 @@ final class LauncherExpansionAnimationTests: XCTestCase {
         var values: [CGFloat] = []
         var completions = 0
         let animation = LauncherPanelResizeAnimation(duration: 0.08, curve: .easeOut,
-            startTime: 100.05, now: { now }, step: { values.append($0) }, completion: { completions += 1 })
-        animation.currentProgress = 0
+            startTime: 100.05, step: { values.append($0) }, completion: { completions += 1 })
+        animation.advance(to: now)
         let reference = NSAnimation(duration: 0.08, animationCurve: .easeOut)
         reference.currentProgress = 0.375
         XCTAssertEqual(values.last ?? -1, CGFloat(reference.currentValue), accuracy: 0.001,
@@ -398,11 +398,64 @@ final class LauncherExpansionAnimationTests: XCTestCase {
         XCTAssertEqual(completions, 0)
 
         now = 100.14
-        animation.currentProgress = 0.5
+        animation.advance(to: now)
         XCTAssertEqual(values.last, 1, "A stale callback past the endpoint commits the exact target")
         XCTAssertEqual(completions, 1)
-        animation.currentProgress = 0.75
-        XCTAssertEqual(completions, 1, "A later timer callback must not complete the motion twice")
+        animation.advance(to: now + 0.01)
+        XCTAssertEqual(completions, 1, "A later display callback must not complete the motion twice")
+    }
+
+    func testMinimalDisplayFramesFollowTheNativeCurveWithoutOvershoot() {
+        var values: [CGFloat] = []
+        var completions = 0
+        let duration = LauncherMotionMetrics.minimalExpansionAnimationDuration
+        let animation = LauncherPanelResizeAnimation(duration: duration, curve: .easeOut,
+            startTime: 100, step: { values.append($0) }, completion: { completions += 1 })
+        let reference = NSAnimation(duration: duration, animationCurve: .easeOut)
+        for frame in 1...10 {
+            let elapsed = Double(frame) / 120
+            animation.advance(to: 100 + elapsed)
+            reference.currentProgress = NSAnimation.Progress(min(1, elapsed / duration))
+            XCTAssertEqual(values.last ?? -1, CGFloat(reference.currentValue), accuracy: 0.0001)
+        }
+        XCTAssertEqual(values.count, 10)
+        XCTAssertEqual(values, values.sorted(), "Minimal never reverses during growth")
+        XCTAssertEqual(values.last, 1)
+        XCTAssertEqual(completions, 1)
+        animation.advance(to: 101)
+        XCTAssertEqual(values.count, 10, "A settled transition performs no more geometry work")
+        XCTAssertEqual(completions, 1)
+    }
+
+    func testMinimalSameHeightRefreshKeepsTheOriginalDeadline() {
+        _ = NSApplication.shared
+        final class Clock { var now: CFTimeInterval = 100 }
+        let clock = Clock()
+        let controller = LauncherPanelController(
+            expansionAnimationDuration: { 0.08 }, motionTime: { clock.now })
+        controller.applyAppearance(.defaults(design: .minimal))
+        controller.showForAutomatedTests()
+        defer { controller.dismiss(notify: false) }
+        let window = controller.visibilityIsolationWindow
+        let full = LauncherPreviewFixture.standard.results
+        let theme = LauncherThemeController().descriptor(for: .defaults(design: .minimal))
+        let top = window.frame.maxY
+        controller.setMode(.main, initialQuery: "fixture")
+        controller.apply(full)
+        XCTAssertGreaterThan(window.frame.height, theme.searchHeight,
+                             "The first growth frame is prepared immediately")
+        for _ in 0..<3 {
+            clock.now += 0.02
+            controller.stepMotion(at: clock.now)
+            controller.apply(full, preservingSelection: true)
+        }
+        clock.now = 100.081
+        controller.stepMotion(at: clock.now)
+        XCTAssertFalse(controller.isExpansionAnimationInFlight,
+                       "Refreshes must not extend Minimal's original 80 ms deadline")
+        XCTAssertFalse(controller.isMotionClockRunning)
+        XCTAssertEqual(window.frame.height, theme.panelHeight(resultCount: full.count))
+        XCTAssertEqual(window.frame.maxY, top)
     }
 
     func testDelayedLiquidFlushAndRetargetCommitTheElapsedSpringPosition() {

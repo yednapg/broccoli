@@ -90,6 +90,8 @@ enum LaunchAtLoginMessageStyle: Equatable {
 }
 
 enum SettingsShellLayout {
+    static let detailContentWidth: CGFloat = 660
+    static let detailHorizontalPadding: CGFloat = 28
     static let rowHorizontalPadding: CGFloat = 16
     static let rowVerticalPadding: CGFloat = 10
     // Cherry's reference Settings window uses a 209-point sidebar inside a 980-point scene.

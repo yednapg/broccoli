@@ -516,7 +516,9 @@ final class LauncherSpringMotionTests: XCTestCase {
         XCTAssertTrue(controller.isExpansionAnimationInFlight)
         var previous = window.frame.height
         runMainLoop(whileMoving: controller) {
-            XCTAssertFalse(controller.isMotionClockRunning, "Minimal keeps its eased resize")
+            if controller.isExpansionAnimationInFlight {
+                XCTAssertTrue(controller.isMotionClockRunning, "Minimal uses display-paced easing")
+            }
             XCTAssertGreaterThanOrEqual(window.frame.height, previous)
             XCTAssertLessThanOrEqual(window.frame.height, expanded)
             previous = window.frame.height

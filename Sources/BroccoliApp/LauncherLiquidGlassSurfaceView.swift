@@ -52,13 +52,9 @@ final class LauncherLiquidGlassSurfaceView: NSView {
         return unsafeBitCast(method_getImplementation(method), to: SetNativePath.self)
     }()
 
-    init(frame frameRect: NSRect = .zero, interactive: Bool = false, stabilizesMaterial: Bool = true) {
+    init(frame frameRect: NSRect = .zero, stabilizesMaterial: Bool = true) {
         self.stabilizesMaterial = stabilizesMaterial
         super.init(frame: frameRect)
-        // Keep this argument source-compatible with live and preview callers. The surface is
-        // passive in both: it must never paint a local response lens around editable content.
-        _ = interactive
-
         // Configure the persistent surface once. Resizing must not select a different style
         // or tint; only the effective appearance selects the native material tint.
         glass.style = LauncherLiquidGlassMetrics.glassStyle
