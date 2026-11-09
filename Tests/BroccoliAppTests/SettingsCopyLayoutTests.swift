@@ -50,10 +50,6 @@ final class SettingsCopyLayoutTests: XCTestCase {
 
     func testPowerActionCopyUsesSentenceCaseReturn() throws {
         XCTAssertEqual(
-            ActionSettingsCopy.powerWarning,
-            "These commands require a second return within five seconds."
-        )
-        XCTAssertEqual(
             ActionSettingsCopy.disruptiveDetail,
             "Requires a second return within five seconds"
         )
@@ -68,7 +64,6 @@ final class SettingsCopyLayoutTests: XCTestCase {
             ActionSettingsCopy.detail(for: volumeUp),
             "Increase output volume by 10%; repeat with return"
         )
-        XCTAssertFalse(ActionSettingsCopy.powerWarning.contains("Return"))
         XCTAssertFalse(ActionSettingsCopy.disruptiveDetail.contains("Return"))
         XCTAssertFalse(ActionSettingsCopy.detail(for: volumeUp).contains("Return"))
     }

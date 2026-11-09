@@ -4,19 +4,22 @@ import SwiftUI
 struct WindowManagementSettingsPane: View {
     @ObservedObject var preferences: AppPreferences
     let initialWindowShortcutError: String?
+    @ObservedObject var runtimeStatus: SettingsRuntimeStatus = .init()
     let onWindowShortcutChanged: (WindowShortcutTarget, HotKeyConfiguration?) -> WindowShortcutChangeResult
     let onWindowShortcutsEnabledChanged: (Bool) -> String?
-    let onUseRecommendedWindowShortcuts: () -> String?
+    let onResetWindowShortcutsToDefaults: () -> String?
     let onCaptureWorkspace: (String) async -> String?
+    var macOSTilingState: () -> Bool = { MacOSWindowTiling.tilesDraggedWindows }
 
     @State private var windowShortcutStatus = ""
     @State private var accessibilityTrusted = AccessibilityPermissionChecker.isTrusted
     @State private var macOSTilesDraggedWindows = MacOSWindowTiling.tilesDraggedWindows
     @State private var tilingPrompt: MacOSTilingPrompt?
-    @State private var confirmsRecommendedShortcuts = false
+    @State private var confirmsShortcutReset = false
     @State private var editingLayout: EditingLayout?
     @State private var isSavingWorkspace = false
     @State private var ignoredAppsMessage: String?
+    @State private var tilingRestorationFailed = false
 
     private struct EditingLayout: Identifiable {
         let layout: CustomWindowLayout
@@ -35,7 +38,7 @@ struct WindowManagementSettingsPane: View {
         windows
             .onAppear {
                 if windowShortcutStatus.isEmpty {
-                    windowShortcutStatus = initialWindowShortcutError ?? "Shortcuts ready"
+                    windowShortcutStatus = runtimeStatus.windowShortcutRegistrationError ?? "Shortcuts ready"
                 }
                 accessibilityTrusted = AccessibilityPermissionChecker.isTrusted
                 macOSTilesDraggedWindows = MacOSWindowTiling.tilesDraggedWindows
@@ -43,6 +46,11 @@ struct WindowManagementSettingsPane: View {
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 accessibilityTrusted = AccessibilityPermissionChecker.isTrusted
                 macOSTilesDraggedWindows = MacOSWindowTiling.tilesDraggedWindows
+                windowShortcutStatus = runtimeStatus.windowShortcutRegistrationError ?? "Shortcuts ready"
+                if macOSTilesDraggedWindows { tilingRestorationFailed = false }
+            }
+            .onChange(of: runtimeStatus.windowShortcutRegistrationError) { _, error in
+                windowShortcutStatus = error ?? "Shortcuts ready"
             }
             .alert(
                 tilingPrompt == .turnBackOn ? "Turn macOS Window Tiling Back On?" : "Turn Off macOS Window Tiling?",
@@ -65,13 +73,13 @@ struct WindowManagementSettingsPane: View {
                     Text("Broccoli turned off macOS's tiling of dragged windows when you turned on Snap by Dragging.")
                 }
             }
-            .alert("Use Recommended Shortcuts?", isPresented: $confirmsRecommendedShortcuts) {
-                Button("Use Recommended") {
-                    windowShortcutStatus = onUseRecommendedWindowShortcuts() ?? "Shortcuts ready"
+            .alert("Reset Shortcuts to Defaults?", isPresented: $confirmsShortcutReset) {
+                Button("Reset Shortcuts") {
+                    windowShortcutStatus = onResetWindowShortcutsToDefaults() ?? "Shortcuts ready"
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Window shortcuts move to Control-Option keys, such as ⌃⌥← for Left Half and ⌃⌥↩ for Maximize, which apps and text editing don't use. This replaces your current window shortcuts.")
+                Text("This restores Broccoli’s default window shortcuts and removes shortcuts assigned to custom layouts and workspaces. Your layouts, workspaces, and other window settings are kept.")
             }
             .sheet(item: $editingLayout) { editing in
                 CustomWindowLayoutEditor(
@@ -137,23 +145,29 @@ struct WindowManagementSettingsPane: View {
                 }
                 NativeSettingsRow(
                     symbol: windowShortcutReadiness.symbol,
-                    title: windowShortcutReadiness.title,
+                    title: "Shortcut Status",
                     subtitle: windowShortcutReadiness.subtitle
                 ) {
-                    EmptyView()
-                }
-                .foregroundStyle(windowShortcutReadiness.color)
-                NativeSettingsRow(
-                    symbol: "keyboard",
-                    title: "Recommended Shortcuts",
-                    subtitle: "Control-Option keys that apps and text editing don't use"
-                ) {
-                    Button("Use Recommended…") { confirmsRecommendedShortcuts = true }
+                    SettingsStatusAccessory(
+                        title: windowShortcutReadiness.title,
+                        color: windowShortcutReadiness.color,
+                        showsIndicator: true
+                    )
                 }
             }
 
             sizesCard
             behaviorCard
+            if tilingRestorationFailed {
+                SettingsInfoBanner(
+                    symbol: "exclamationmark.triangle.fill",
+                    message: "macOS window tiling could not be restored. Turn it on in Desktop & Dock, or retry here.",
+                    color: .orange,
+                    actionTitle: "Retry…",
+                    action: { restoreMacOSTiling(turnOn: true) }
+                )
+                Button("Open Desktop & Dock…", action: MacOSWindowTiling.openDesktopAndDockSettings)
+            }
             ignoredApplicationsCard
             if WindowManagementFeatures.customizationsAvailable {
                 customLayoutsCard
@@ -166,7 +180,7 @@ struct WindowManagementSettingsPane: View {
                         shortcutRow(
                             for: .action(action),
                             title: action.title,
-                            subtitle: action.aliases.first ?? "Window action"
+                            subtitle: nil
                         )
                     }
                 }
@@ -180,10 +194,9 @@ struct WindowManagementSettingsPane: View {
                 symbol: "magnifyingglass",
                 text: "Every layout is also available by name in Broccoli search, even when global window shortcuts are off."
             )
-            SettingsFootnote(
-                symbol: "arrow.left.and.right",
-                text: "Pressing Left Half, Right Half, Top Half, Bottom Half, or a quarter again cycles that window through half, a third, and two thirds."
-            )
+            Button("Reset Shortcuts to Defaults…") { confirmsShortcutReset = true }
+                .disabled(!preferences.windowManagement.hasModifiedShortcuts)
+                .id("Reset Shortcuts to Defaults")
         }
     }
 
@@ -234,7 +247,7 @@ struct WindowManagementSettingsPane: View {
         NativeSettingsCard("Behavior") {
             NativeSettingsRow(
                 title: "When Pressed Again",
-                subtitle: "Left Half again goes from half, to a third, to two thirds"
+                subtitle: WindowRepeatPresentation.detail(for: preferences.windowManagement.repeatBehavior)
             ) {
                 Picker("When Pressed Again", selection: windowManagementBinding(\.repeatBehavior)) {
                     ForEach(WindowRepeatBehavior.allCases, id: \.self) { behavior in
@@ -279,6 +292,7 @@ struct WindowManagementSettingsPane: View {
                     action: presentIgnoredApplicationPicker
                 )
             }
+            .id("Ignored Applications")
             if let ignoredAppsMessage {
                 Label(ignoredAppsMessage, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11))
@@ -346,7 +360,7 @@ struct WindowManagementSettingsPane: View {
     private func shortcutRow(
         for target: WindowShortcutTarget,
         title: String,
-        subtitle: String
+        subtitle: String?
     ) -> some View {
         shortcutRow(for: target, title: title, subtitle: subtitle) { EmptyView() }
     }
@@ -354,7 +368,7 @@ struct WindowManagementSettingsPane: View {
     private func shortcutRow<Trailing: View>(
         for target: WindowShortcutTarget,
         title: String,
-        subtitle: String,
+        subtitle: String?,
         @ViewBuilder trailing: () -> Trailing
     ) -> some View {
         NativeSettingsRow(title: title, subtitle: subtitle) {
@@ -421,7 +435,8 @@ struct WindowManagementSettingsPane: View {
             accessibilityTrusted: accessibilityTrusted,
             registrationError: windowShortcutStatus == "Shortcuts ready"
                 ? nil
-                : windowShortcutStatus
+                : windowShortcutStatus,
+            pauseReason: runtimeStatus.windowShortcutPauseReason
         )
     }
 
@@ -474,11 +489,8 @@ struct WindowManagementSettingsPane: View {
         preferences.windowManagement = value
     }
 
-    private func applyWindowShortcutsEnabled(_ enabled: Bool) {
+    func applyWindowShortcutsEnabled(_ enabled: Bool) {
         windowShortcutStatus = onWindowShortcutsEnabledChanged(enabled) ?? "Shortcuts ready"
-        if enabled, preferences.windowManagement.dragToSnapEnabled {
-            offerToTurnOffMacOSTiling()
-        }
     }
 
     private func changeDragToSnap(_ enabled: Bool) {
@@ -494,7 +506,7 @@ struct WindowManagementSettingsPane: View {
     }
 
     private func offerToTurnOffMacOSTiling() {
-        macOSTilesDraggedWindows = MacOSWindowTiling.tilesDraggedWindows
+        macOSTilesDraggedWindows = macOSTilingState()
         if macOSTilesDraggedWindows { tilingPrompt = .turnOff }
     }
 
@@ -517,11 +529,14 @@ struct WindowManagementSettingsPane: View {
     }
 
     private func restoreMacOSTiling(turnOn: Bool) {
-        if turnOn { MacOSWindowTiling.setTilesDraggedWindows(true) }
+        let restored = turnOn ? MacOSWindowTiling.setTilesDraggedWindows(true) : false
         macOSTilesDraggedWindows = MacOSWindowTiling.tilesDraggedWindows
         var value = preferences.windowManagement
-        value.macOSDragTilingTurnedOffByBroccoli = false
+        value.macOSDragTilingTurnedOffByBroccoli = WindowTilingRestoration.keepsRecoveryFlag(
+            requested: turnOn, succeeded: restored
+        )
         preferences.windowManagement = value
+        tilingRestorationFailed = turnOn && !restored
     }
 
     private func applyWindowShortcutChange(
@@ -544,7 +559,7 @@ private extension WindowShortcutReadiness {
         switch self {
         case .ready: .green
         case .disabled: .secondary
-        case .permissionRequired: .orange
+        case .permissionRequired, .paused: .orange
         case .registrationFailed: .red
         }
     }

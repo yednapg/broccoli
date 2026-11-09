@@ -18,12 +18,8 @@ struct AboutSettingsPane: View {
                     Text("Version \(appVersion) (\(appBuild))").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 20)
-            NativeSettingsCard("Information") {
-                NativeSettingsRow(title: "Privacy") {
-                    SettingsStatusAccessory(title: "Local Only", color: .green, showsIndicator: true)
-                }
-            }
+            .padding(.horizontal, SettingsShellLayout.rowHorizontalPadding)
+            .id("Version")
             NativeSettingsCard("Support") {
                 Link(destination: AboutSettingsLinks.github) {
                     NativeSettingsRow(title: "GitHub", subtitle: "Downloads and release notes on GitHub") {
@@ -34,17 +30,19 @@ struct AboutSettingsPane: View {
                 .buttonStyle(.plain)
                 Button(action: onExportDiagnostics) {
                     NativeSettingsRow(symbol: "square.and.arrow.up", title: "Export Diagnostics", subtitle: "Create a sanitized local report") {
-                        Image(systemName: "chevron.right")
+                        Image(systemName: "square.and.arrow.up")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.tertiary)
                     }
                 }
                 .buttonStyle(.plain)
             }
-            Text("© 2026 Gaurav Pandey.")
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
+            HStack(spacing: 4) {
+                Text("© 2026 Gaurav Pandey.")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.system(size: 11))
+            .frame(maxWidth: .infinity)
         }
     }
 

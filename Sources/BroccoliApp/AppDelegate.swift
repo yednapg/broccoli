@@ -68,9 +68,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var clipboardKeyGate = ClipboardKeyRequestGate()
     private let clipboardAccess = ClipboardHistoryAccess()
     private var currencyRateService: CurrencyRateService?
+    private let settingsRuntimeStatus = SettingsRuntimeStatus()
     private var supportDirectory: URL!
-    private var shortcutRegistrationError: String?
-    private var windowShortcutRegistrationError: String?
+    private var shortcutRegistrationError: String? {
+        didSet { settingsRuntimeStatus.shortcutRegistrationError = shortcutRegistrationError }
+    }
+    private var windowShortcutRegistrationError: String? {
+        didSet { settingsRuntimeStatus.windowShortcutRegistrationError = windowShortcutRegistrationError }
+    }
     private var windowActionTask: Task<Void, Never>?
     private lazy var dragSnapController = WindowDragSnapController(windowManager: windowManager)
     private lazy var tilingController = WindowTilingController(windowManager: windowManager)
@@ -181,13 +186,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             onWindowShortcutsEnabledChanged: { [weak self] enabled in
                 self?.setWindowShortcutsEnabled(enabled)
             },
-            onUseRecommendedWindowShortcuts: { [weak self] in
-                self?.useRecommendedWindowShortcuts()
+            onResetWindowShortcutsToDefaults: { [weak self] in
+                self?.resetWindowShortcutsToDefaults()
             },
             onCaptureWorkspace: { [weak self] name in
                 await self?.captureWorkspace(named: name)
             },
-            onClearUsage: { [weak self] in self?.coordinator.clearUsage() },
             onClearClipboard: { [weak self] in self?.clipboardMonitor?.clear() },
             onExportDiagnostics: { [weak self] in self?.exportDiagnostics() },
             onWindowAttached: { [weak self] window in
@@ -195,6 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             },
             clipboardAccess: clipboardAccess,
             onRetryClipboard: { [weak self] in self?.configureClipboardIfNeeded(retry: true) },
+            runtimeStatus: settingsRuntimeStatus,
             currencyRates: currencyRateService
         )
 
@@ -605,6 +610,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private func registerWindowShortcutsIfEnabled() -> String? {
         guard preferences.windowManagement.shortcutsEnabled, !windowShortcutsPausedForIgnoredApp else {
             unregisterWindowShortcuts()
+            settingsRuntimeStatus.windowShortcutPauseReason = windowShortcutsPausedForIgnoredApp
+                && preferences.windowManagement.shortcutsEnabled
+                ? "Shortcuts are paused while an ignored application is in front." : nil
             return nil
         }
         return registerWindowShortcuts()
@@ -614,6 +622,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// not take the others down with it; the returned message names the ones that failed and
     /// the ones macOS keeps for itself, which are left unregistered.
     private func registerWindowShortcuts() -> String? {
+        settingsRuntimeStatus.windowShortcutPauseReason = nil
         let windowPreferences = preferences.windowManagement
         let reserved = MacOSReservedShortcuts.current
         let targets = windowPreferences.availableShortcutTargets
@@ -635,6 +644,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 continue
             }
             guard !isPausedForVoiceOver(configuration) else {
+                settingsRuntimeStatus.windowShortcutPauseReason = "Control-Option shortcuts are paused while VoiceOver is on. Other assigned keys remain available."
                 hotKey.unregister(target.bindingID)
                 continue
             }
@@ -664,9 +674,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         NSWorkspace.shared.isVoiceOverEnabled && configuration.usesVoiceOverKeys
     }
 
-    private func useRecommendedWindowShortcuts() -> String? {
+    private func resetWindowShortcutsToDefaults() -> String? {
         var value = preferences.windowManagement
-        value.useRecommendedShortcuts(reserved: MacOSReservedShortcuts.current)
+        value.resetShortcutsToDefaults()
         preferences.windowManagement = value
         let message = registerWindowShortcutsIfEnabled()
         windowShortcutRegistrationError = message
@@ -705,6 +715,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     private func setWindowShortcutsEnabled(_ enabled: Bool) -> String? {
         if !enabled {
+            settingsRuntimeStatus.windowShortcutPauseReason = nil
             unregisterWindowShortcuts()
             var value = preferences.windowManagement
             value.shortcutsEnabled = false

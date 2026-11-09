@@ -41,6 +41,7 @@ struct SettingsNavigationRow: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
@@ -259,65 +260,37 @@ struct SettingsStatusAccessory: View {
 
 struct AutomationStatusRow: View {
     let state: AutomationPermissionState
+    let onRefresh: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol)
-                .foregroundStyle(color)
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.callout.weight(.medium))
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+        NativeSettingsRow(title: "Automation Access", subtitle: state.settingsDetail) {
+            HStack(spacing: 12) {
+                SettingsStatusAccessory(
+                    title: state.shortTitle,
+                    color: state.statusColor,
+                    showsIndicator: true
+                )
+                Button("Refresh", action: onRefresh)
+                    .buttonStyle(.bordered)
+                    .disabled(state == .checking)
+                    .accessibilityLabel("Refresh Automation Status")
             }
-            Spacer()
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var title: String {
-        switch state {
-        case .checking: "Checking Automation access…"
-        case .allowed: "Automation is allowed"
-        case .notRequested: "Automation has not been requested"
-        case .denied: "Automation is denied"
-        case .targetUnavailable: "System Events is unavailable"
-        case .unknown: "Automation status is unavailable"
-        }
-    }
-
-    private var detail: String {
-        switch state {
-        case .checking: "Reading the local macOS permission state without prompting."
-        case .allowed: "Dark Mode and confirmed power actions can run."
-        case .notRequested: "macOS will ask only when you run an action that needs it."
-        case .denied: "Enable System Events below to use Dark Mode and power actions."
-        case .targetUnavailable: "Broccoli cannot run protected actions because macOS System Events could not be found."
-        case .unknown(let status): "macOS returned status \(status). Search and non-Automation actions still work."
-        }
-    }
-
-    private var symbol: String {
-        switch state {
-        case .checking: "ellipsis.circle"
-        case .allowed: "checkmark.circle.fill"
-        case .notRequested: "circle.dashed"
-        case .targetUnavailable: "exclamationmark.triangle.fill"
-        case .denied: "xmark.octagon.fill"
-        case .unknown: "questionmark.circle"
-        }
-    }
-
-    private var color: Color {
-        switch state {
-        case .allowed: .green
-        case .denied, .targetUnavailable: .red
-        case .notRequested: .orange
-        case .checking, .unknown: .secondary
         }
     }
 }
 
 extension AutomationPermissionState {
+    var settingsDetail: String {
+        switch self {
+        case .checking: "Checking access for Dark Mode and power actions…"
+        case .allowed: "Dark Mode and confirmed power actions can run."
+        case .notRequested: "macOS asks when you first run a Dark Mode or power action."
+        case .denied: "Allow Broccoli to control System Events in System Settings."
+        case .targetUnavailable: "System Events could not be found. Dark Mode and power actions are unavailable."
+        case .unknown: "macOS couldn’t determine access. Refresh the status or review Automation in System Settings."
+        }
+    }
+
     var shortTitle: String {
         switch self {
         case .checking: "Checking"
@@ -333,8 +306,7 @@ extension AutomationPermissionState {
         switch self {
         case .allowed: .green
         case .denied, .targetUnavailable: .red
-        case .notRequested: .orange
-        case .checking, .unknown: .secondary
+        case .checking, .notRequested, .unknown: .secondary
         }
     }
 }
@@ -370,7 +342,6 @@ enum SettingsActionIconSource {
 }
 
 enum ActionSettingsCopy {
-    static let powerWarning = "These commands require a second return within five seconds."
     static let disruptiveDetail = "Requires a second return within five seconds"
 
     static func detail(for definition: ActionDefinition) -> String {
@@ -508,5 +479,21 @@ enum ClipboardSettingsStatus: Equatable {
         case .paused, .unavailable: "Try Again"
         case .off, .starting, .ready, .sessionOnly: nil
         }
+    }
+}
+
+enum WindowRepeatPresentation {
+    static func detail(for behavior: WindowRepeatBehavior) -> String {
+        switch behavior {
+        case .none: "Pressing the same layout shortcut again leaves the window unchanged"
+        case .cycleSizes: "Pressing a half or quarter shortcut again cycles through half, a third, and two thirds"
+        }
+    }
+}
+
+enum WindowTilingRestoration {
+    /// Choosing Leave Off relinquishes ownership; a failed restore must stay recoverable.
+    static func keepsRecoveryFlag(requested: Bool, succeeded: Bool) -> Bool {
+        requested && !succeeded
     }
 }

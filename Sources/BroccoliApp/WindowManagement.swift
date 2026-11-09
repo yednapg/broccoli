@@ -35,25 +35,28 @@ enum WindowShortcutReadiness: Equatable, Sendable {
     case disabled
     case permissionRequired
     case ready
+    case paused(String)
     case registrationFailed(String)
 
     static func resolve(
         enabled: Bool,
         accessibilityTrusted: Bool,
-        registrationError: String?
+        registrationError: String?,
+        pauseReason: String? = nil
     ) -> Self {
         if let registrationError, !registrationError.isEmpty {
             return .registrationFailed(registrationError)
         }
         guard enabled else { return .disabled }
         guard accessibilityTrusted else { return .permissionRequired }
+        if let pauseReason { return .paused(pauseReason) }
         return .ready
     }
 
     var symbol: String {
         switch self {
         case .ready: "checkmark.circle.fill"
-        case .disabled: "pause.circle.fill"
+        case .disabled, .paused: "pause.circle.fill"
         case .permissionRequired, .registrationFailed: "exclamationmark.triangle.fill"
         }
     }
@@ -63,6 +66,7 @@ enum WindowShortcutReadiness: Equatable, Sendable {
         case .disabled: "Shortcuts off"
         case .permissionRequired: "Access not active"
         case .ready: "Shortcuts ready"
+        case .paused: "Some shortcuts paused"
         case .registrationFailed: "Shortcut unavailable"
         }
     }
@@ -73,6 +77,7 @@ enum WindowShortcutReadiness: Equatable, Sendable {
         case .permissionRequired:
             "Refresh window-control access before using global shortcuts"
         case .ready: "Available globally"
+        case .paused(let reason): reason
         case .registrationFailed(let message): message
         }
     }

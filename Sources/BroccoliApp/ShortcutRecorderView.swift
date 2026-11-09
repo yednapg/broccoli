@@ -65,39 +65,32 @@ final class ShortcutRecorderControl: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == UInt16(kVK_Escape) {
+        switch ShortcutRecorderInput.resolve(
+            keyCode: event.keyCode,
+            modifiers: event.modifierFlags,
+            isRecording: isRecording,
+            allowsClearing: onClear != nil
+        ) {
+        case .beginRecording:
+            _ = beginRecording()
+        case .cancel:
             setRecording(false)
-            return
-        }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if let onClear,
-           event.keyCode == UInt16(kVK_Delete) || event.keyCode == UInt16(kVK_ForwardDelete),
-           flags.intersection([.command, .option, .control, .shift]).isEmpty {
+        case .moveFocus(let backward):
             setRecording(false)
-            if onClear() {
-                configuration = nil
-            } else {
-                NSSound.beep()
-                needsDisplay = true
-            }
-            return
-        }
-        var carbonModifiers: UInt32 = 0
-        if flags.contains(.command) { carbonModifiers |= UInt32(cmdKey) }
-        if flags.contains(.option) { carbonModifiers |= UInt32(optionKey) }
-        if flags.contains(.shift) { carbonModifiers |= UInt32(shiftKey) }
-        if flags.contains(.control) { carbonModifiers |= UInt32(controlKey) }
-        guard carbonModifiers & (UInt32(cmdKey) | UInt32(optionKey) | UInt32(controlKey)) != 0 else {
+            if backward { window?.selectPreviousKeyView(self) }
+            else { window?.selectNextKeyView(self) }
+        case .clear:
+            setRecording(false)
+            if onClear?() == true { configuration = nil }
+            else { NSSound.beep(); needsDisplay = true }
+        case .record(let value):
+            setRecording(false)
+            if onChange?(value) != false { configuration = value }
+            else { NSSound.beep(); needsDisplay = true }
+        case .reject:
             NSSound.beep()
-            return
-        }
-        let newValue = HotKeyConfiguration(keyCode: UInt32(event.keyCode), modifiers: carbonModifiers)
-        setRecording(false)
-        if onChange?(newValue) != false {
-            configuration = newValue
-        } else {
-            NSSound.beep()
-            needsDisplay = true
+        case .unhandled:
+            super.keyDown(with: event)
         }
     }
 
@@ -190,8 +183,49 @@ final class ShortcutRecorderControl: NSView {
         switch (isRecording, onClear != nil) {
         case (true, true): help = "Recording. Press a shortcut, Delete to remove it, or Escape to cancel."
         case (true, false): help = "Recording. Press a shortcut, or Escape to cancel."
-        case (false, _): help = "Press to record a new global shortcut."
+        case (false, _): help = "Press Space or Return to record a shortcut."
         }
         setAccessibilityHelp(help)
+    }
+}
+
+/// Resolves recorder input without touching the window or installing an event monitor.
+/// An idle, focused recorder never interprets an ordinary modified key as a new binding.
+enum ShortcutRecorderInput: Equatable {
+    case beginRecording
+    case cancel
+    case moveFocus(backward: Bool)
+    case clear
+    case record(HotKeyConfiguration)
+    case reject
+    case unhandled
+
+    static func resolve(
+        keyCode: UInt16,
+        modifiers: NSEvent.ModifierFlags,
+        isRecording: Bool,
+        allowsClearing: Bool
+    ) -> Self {
+        let flags = modifiers.intersection([.command, .option, .control, .shift])
+        if keyCode == UInt16(kVK_Tab), flags.subtracting(.shift).isEmpty {
+            return .moveFocus(backward: flags.contains(.shift))
+        }
+        guard isRecording else {
+            if flags.isEmpty,
+               [UInt16(kVK_Space), UInt16(kVK_Return), UInt16(kVK_ANSI_KeypadEnter)].contains(keyCode) {
+                return .beginRecording
+            }
+            return .unhandled
+        }
+        if keyCode == UInt16(kVK_Escape) { return .cancel }
+        if allowsClearing, flags.isEmpty,
+           [UInt16(kVK_Delete), UInt16(kVK_ForwardDelete)].contains(keyCode) { return .clear }
+        var carbonModifiers: UInt32 = 0
+        if flags.contains(.command) { carbonModifiers |= UInt32(cmdKey) }
+        if flags.contains(.option) { carbonModifiers |= UInt32(optionKey) }
+        if flags.contains(.shift) { carbonModifiers |= UInt32(shiftKey) }
+        if flags.contains(.control) { carbonModifiers |= UInt32(controlKey) }
+        guard !flags.intersection([.command, .option, .control]).isEmpty else { return .reject }
+        return .record(HotKeyConfiguration(keyCode: UInt32(keyCode), modifiers: carbonModifiers))
     }
 }
