@@ -225,7 +225,9 @@ final class NativeAppearanceRegressionTests: XCTestCase {
     func testOnlyDarkMinimalBlursTheDesktopBehindThePanel() {
         _ = NSApplication.shared
         XCTAssertTrue(LauncherWindowBackdropBlur.isAvailable)
-        let panel = LauncherPanelController(expansionAnimationDuration: { 0 })
+        let panel = LauncherPanelController(
+            environmentProvider: { .init(reducesTransparency: false, increasesContrast: false) },
+            expansionAnimationDuration: { 0 })
         var preferences = LauncherAppearancePreferences.defaults(design: .minimal)
         preferences.mode = .dark
         panel.applyAppearance(preferences)
