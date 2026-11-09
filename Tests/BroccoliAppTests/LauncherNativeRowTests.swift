@@ -324,9 +324,11 @@ final class LauncherNativeRowTests: XCTestCase {
 
             let labels = cell.subviews.compactMap { $0 as? NSTextField }
             let title = try XCTUnwrap(labels.first { !$0.isHidden && $0.alignment != .right }, label, file: file, line: line)
+            // Detached previews use the main display, just as ResultRowView does.
+            let scale = root.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
             XCTAssertEqual(
                 panelRect(title, in: root, alignment: true).minX + LauncherLiquidGlassMetrics.resultTitleInkInset,
-                (71.5 * (root.window?.backingScaleFactor ?? 2)).rounded() / (root.window?.backingScaleFactor ?? 2),
+                (71.5 * scale).rounded() / scale,
                 accuracy: 0.001, "Titles start 71.5 points in. \(label)", file: file, line: line)
             if let shortcut = labels.first(where: { !$0.isHidden && $0.alignment == .right }) {
                 XCTAssertEqual(panelRect(shortcut, in: root, alignment: true).maxX, 640 - 28, accuracy: 0.001, label, file: file, line: line)
