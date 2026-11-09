@@ -76,16 +76,54 @@ time, since all apps act on the same windows when those features are enabled.
 
 ## A long beta period
 
-Keep distributing beta revisions for as long as needed. Public and beta can
-have independent version/build histories. Set BROCCOLI_VERSION to the numeric
-app version and BROCCOLI_BUILD_NUMBER to an increasing build number for that app.
-Displayed versions and release names use `0.1.0-dev`, `0.1.0-beta`, and `0.1.0`
-for Dev, Beta, and Stable. Set only the numeric base (`0.1.0`) in
-`Support/Info.plist` or `BROCCOLI_VERSION`; packaging writes the channel label
-to `BroccoliDisplayVersion` while keeping Apple’s `CFBundleShortVersionString`
-numeric. Sparkle compares the increasing build number and displays the channel
-label. About declares no Broccoli license; bundled third-party notices remain
-with their dependencies.
+Keep distributing beta revisions for as long as needed. Automatic versioning starts
+at **0.0.1** when `Support/VersionPolicy.json` is first committed on each channel.
+Older history is not retroactively numbered. The policy is independent of publishing;
+version checks and the manual major action do not create releases or tags.
+
+| Event | Version behavior |
+| --- | --- |
+| Ordinary commit | Increase the last number; each new commit in an ordinary feature merge counts once |
+| Dev → Beta merge | Increase Beta's middle number and reset its last number to zero |
+| Beta → Main merge | Keep the exact Beta version; the promotion merge adds no patch |
+| Start next major version | Reset Dev to the requested next major with `.0.0` |
+| First promotion of that new major | Carry `1.0.0` through Beta and Main |
+
+For example, Dev `0.0.7-dev` promotes to Beta `0.1.0-beta`, then Stable `0.1.0`.
+Later Dev → Beta promotions produce `0.2.0-beta`, `0.3.0-beta`, and so on.
+Each channel has its own history; a Beta promotion does not silently change Dev's
+history or version. Normal subsequent commits on that channel increase its patch.
+
+Use **Create a merge commit** for promotion PRs; squash and rebase are disabled
+in GitHub to preserve the source relationship. Local promotions should use
+`git merge --no-ff` with the repository's `chore: Merge dev` / `chore: Merge beta`
+subjects. Default Git and GitHub merge messages are also understood. If a custom
+subject omits the source, add `Broccoli-Promotion: dev` or `Broccoli-Promotion: beta`
+as a commit trailer. Unrecognized promotion merges fail closed. Do not rewrite
+long-lived branch history: amendments and rebases replace history rather than
+adding ordinary commits. Stable hotfixes must be integrated before a promotion
+that would otherwise lower Stable's version.
+
+To see the current version, run `python3 -B scripts/versioning.py`. It only reads
+Git; it does not edit, commit, tag, push, build, or publish. Versions change in the
+app on its next build. Full Git history is required. Version checks run in GitHub
+without any signing credentials or publication permissions.
+
+For the yearly major cycle: GitHub **Actions → Start next major version → Run
+workflow**, enter the next first number (for example `1`), and run it. This writes
+one version-policy commit to **Dev only**. Repeating that same target is a no-op;
+skipping major numbers is rejected. It does not merge application code, create
+releases/tags, or enable the paused publishing workflows. The action's GitHub token
+push does not trigger another workflow run; its own version tests validate the change.
+
+`Support/Info.plist` remains a numeric `0.0.1` template. Builds resolve the committed
+version and write it to Apple's numeric `CFBundleShortVersionString`, then add
+`-dev` / `-beta` only to `BroccoliDisplayVersion` and release display metadata.
+`BROCCOLI_VERSION` remains an explicit build override for isolated verification.
+Build numbers are separate and continue to increase in release CI for Sparkle.
+Snapshots record the resolved version and source revision so exports build the
+same version without Git. About declares no Broccoli license; dependency notices
+remain bundled with their dependencies.
 
 Keep the last approved public release available while development continues
 in beta. Publishing a new beta should not change the public download. Promote
@@ -148,7 +186,12 @@ through the public feed. Unpackaged command-line and test builds stay offline.
 
 ## Automated release setup
 
-`.github/workflows/release.yml` runs for pushes to `dev`, `beta`, and `main`,
+Publishing is currently paused at the owner’s request. Keep the Release channels
+and public feed workflows disabled, with no releases, drafts or tags created
+unless the owner explicitly authorizes publishing again. Version checks and the
+manual major-version action are separate and may run without publishing.
+
+When explicitly enabled, `.github/workflows/release.yml` runs for pushes to `dev`, `beta`, and `main`,
 including merges. It can also be run manually on those branches. AI is excluded.
 The user requested automatic publication through Beta and automatic preparation
 of Stable. The workflow never merges/promotes branches.
@@ -167,10 +210,10 @@ disposable GitHub-hosted Mac. Human visual/input, fresh-install/upgrade, clipboa
 persistence and Intel runtime acceptance remain separate and are disclosed in the
 generated notes. A passing pipeline does not establish these checks.
 
-Versions come from `Support/Info.plist`. Build numbers use `github.run_number`,
+Versions come from the committed version policy and Git history. Build numbers use `github.run_number`,
 shared across channels. Before activation, ensure it exceeds any distributed
 build number. Keep workflow numbering history stable. Tags are unique, such as
-`v0.1.0-dev-build42`; an existing release is never overwritten. Rerunning an
+`v0.0.1-dev-build42`; an existing release is never overwritten. Rerunning an
 already-published build fails; a new manual workflow run receives a new number.
 
 Prereleases never become the latest stable release. For Main, review the draft's

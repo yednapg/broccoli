@@ -73,6 +73,15 @@ or update installed apps; rebuild the destination channel after approved promoti
 | Dev | `dev` | `dev.gauravpandey.broccoli.dev` | `/Applications/Broccoli Dev.app` |
 | AI | `ai` | `dev.gauravpandey.broccoli.ai` | `/Applications/Broccoli AI.app` |
 
+- Publishing is paused at the owner’s request. Keep release and feed workflows
+  disabled; do not create releases, drafts, or tags without new explicit approval.
+- Dev/Beta/Main versions start at `0.0.1` and are derived at build time by
+  `scripts/versioning.py`. Ordinary commits increment patch; Dev → Beta merge
+  commits increment Beta minor and reset patch; Beta → Main preserves Beta's
+  version. A new major starts through the explicit major-version action on Dev;
+  its first promotion preserves `.0.0`. Use normal merge commits, never squash or
+  rebase channel promotions. Version calculation and version checks must not
+  create releases/tags or enable publishing. AI keeps its existing version path.
 - Public remains green, beta purple, and Dev and AI share yellow artwork.
 - Every channel has separate preferences, Application Support data, caches,
   clipboard keys and storage, permissions, and signing/provisioning identity.

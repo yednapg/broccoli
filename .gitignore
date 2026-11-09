@@ -18,3 +18,7 @@ DerivedData/
 *.dSYM
 *.dmg
 Support/Release.xcconfig
+
+__pycache__/
+
+*.pyc

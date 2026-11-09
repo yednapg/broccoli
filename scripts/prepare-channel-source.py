@@ -34,15 +34,24 @@ def prepare(ref, destination):
         with tarfile.open(fileobj=archive) as contents:
             contents.extractall(destination, filter="data")
 
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from versioning import resolve_version
+    channel = {"main": "public", "beta": "beta", "ai": "ai"}.get(ref, "dev")
+    resolved = resolve_version(ROOT, ref, revision)
     original_hashes = {
         str(path.relative_to(destination)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in destination.rglob("*") if path.is_file()
     }
+    (destination / ".broccoli-version.json").write_text(json.dumps({
+        "revision": revision, "channel": channel, "version": resolved["version"]
+    }, indent=2) + "\n")
+
     # Packaging and its tests are shared; application features remain from ref.
     overlays = [
         "scripts/release-channel.sh", "scripts/select-xcode.sh", "scripts/build-app.sh",
         "scripts/install-local.sh", "scripts/verify.sh", "scripts/verify-signing.sh",
-        "scripts/signing-profile.py", "scripts/tests/test_release_channel.py",
+        "scripts/signing-profile.py", "scripts/versioning.py", "scripts/tests/test_versioning.py", "scripts/tests/test_release_channel.py",
         "scripts/tests/test_signing_profile.py", "Sources/BroccoliApp/AppIdentity.swift",
         "Support/SparklePublicKey.txt", "Support/ThirdParty/Sparkle-LICENSE.txt",
         "Tests/BroccoliAppTests/AppDistributionTests.swift",

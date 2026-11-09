@@ -22,6 +22,9 @@ cd "${PROJECT_DIR}"
 print "==> Checking release-channel isolation"
 python3 -B "${SCRIPT_DIR}/tests/test_release_channel.py"
 
+print "==> Checking automatic version policy"
+python3 -B "${SCRIPT_DIR}/tests/test_versioning.py"
+
 print "==> Checking signing profile policy"
 python3 -B "${SCRIPT_DIR}/tests/test_signing_profile.py"
 

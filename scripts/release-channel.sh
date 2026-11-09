@@ -47,7 +47,12 @@ broccoli_configure_channel_metadata() {
   /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile ${BROCCOLI_ICON_NAME}" "${info_path}"
   /usr/libexec/PlistBuddy -c "Set :CFBundleIconName ${BROCCOLI_ICON_NAME}" "${info_path}"
   /usr/libexec/PlistBuddy -c "Set :BroccoliReleaseChannel ${BROCCOLI_CHANNEL}" "${info_path}"
-  python3 - "${info_path}" "${BROCCOLI_CHANNEL}" "${BROCCOLI_VERSION:-}" <<'PYTHON'
+  local resolved_version="${BROCCOLI_VERSION:-}"
+  if [[ -z "${resolved_version}" ]]; then
+    local version_root="${${(%):-%x}:A:h:h}"
+    resolved_version="$(python3 -B "${version_root}/scripts/versioning.py" --root "${version_root}" --channel "${BROCCOLI_CHANNEL}" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')" || return 1
+  fi
+  python3 - "${info_path}" "${BROCCOLI_CHANNEL}" "${resolved_version}" <<'PYTHON'
 from pathlib import Path
 import plistlib, re, sys
 path = Path(sys.argv[1])
