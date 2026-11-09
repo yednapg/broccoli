@@ -127,17 +127,19 @@ Do not run activating UI tests or capture desktop input during routine checks.
 ## External distribution setup
 
 The local scripts produce and install bundles. The GitHub Actions workflow below
-adds signing, notarization and GitHub Releases after one-time setup. There is no
-in-app automatic updater yet.
+adds signing, notarization and public GitHub Releases after one-time setup.
+Sparkle 2.10.1 checks for updates within the packaged channel; About provides
+Check for Updates and a persistent automatic-check preference. Downloads and
+installation use Sparkle’s consent flow, with automatic installation disabled.
 
 For external distribution, use the appropriate Developer ID signing identity
 and provisioning profile for each bundle ID, notarize and staple the app,
 and publish separate beta and public downloads. The provisioning resolver
 rejects a profile that does not authorize the selected app's identity.
 
-When an updater is added, give all four apps separate update feeds so each
-updates within its own identity. Public users should never receive a beta
-bundle as an automatic replacement.
+Public, Beta and Dev have separate feeds and distinct bundle IDs. AI has no
+release job or updater configuration. Public users never receive Beta or Dev
+through the public feed. Unpackaged command-line and test builds stay offline.
 
 ## Automated release setup
 
@@ -169,9 +171,10 @@ already-published build fails; a new manual workflow run receives a new number.
 Prereleases never become the latest stable release. For Main, review the draft's
 revision/evidence, complete acceptance, then use GitHub Releases' Publish button
 and choose whether to make it latest. Publish the prepared asset without rebuilding.
-Older downloads remain available. Releases inherit repository visibility: this
-repository is private, so downloads require repository access. Public downloads
-need separately approved hosting; do not expose the source repository incidentally.
+Older downloads remain available. Installers, public release metadata and channel
+feeds live in `yednapg/broccoli-releases`; this source repository remains private.
+Only distribution tooling and the public update key are committed to that public
+repository. No source archive or private-repository-generated changelog is published.
 
 ### One-time configuration
 
@@ -203,6 +206,8 @@ need separately approved hosting; do not expose the source repository incidental
 | `APPLE_API_KEY_BASE64` | Base64-encoded notarization team private key `.p8` |
 | `APPLE_API_KEY_ID` | API Key ID |
 | `APPLE_API_ISSUER_ID` | Issuer ID, not Team ID |
+| `BROCCOLI_RELEASES_TOKEN` | Fine-grained token: only `broccoli-releases`, Contents read/write |
+| `SPARKLE_PRIVATE_KEY` | Private key exported by Sparkle `generate_keys`; never commit |
 
 To avoid entering nine secrets by hand, after authorizing credential storage in
 the destination repository, run `zsh scripts/ci/configure-secrets.sh OWNER/REPO
@@ -214,8 +219,8 @@ It replaces these nine secrets in the named repository; if interrupted, rerun to
 finish configuring them before enabling the workflow.
 
 The signing job uses a temporary runner Keychain and removes private files on
-exit. Only the separate publishing job has repository write access; it receives
-no Apple secrets. Actions are pinned to verified commit hashes. This workflow
+exit. Only the separate publishing job receives the public-repository publishing token;
+it receives no Apple or Sparkle signing secrets. Actions are pinned to verified commit hashes. This workflow
 does not install anything on the development Mac.
 
 ### Apple delays and recovery
@@ -233,9 +238,39 @@ build, so check the existing submission first. Acceptance after timeout does not
 automatically publish. Fix rejected builds before a fresh run. Runner cancellation
 can interrupt cleanup, so signing is restricted to disposable hosted runners.
 
-Disable Release channels in GitHub Actions to suspend publication. Rotate secrets
-when needed and monitor signing certificate/profile expiry. In-app updates and
-their separate channel feeds require a later implementation.
+### Channel feeds and recovery
+
+After a numbered release is published, the public repository’s `Update published
+channel feed` workflow verifies the ZIP checksum and Ed25519 archive signature
+against `SparklePublicKey.txt`. It checks the release channel, asset URL, size and
+version before replacing only `updates-dev`, `updates-beta` or `updates-public`’s
+`appcast.xml`. Builds never move a feed backwards. Stable drafts do not update
+the public feed; publishing the approved draft triggers that step.
+
+If feed publication fails after a release is visible, fix the failure and run
+that public workflow manually with the existing numbered release tag. This does
+not rebuild or replace the signed app. Until the first release passes, its feed
+URL will be unavailable; an updater error at that point is expected.
+
+The Sparkle private key is stored in the local login Keychain under account
+`dev.gauravpandey.broccoli.updates` and in the source repository’s encrypted
+`SPARKLE_PRIVATE_KEY` secret. Keep a separate encrypted backup using Sparkle’s
+`generate_keys -x` export option. The committed `Support/SparklePublicKey.txt`
+and public repository’s `SparklePublicKey.txt` must remain identical. Renewing
+Apple certificates and rotating Sparkle keys require continuity planning; do
+not change both at once. Never delete the only copy of either private key.
+
+The publishing token does not expire with each build. Replace it if revoked,
+compromised or expired using `gh secret set BROCCOLI_RELEASES_TOKEN --repo
+yednapg/broccoli`; it needs only Contents read/write on the downloads repository.
+No Apple credential or public token belongs in Git. Disable Release channels in
+GitHub Actions to suspend publication, and monitor certificate/profile expiry.
+
+Before calling updates accepted, test an older notarized installed build updating
+to a newer build, including cancellation, data/preferences, permissions and each
+channel. These desktop/upgrade checks are separate from signature verification.
+Existing installations made before Sparkle was added need one manual replacement
+with a Sparkle-enabled build before they can receive in-app updates.
 
 References:
 - https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution
