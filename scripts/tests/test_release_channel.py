@@ -21,6 +21,7 @@ EXPECTED = {
 def run_channel(channel, action, *arguments):
     environment = os.environ.copy()
     environment.pop("BROCCOLI_CHANNEL", None)
+    environment["BROCCOLI_VERSION"] = "0.0.1"
     if channel is not None:
         environment["BROCCOLI_CHANNEL"] = channel
     return subprocess.run(
@@ -90,7 +91,7 @@ class ReleaseChannelTests(unittest.TestCase):
                 self.assertEqual(actual["CFBundleIconName"], icon)
                 self.assertEqual(actual["CFBundleIconFile"], icon)
                 self.assertEqual(actual["BroccoliReleaseChannel"], channel)
-                self.assertEqual(actual["BroccoliDisplayVersion"], original["CFBundleShortVersionString"] + {"beta": "-beta", "dev": "-dev"}.get(channel, ""))
+                self.assertEqual(actual["BroccoliDisplayVersion"], "0.0.1" + {"beta": "-beta", "dev": "-dev"}.get(channel, ""))
                 for key in ("CFBundleExecutable", "LSMinimumSystemVersion", "LSUIElement",
                             "CFBundleShortVersionString", "CFBundleVersion"):
                     self.assertEqual(actual[key], original[key])

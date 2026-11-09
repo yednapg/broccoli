@@ -1,0 +1,47 @@
+name: Start next major version
+on:
+  workflow_dispatch:
+    inputs:
+      target_major:
+        description: 'Next first number (for example 1). Repeating the same number is safe.'
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: start-major-version
+  cancel-in-progress: false
+jobs:
+  major:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Test version policy
+        run: python3 -B scripts/tests/test_versioning.py
+      - name: Start the requested development cycle
+        env:
+          TARGET_MAJOR: ${{ inputs.target_major }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/versioning.py --branch dev --start-major "$TARGET_MAJOR"
+          if git diff --quiet -- Support/VersionPolicy.json; then
+            echo 'Already on the requested major; no commit needed.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- Support/VersionPolicy.json
+          git commit -m 'chore(version): Start next major cycle'
+          python3 -B scripts/versioning.py --branch dev --json > version.json
+          python3 - <<'PY'
+          import json, os
+          result = json.load(open('version.json'))
+          assert result['version'] == str(int(os.environ['TARGET_MAJOR'])) + '.0.0'
+          print(result['display_version'])
+          PY
+          git push origin HEAD:refs/heads/dev
+          echo 'Updated version policy on Dev. No release or tag was created.' >> "$GITHUB_STEP_SUMMARY"
