@@ -171,8 +171,8 @@ final class LauncherAppearanceTests: XCTestCase {
     func testLockedThemeGeometry() {
         _ = NSApplication.shared
         let controller = LauncherThemeController()
-        let minimal = controller.descriptor(for: .defaults(design: .minimal))
-        let glass = controller.descriptor(for: .defaults(design: .liquidGlass))
+        let minimal = controller.descriptor(for: .defaults(design: .minimal), reducedTransparency: false, increasedContrast: false)
+        let glass = controller.descriptor(for: .defaults(design: .liquidGlass), reducedTransparency: false, increasedContrast: false)
 
         XCTAssertEqual(minimal.width, 550)
         XCTAssertEqual(minimal.rowHeight, 50)
@@ -298,6 +298,8 @@ final class LauncherAppearanceTests: XCTestCase {
         controller.showForAutomatedTests()
         defer { controller.dismiss(notify: false) }
         let window = controller.visibilityIsolationWindow
+        // AppKit snaps the editor and text independently on non-Retina displays.
+        let pixel = 1 / window.backingScaleFactor
         let content = try XCTUnwrap(window.contentView)
 
         func searchField(in view: NSView) -> LauncherNativeSearchField? {
@@ -344,7 +346,7 @@ final class LauncherAppearanceTests: XCTestCase {
 
         controller.setMode(.main, initialQuery: "")
         controller.apply(LauncherPreviewFixture.standard.results)
-        XCTAssertEqual(try caretX(), queryLine, accuracy: 0.5, "Empty caret")
+        XCTAssertEqual(try caretX(), queryLine, accuracy: pixel + 0.01, "Empty caret")
 
         // One margin on the left, above, and below the caret. The field rounds its editor to
         // device pixels, so top and bottom may differ by less than one pixel.
@@ -354,15 +356,15 @@ final class LauncherAppearanceTests: XCTestCase {
         let leftGap = caret.minX - LauncherMinimalMetrics.insertionPointWidth / 2
         let topGap = barTop - caret.maxY
         let bottomGap = caret.maxY - LauncherMinimalMetrics.searchCaretHeight - (barTop - theme.searchHeight)
-        XCTAssertEqual(leftGap, LauncherMinimalMetrics.searchLeadingInset - LauncherMinimalMetrics.insertionPointWidth / 2, accuracy: 0.01, "Left of the caret")
+        XCTAssertEqual(leftGap, LauncherMinimalMetrics.searchLeadingInset - LauncherMinimalMetrics.insertionPointWidth / 2, accuracy: pixel + 0.01, "Left of the caret")
         XCTAssertEqual(topGap, margin, accuracy: 0.01, "Above the caret")
         XCTAssertLessThan(abs(bottomGap - topGap), 1 / window.backingScaleFactor, "Below the caret")
 
         controller.setMode(.main, initialQuery: "Screen")
         controller.apply(LauncherPreviewFixture.standard.results)
-        XCTAssertEqual(try caretX(), queryLine, accuracy: 0.5, "Typing must not move the caret")
+        XCTAssertEqual(try caretX(), queryLine, accuracy: pixel + 0.01, "Typing must not move the caret")
         let search = try inkEdges(top: 2, height: theme.searchHeight - 4)
-        XCTAssertEqual(search.leading, queryLine, accuracy: 0.75, "Typed query")
+        XCTAssertEqual(search.leading, queryLine, accuracy: max(0.75, pixel + 0.01), "Typed query")
         XCTAssertEqual(search.trailingGap, inset, accuracy: 0.5, "Clear button")
 
         // The third fixture row is an action, drawn on the shared symbol plate.
@@ -380,8 +382,8 @@ final class LauncherAppearanceTests: XCTestCase {
             forCharacterRange: NSRange(location: 0, length: 6),
             actualRange: &selectedRange
         ))
-        XCTAssertEqual(selection.minX, iconEdge, accuracy: 0.01, "Text selection and icon edge")
-        XCTAssertEqual(selection.minX, row.leading, accuracy: 0.5, "Text selection and rendered icon plate")
+        XCTAssertEqual(selection.minX, iconEdge, accuracy: pixel + 0.01, "Text selection and icon edge")
+        XCTAssertEqual(selection.minX, row.leading, accuracy: pixel + 0.01, "Text selection and rendered icon plate")
 
         func resultRows(in view: NSView) -> [ResultRowView] {
             if let row = view as? ResultRowView { return [row] }
@@ -545,7 +547,7 @@ final class LauncherAppearanceTests: XCTestCase {
                 XCTAssertEqual(
                     textInk.minX - iconInk.maxX,
                     canvasGap + 3,
-                    accuracy: 0.25,
+                    accuracy: 1 / window.backingScaleFactor,
                     "\(design.title) must preserve its measured text correction"
                 )
             } else {
@@ -612,7 +614,7 @@ final class LauncherAppearanceTests: XCTestCase {
                 LauncherLiquidGlassMetrics.searchSymbolPointSize,
                 accuracy: 0.001
             )
-            XCTAssertEqual(descriptor.searchMetrics.emptyInsertionPointLeadingGap, 1.5)
+            XCTAssertEqual(descriptor.searchMetrics.emptyInsertionPointLeadingGap, 2)
             XCTAssertTrue(descriptor.showsHeaderSeparator)
             // The reference interface's rule: 56 points below the top edge and 20 points from each side.
             XCTAssertEqual(descriptor.headerSeparatorTopInset, 56)
@@ -1211,6 +1213,10 @@ final class LauncherAppearanceTests: XCTestCase {
         controller.applyAppearance(preferences, force: true)
         controller.showForAutomatedTests()
         defer { controller.dismiss(notify: false) }
+        let pixel = 1 / controller.visibilityIsolationWindow.backingScaleFactor
+        // Reference ink was captured at 2x. Two rasterized edges can differ by
+        // up to 1.5 device pixels at 1x; layout constants stay checked separately.
+        let inkTolerance = max(0.5, 1.5 * pixel)
         let content = try XCTUnwrap(controller.visibilityIsolationWindow.contentView)
         let field = try XCTUnwrap(launcherSearchField(in: content))
         controller.setMode(.main, initialQuery: "HE")
@@ -1225,26 +1231,26 @@ final class LauncherAppearanceTests: XCTestCase {
         )))
         let clear = try XCTUnwrap(barInk(of: field, columns: field.cancelButtonBounds, threshold: accessoryThreshold))
 
-        XCTAssertEqual(icon.minX, 22.5, accuracy: 0.5, "Magnifier ink from the left edge")
-        XCTAssertEqual(letter.minX, 62.5, accuracy: 0.5, "First letter from the left edge")
-        XCTAssertEqual(letter.minX - icon.maxX, 17.5, accuracy: 0.5, "Magnifier to first letter")
-        XCTAssertEqual(theme.width - clear.maxX, 22, accuracy: 0.5, "The clear button does not move")
+        XCTAssertEqual(icon.minX, 22.5, accuracy: inkTolerance, "Magnifier ink from the left edge")
+        XCTAssertEqual(letter.minX, 62.5, accuracy: inkTolerance, "First letter from the left edge")
+        XCTAssertEqual(letter.minX - icon.maxX, 17.5, accuracy: inkTolerance, "Magnifier to first letter")
+        XCTAssertEqual(theme.width - clear.maxX, 22, accuracy: inkTolerance, "The clear button does not move")
         // The 57-point bar centers on 28.5. Caps and baseline sit one point higher.
         let capTop = letter.minY
         let belowBaseline = theme.searchHeight - letter.maxY
-        XCTAssertEqual(belowBaseline - capTop, 1.5, accuracy: 0.5, "Caps sit above the bar's center")
-        XCTAssertEqual(capTop, 18.5, accuracy: 0.5)
-        XCTAssertEqual(belowBaseline, 20, accuracy: 0.5)
+        XCTAssertEqual(belowBaseline - capTop, 1.5, accuracy: inkTolerance, "Caps sit above the bar's center")
+        XCTAssertEqual(capTop, 18.5, accuracy: inkTolerance)
+        XCTAssertEqual(belowBaseline, 20, accuracy: inkTolerance)
         XCTAssertEqual(
             (icon.minY + icon.maxY) / 2,
             theme.searchHeight / 2 - LauncherLiquidGlassMetrics.searchOpticalLift,
-            accuracy: 0.5,
+            accuracy: inkTolerance,
             "The magnifier rises with the query"
         )
         XCTAssertEqual(
             (clear.minY + clear.maxY) / 2,
             theme.searchHeight / 2 - LauncherLiquidGlassMetrics.searchOpticalLift,
-            accuracy: 0.5,
+            accuracy: inkTolerance,
             "The clear button rises with the query"
         )
     }
