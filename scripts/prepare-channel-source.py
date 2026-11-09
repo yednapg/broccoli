@@ -44,6 +44,7 @@ def prepare(ref, destination):
         "scripts/install-local.sh", "scripts/verify.sh", "scripts/verify-signing.sh",
         "scripts/signing-profile.py", "scripts/tests/test_release_channel.py",
         "scripts/tests/test_signing_profile.py", "Sources/BroccoliApp/AppIdentity.swift",
+        "Support/SparklePublicKey.txt", "Support/ThirdParty/Sparkle-LICENSE.txt",
         "Tests/BroccoliAppTests/AppDistributionTests.swift",
         "Tests/BroccoliAppTests/ApplicationIconAssetTests.swift",
     ]

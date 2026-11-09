@@ -61,6 +61,8 @@ if otool -L "${MACOS_DIR}/Broccoli" | grep -q '@rpath/Sparkle.framework/'; then
   [[ -d "${SPARKLE_SOURCE}" ]] || { print -u2 'The pinned Sparkle framework is missing.'; exit 1; }
   mkdir -p "${FRAMEWORKS_DIR}"
   ditto "${SPARKLE_SOURCE}" "${FRAMEWORKS_DIR}/Sparkle.framework"
+  mkdir -p "${RESOURCES_DIR}/ThirdParty"
+  cp "${PROJECT_DIR}/Support/ThirdParty/Sparkle-LICENSE.txt" "${RESOURCES_DIR}/ThirdParty/Sparkle-LICENSE.txt"
 fi
 cp "${PROJECT_DIR}/Support/Info.plist" "${CONTENTS_DIR}/Info.plist"
 mkdir -p "${RESOURCES_DIR}/en.lproj"
