@@ -38,6 +38,28 @@ Install and relaunch the selected app in the background:
 Add the corresponding `BROCCOLI_CHANNEL=dev` or `BROCCOLI_CHANNEL=ai` command for
 those channels. Bundles are written to `build/<Application>.app`.
 
+To install the code from another long-lived branch without changing the checkout:
+
+    BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/install-branch.sh main
+    BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/install-branch.sh beta
+    BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/install-branch.sh dev
+    BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/install-branch.sh ai
+
+This exports source through `git archive`, applies only the current channel
+compatibility files/adapters, and invokes `install-local.sh` inside the snapshot.
+It does not merge, switch branches, commit, or push. Source snapshots and build
+outputs are retained at the printed temporary directory for inspection. Their
+`BroccoliSource.json` records the source revision and a hash of the adapted source.
+These locally adapted builds are not identical to an unmodified GitHub revision.
+Use `install-local.sh` directly to include current uncommitted development work.
+
+The older AI prototype retains its own clipboard implementation, scoped to its
+new AI identity; its encrypted history uses that identity's storage and Keychain
+service. Current public/Beta/Dev ad hoc builds keep history only for the session.
+No old AI connection credentials or clipboard history are migrated automatically.
+The installer stops only the selected app's installed and build-directory
+processes. Existing saved shortcuts stay unchanged.
+
 ## Independent data and permissions
 
 Each app uses its own preferences domain, Application Support directory, native

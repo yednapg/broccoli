@@ -149,10 +149,11 @@ Apple's guidance is the reference when the project does not already have a clear
 
 ### Dock artwork
 
-Alpha artwork uses yellow/gold in `Support/BroccoliAlpha.icon`, with white engraving
-in Light and gold engraving on black in Dark. It retains the same unbadged layout
-and Icon Composer transform as Beta. This asset is reserved for Alpha; Alpha
-packaging is not implemented yet, so it does not replace Beta's purple icon.
+Dev and AI use the yellow/gold artwork in `Support/BroccoliDev.icon`, with white
+engraving in Light and gold engraving on black in Dark. Both retain the same
+unbadged layout and Icon Composer transform as Beta. Their separate app names
+identify them while intentionally sharing the artwork. The channel selected at
+build time owns the icon; changing Git branches never changes a running app.
 
 The public app uses the original green artwork in `Support/Broccoli.icon`. The separate
 beta app uses `Support/BroccoliBeta.icon`: violet in Light, and a deep plum-to-dark-violet
