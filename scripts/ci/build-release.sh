@@ -16,7 +16,7 @@ cleanup() {
 }
 trap cleanup EXIT
 for required in APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_PROFILE_BASE64 \
-  APPLE_API_KEY_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER_ID CODE_SIGN_IDENTITY; do
+  APPLE_API_KEY_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER_ID CODE_SIGN_IDENTITY SPARKLE_PRIVATE_KEY; do
   [[ -n "${(P)required:-}" ]] || { print -u2 "Missing release secret: ${required}"; exit 1; }
 done
 
@@ -75,3 +75,16 @@ ditto -x -k "${RELEASE_ZIP}" "${RELEASE_PRIVATE_DIR}/extracted"
 xcrun stapler validate "${RELEASE_PRIVATE_DIR}/extracted/${BROCCOLI_APP_NAME}.app"
 spctl --assess --type execute "${RELEASE_PRIVATE_DIR}/extracted/${BROCCOLI_APP_NAME}.app"
 (cd release && shasum -a 256 "${RELEASE_TAG}.zip" > SHA256SUMS)
+SPARKLE_TOOLS_VERSION=2.10.1
+curl -fsSL "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_TOOLS_VERSION}/Sparkle-${SPARKLE_TOOLS_VERSION}.tar.xz" \
+  -o "${RELEASE_PRIVATE_DIR}/Sparkle.tar.xz"
+print '1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27  '"${RELEASE_PRIVATE_DIR}/Sparkle.tar.xz" | shasum -a 256 -c -
+mkdir "${RELEASE_PRIVATE_DIR}/sparkle"
+tar -xf "${RELEASE_PRIVATE_DIR}/Sparkle.tar.xz" -C "${RELEASE_PRIVATE_DIR}/sparkle"
+print -rn -- "${SPARKLE_PRIVATE_KEY}" > "${RELEASE_PRIVATE_DIR}/update-key"
+UPDATE_SIGNATURE="$("${RELEASE_PRIVATE_DIR}/sparkle/bin/sign_update" \
+  --ed-key-file "${RELEASE_PRIVATE_DIR}/update-key" -p "${RELEASE_ZIP}")"
+"${RELEASE_PRIVATE_DIR}/sparkle/bin/sign_update" --verify \
+  --ed-key-file "${RELEASE_PRIVATE_DIR}/update-key" "${RELEASE_ZIP}" "${UPDATE_SIGNATURE}"
+python3 scripts/ci/make-appcast.py release/metadata.json "${RELEASE_ZIP}" \
+  "${UPDATE_SIGNATURE}" release/candidate-appcast.xml
