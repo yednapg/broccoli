@@ -1,8 +1,7 @@
 import XCTest
 @testable import BroccoliApp
 
-/// A keychain prompt for the clipboard key must appear at most once per attempt, never once per
-/// settings change.
+/// Silent key requests remain bounded even when secure storage is temporarily unavailable.
 final class ClipboardKeyRequestGateTests: XCTestCase {
     func testAsksOnlyWhileHistoryIsOnAndNotRunning() {
         var gate = ClipboardKeyRequestGate()
@@ -14,7 +13,7 @@ final class ClipboardKeyRequestGateTests: XCTestCase {
     func testOneRequestAtATime() {
         var gate = ClipboardKeyRequestGate()
         XCTAssertTrue(gate.beginRequest(historyEnabled: true, historyRunning: false))
-        XCTAssertFalse(gate.beginRequest(historyEnabled: true, historyRunning: false), "A settings change while the prompt waits")
+        XCTAssertFalse(gate.beginRequest(historyEnabled: true, historyRunning: false), "A settings change while a request is active")
     }
 
     func testRefusedRequestIsNotRepeatedOnEverySettingsChange() {

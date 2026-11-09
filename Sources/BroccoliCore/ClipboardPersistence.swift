@@ -109,52 +109,72 @@ public actor ClipboardStore {
     }
 
     private let cipher: ClipboardCipher
-    private let databaseURL: URL
+    private let databaseURL: URL?
     nonisolated(unsafe) private var database: OpaquePointer?
     private static let transientDestructor = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     public init(databaseURL: URL, keyData: Data) throws {
+        try self.init(storageURL: databaseURL, keyData: keyData)
+    }
+
+    /// Session history uses the same encrypted records without creating database or temporary files.
+    public init(inMemoryWithKeyData keyData: Data) throws {
+        try self.init(storageURL: nil, keyData: keyData)
+    }
+
+    private init(storageURL: URL?, keyData: Data) throws {
         cipher = try ClipboardCipher(keyData: keyData)
-        self.databaseURL = databaseURL
-        try FileManager.default.createDirectory(
-            at: databaseURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try? FileManager.default.setAttributes(
-            [.posixPermissions: 0o700],
-            ofItemAtPath: databaseURL.deletingLastPathComponent().path
-        )
+        databaseURL = storageURL
+        if let storageURL {
+            try FileManager.default.createDirectory(
+                at: storageURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o700],
+                ofItemAtPath: storageURL.deletingLastPathComponent().path
+            )
+        }
         var handle: OpaquePointer?
         let status = sqlite3_open_v2(
-            databaseURL.path,
+            storageURL?.path ?? ":memory:",
             &handle,
             SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX,
             nil
         )
         guard status == SQLITE_OK, let handle else {
+            if let handle { sqlite3_close(handle) }
             throw ClipboardPersistenceError.database("Unable to open local storage.")
         }
         database = handle
-        try Self.execute(
-            handle,
-            sql: """
-            PRAGMA journal_mode=WAL;
-            PRAGMA synchronous=NORMAL;
-            CREATE TABLE IF NOT EXISTS clipboard_items (
-                id TEXT PRIMARY KEY,
-                created_at REAL NOT NULL,
-                expires_at REAL NOT NULL,
-                kind TEXT NOT NULL,
-                digest BLOB NOT NULL UNIQUE,
-                metadata BLOB NOT NULL,
-                payload BLOB NOT NULL,
-                byte_count INTEGER NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS clipboard_created_at
-            ON clipboard_items(created_at DESC);
-            """
-        )
-        Self.secureExistingStorage(at: databaseURL)
+        let storagePragmas = storageURL == nil
+            ? "PRAGMA journal_mode=MEMORY; PRAGMA temp_store=MEMORY;"
+            : "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;"
+        do {
+            try Self.execute(
+                handle,
+                sql: """
+                \(storagePragmas)
+                CREATE TABLE IF NOT EXISTS clipboard_items (
+                    id TEXT PRIMARY KEY,
+                    created_at REAL NOT NULL,
+                    expires_at REAL NOT NULL,
+                    kind TEXT NOT NULL,
+                    digest BLOB NOT NULL UNIQUE,
+                    metadata BLOB NOT NULL,
+                    payload BLOB NOT NULL,
+                    byte_count INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS clipboard_created_at
+                ON clipboard_items(created_at DESC);
+                """
+            )
+        } catch {
+            sqlite3_close(handle)
+            database = nil
+            throw error
+        }
+        if let storageURL { Self.secureExistingStorage(at: storageURL) }
     }
 
     deinit {
@@ -211,7 +231,7 @@ public actor ClipboardStore {
             }
             try prune(database: database, maximumItems: maximumItems, now: createdAt)
             try Self.execute(database, sql: "COMMIT;")
-            Self.secureExistingStorage(at: databaseURL)
+            if let databaseURL { Self.secureExistingStorage(at: databaseURL) }
         } catch {
             try? Self.execute(database, sql: "ROLLBACK;")
             throw error
@@ -230,7 +250,7 @@ public actor ClipboardStore {
     public func loadSummaries(maximumItems: Int, now: Date = Date()) throws -> [ClipboardItemSummary] {
         guard let database else { throw ClipboardPersistenceError.database("Storage is closed.") }
         try prune(database: database, maximumItems: maximumItems, now: now)
-        Self.secureExistingStorage(at: databaseURL)
+        if let databaseURL { Self.secureExistingStorage(at: databaseURL) }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(
             database,
@@ -294,13 +314,13 @@ public actor ClipboardStore {
         try Self.execute(database, sql: "DELETE FROM clipboard_items WHERE id = ?;") { statement in
             Self.bind(id, to: statement, index: 1)
         }
-        Self.secureExistingStorage(at: databaseURL)
+        if let databaseURL { Self.secureExistingStorage(at: databaseURL) }
     }
 
     public func clear() throws {
         guard let database else { return }
         try Self.execute(database, sql: "DELETE FROM clipboard_items;")
-        Self.secureExistingStorage(at: databaseURL)
+        if let databaseURL { Self.secureExistingStorage(at: databaseURL) }
     }
 
     private func prune(database: OpaquePointer, maximumItems: Int, now: Date) throws {

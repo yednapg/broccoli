@@ -329,6 +329,9 @@ struct ClipboardPreferences: Codable, Equatable, Sendable {
     var capturesURLs = true
     var capturesFiles = true
     var capturesImages = true
+    var capturesSensitiveContent = false
+    var capturesTemporaryContent = false
+    var capturesAutomaticallyGeneratedContent = false
     var ignoredBundleIdentifiers: Set<String> = Self.defaultIgnoredBundleIdentifiers
 
     static let defaultIgnoredBundleIdentifiers: Set<String> = [
@@ -339,6 +342,33 @@ struct ClipboardPreferences: Codable, Equatable, Sendable {
         "com.bitwarden.desktop",
         "com.lastpass.LastPass",
     ]
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, retentionDays, maximumItems, maximumItemBytes
+        case capturesText, capturesURLs, capturesFiles, capturesImages
+        case capturesSensitiveContent, capturesTemporaryContent, capturesAutomaticallyGeneratedContent
+        case ignoredBundleIdentifiers
+    }
+
+    init(from decoder: Decoder) throws {
+        self.init()
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
+        retentionDays = try values.decodeIfPresent(Int.self, forKey: .retentionDays) ?? retentionDays
+        maximumItems = try values.decodeIfPresent(Int.self, forKey: .maximumItems) ?? maximumItems
+        maximumItemBytes = try values.decodeIfPresent(Int.self, forKey: .maximumItemBytes) ?? maximumItemBytes
+        capturesText = try values.decodeIfPresent(Bool.self, forKey: .capturesText) ?? capturesText
+        capturesURLs = try values.decodeIfPresent(Bool.self, forKey: .capturesURLs) ?? capturesURLs
+        capturesFiles = try values.decodeIfPresent(Bool.self, forKey: .capturesFiles) ?? capturesFiles
+        capturesImages = try values.decodeIfPresent(Bool.self, forKey: .capturesImages) ?? capturesImages
+        capturesSensitiveContent = try values.decodeIfPresent(Bool.self, forKey: .capturesSensitiveContent) ?? capturesSensitiveContent
+        capturesTemporaryContent = try values.decodeIfPresent(Bool.self, forKey: .capturesTemporaryContent) ?? capturesTemporaryContent
+        capturesAutomaticallyGeneratedContent = try values.decodeIfPresent(Bool.self, forKey: .capturesAutomaticallyGeneratedContent) ?? capturesAutomaticallyGeneratedContent
+        ignoredBundleIdentifiers = try values.decodeIfPresent(Set<String>.self, forKey: .ignoredBundleIdentifiers) ?? ignoredBundleIdentifiers
+        sanitize()
+    }
 
     mutating func sanitize() {
         retentionDays = [1, 7, 30].contains(retentionDays) ? retentionDays : 7

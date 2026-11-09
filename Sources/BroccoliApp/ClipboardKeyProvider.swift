@@ -1,9 +1,9 @@
 import Foundation
+import LocalAuthentication
 import Security
 
-/// Decides when Broccoli asks the keychain for the clipboard key. Automatic requests never
-/// present authentication UI. A refused or failed request is not repeated on every settings
-/// change; a deliberate user retry can ask again, with only one request active at a time.
+/// Serializes silent clipboard-key requests and bounds retries after a failure. A deliberate
+/// retry bypasses an earlier failure but never permits authentication UI.
 struct ClipboardKeyRequestGate {
     private(set) var isRequesting = false
     private(set) var hasFailed = false
@@ -30,15 +30,22 @@ struct ClipboardKeyRequestGate {
 }
 
 enum ClipboardKeyLoadResult: Sendable, Equatable {
-    case available(Data)
-    case requiresAuthorization
+    case available(Data, isNew: Bool)
+    case sessionOnly(Data)
+    case temporarilyUnavailable
     case unavailable(OSStatus)
 }
 
 enum ClipboardKeyProvider {
-    private static let service = "\(AppIdentity.bundleIdentifier).clipboard"
-    private static let account = "history-encryption-key-v1"
-    private static let operationLock = NSLock()
+    // The legacy item is deliberately never read, changed, or deleted. Its access controls
+    // can require a password, and the new storage generation does not need its key.
+    private static let account = "history-encryption-key-v2"
+
+    enum StorageCapability: Sendable, Equatable {
+        case persistent
+        case sessionOnly
+        case unavailable(OSStatus)
+    }
 
     /// A bounded seam for testing failure handling without reading or modifying real keys.
     struct Operations {
@@ -46,55 +53,43 @@ enum ClipboardKeyProvider {
             SecItemCopyMatching($0, &$1)
         }
         var add: (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) }
-        var getInteractionAllowed: (inout Bool) -> OSStatus = {
-            var allowed: DarwinBoolean = false
-            let status = SecKeychainGetUserInteractionAllowed(&allowed)
-            $0 = allowed.boolValue
-            return status
+        var storageCapability: () -> StorageCapability = {
+            ClipboardKeyProvider.currentStorageCapability()
         }
-        var setInteractionAllowed: (Bool) -> OSStatus = {
-            SecKeychainSetUserInteractionAllowed($0)
+        var randomBytes: (inout [UInt8]) -> OSStatus = { bytes in
+            SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         }
     }
 
-    /// The caller may allow authentication UI only in response to an explicit user action.
-    /// Existing keys are never replaced, even when access is refused or their data is invalid.
+    /// Every request is noninteractive. Builds without a provisioned app identity use a
+    /// session key without touching Keychain. An entitled build never falls back on an error.
     static func loadOrCreate(
-        allowUserInteraction: Bool = false,
-        operations: Operations = Operations()
+        operations: Operations = Operations(),
+        bundleIdentifier: String = AppIdentity.bundleIdentifier
     ) -> ClipboardKeyLoadResult {
-        // The existing key lives in the file-based login keychain, whose legacy operations
-        // can ignore SecItem's UI query flag. This is the app's sole Keychain access path;
-        // serialize it while temporarily changing the process-local interaction setting.
-        operationLock.lock()
-        defer { operationLock.unlock() }
-        var previousInteractionAllowed = false
-        let getStatus = operations.getInteractionAllowed(&previousInteractionAllowed)
-        guard getStatus == errSecSuccess else { return failure(getStatus) }
-        var restoreStatus = errSecSuccess
-        let result: ClipboardKeyLoadResult = {
-            defer { restoreStatus = operations.setInteractionAllowed(previousInteractionAllowed) }
-            let setStatus = operations.setInteractionAllowed(allowUserInteraction)
-            guard setStatus == errSecSuccess else { return failure(setStatus) }
-            return requestKey(allowUserInteraction: allowUserInteraction, operations: operations)
-        }()
-        guard restoreStatus == errSecSuccess else { return failure(restoreStatus) }
-        return result
-    }
-
-    private static func requestKey(
-        allowUserInteraction: Bool,
-        operations: Operations
-    ) -> ClipboardKeyLoadResult {
-        let authenticationUI = allowUserInteraction
-            ? kSecUseAuthenticationUIAllow : kSecUseAuthenticationUIFail
+        let service = "\(bundleIdentifier).clipboard.v2"
+        switch operations.storageCapability() {
+        case .persistent:
+            break
+        case .sessionOnly:
+            switch randomKey(operations: operations) {
+            case .success(let data): return .sessionOnly(data)
+            case .failure(let status): return .unavailable(status)
+            }
+        case .unavailable(let status):
+            return .unavailable(status)
+        }
+        let context = LAContext()
+        context.interactionNotAllowed = true
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
             kSecAttrAccount: account,
             kSecReturnData: true,
             kSecMatchLimit: kSecMatchLimitOne,
-            kSecUseAuthenticationUI: authenticationUI,
+            kSecUseDataProtectionKeychain: true,
+            kSecAttrSynchronizable: false,
+            kSecUseAuthenticationContext: context,
         ]
         var result: CFTypeRef?
         let status = operations.copyMatching(query as CFDictionary, &result)
@@ -103,20 +98,23 @@ enum ClipboardKeyProvider {
         }
         guard status == errSecItemNotFound else { return failure(status) }
 
-        var bytes = [UInt8](repeating: 0, count: 32)
-        let randomStatus = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        guard randomStatus == errSecSuccess else { return failure(randomStatus) }
-        let data = Data(bytes)
+        let data: Data
+        switch randomKey(operations: operations) {
+        case .success(let key): data = key
+        case .failure(let status): return .unavailable(status)
+        }
         let add: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
             kSecAttrAccount: account,
             kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecUseAuthenticationUI: authenticationUI,
+            kSecUseDataProtectionKeychain: true,
+            kSecAttrSynchronizable: false,
+            kSecUseAuthenticationContext: context,
             kSecValueData: data,
         ]
         let addStatus = operations.add(add as CFDictionary)
-        if addStatus == errSecSuccess { return .available(data) }
+        if addStatus == errSecSuccess { return .available(data, isNew: true) }
         if addStatus == errSecDuplicateItem {
             // Another request may have created the item since the initial lookup. Read that
             // exact key rather than replacing it or returning the unused random bytes.
@@ -129,13 +127,59 @@ enum ClipboardKeyProvider {
 
     private static func validatedKey(_ result: CFTypeRef?) -> ClipboardKeyLoadResult {
         guard let data = result as? Data, data.count == 32 else { return .unavailable(errSecDecode) }
-        return .available(data)
+        return .available(data, isNew: false)
+    }
+
+    private enum RandomKeyResult {
+        case success(Data)
+        case failure(OSStatus)
+    }
+
+    private static func randomKey(operations: Operations) -> RandomKeyResult {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let status = operations.randomBytes(&bytes)
+        guard status == errSecSuccess else { return .failure(status) }
+        guard bytes.count == 32 else { return .failure(errSecDecode) }
+        return .success(Data(bytes))
+    }
+
+    private static func currentStorageCapability() -> StorageCapability {
+        var code: SecCode?
+        let selfStatus = SecCodeCopySelf([], &code)
+        guard selfStatus == errSecSuccess else { return .unavailable(selfStatus) }
+        guard let code else { return .unavailable(errSecInternalComponent) }
+        var staticCode: SecStaticCode?
+        let staticStatus = SecCodeCopyStaticCode(code, [], &staticCode)
+        guard staticStatus == errSecSuccess else { return .unavailable(staticStatus) }
+        guard let staticCode else { return .unavailable(errSecInternalComponent) }
+        var information: CFDictionary?
+        let informationStatus = SecCodeCopySigningInformation(
+            staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &information
+        )
+        guard informationStatus == errSecSuccess else { return .unavailable(informationStatus) }
+        guard let information else { return .unavailable(errSecInternalComponent) }
+        return hasPersistentStorageEntitlements(signingInformation: information as NSDictionary)
+            ? .persistent : .sessionOnly
+    }
+
+    /// This selects the backend; Keychain still enforces the entitlements and provisioning
+    /// profile on every operation. Mere possession of these strings cannot grant access.
+    static func hasPersistentStorageEntitlements(signingInformation: NSDictionary) -> Bool {
+        guard let team = signingInformation[kSecCodeInfoTeamIdentifier] as? String,
+              !team.isEmpty,
+              let entitlements = signingInformation[kSecCodeInfoEntitlementsDict] as? [String: Any],
+              let applicationIdentifier = entitlements["com.apple.application-identifier"] as? String,
+              !applicationIdentifier.isEmpty else { return false }
+        // The application identifier itself establishes a private default access group;
+        // an additional keychain-access-groups entitlement is optional.
+        return true
     }
 
     private static func failure(_ status: OSStatus) -> ClipboardKeyLoadResult {
         switch status {
-        case errSecInteractionNotAllowed, errSecInteractionRequired, errSecAuthFailed, errSecUserCanceled:
-            .requiresAuthorization
+        case errSecInteractionNotAllowed, errSecInteractionRequired, errSecAuthFailed,
+             errSecUserCanceled, errSecNotAvailable:
+            .temporarilyUnavailable
         default:
             .unavailable(status)
         }

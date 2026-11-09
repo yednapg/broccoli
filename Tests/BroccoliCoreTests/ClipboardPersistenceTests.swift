@@ -78,6 +78,93 @@ struct ClipboardPersistenceTests {
         #expect(try await store.loadSummaries(maximumItems: 100).isEmpty)
     }
 
+    @Test func inMemoryHistoryRoundTripsDeduplicatesAndClears() async throws {
+        let store = try ClipboardStore(inMemoryWithKeyData: Data(repeating: 61, count: 32))
+        let payload = ClipboardPayload(items: [
+            .init(representations: [
+                .init(type: "public.text", data: Data("session clipboard text".utf8)),
+            ]),
+        ])
+        let now = Date()
+        for offset in 0..<2 {
+            _ = try await store.save(
+                payload: payload,
+                kind: .text,
+                preview: "session clipboard text",
+                sourceBundleIdentifier: "example.session",
+                createdAt: now.addingTimeInterval(Double(offset)),
+                retentionDays: 7,
+                maximumItems: 100
+            )
+        }
+
+        let summaries = try await store.loadSummaries(maximumItems: 100, now: now)
+        #expect(summaries.count == 1)
+        let summary = try #require(summaries.first)
+        #expect(summary.preview == "session clipboard text")
+        #expect(summary.sourceBundleIdentifier == "example.session")
+        #expect(try await store.payload(id: summary.id) == payload)
+
+        try await store.clear()
+        #expect(try await store.loadSummaries(maximumItems: 100, now: now).isEmpty)
+        #expect(try await store.payload(id: summary.id) == nil)
+    }
+
+    @Test func inMemoryHistoryEnforcesCountAndRetentionLimits() async throws {
+        let store = try ClipboardStore(inMemoryWithKeyData: Data(repeating: 62, count: 32))
+        let now = Date()
+        for index in 0..<3 {
+            let text = "session-\(index)"
+            _ = try await store.save(
+                payload: .init(items: [
+                    .init(representations: [.init(type: "public.text", data: Data(text.utf8))]),
+                ]),
+                kind: .text,
+                preview: text,
+                sourceBundleIdentifier: nil,
+                createdAt: now.addingTimeInterval(Double(index)),
+                retentionDays: 1,
+                maximumItems: 2
+            )
+        }
+
+        let summaries = try await store.loadSummaries(maximumItems: 2, now: now)
+        #expect(summaries.map(\.preview) == ["session-2", "session-1"])
+        #expect(try await store.loadSummaries(
+            maximumItems: 2,
+            now: now.addingTimeInterval(2 * 86_400)
+        ).isEmpty)
+    }
+
+    @Test func inMemoryHistoryIsPrivateToEachStoreEvenWithTheSameKey() async throws {
+        let key = Data(repeating: 63, count: 32)
+        var original: ClipboardStore? = try ClipboardStore(inMemoryWithKeyData: key)
+        let summary = try await original?.save(
+            payload: .init(items: [
+                .init(representations: [.init(type: "public.text", data: Data("private session".utf8))]),
+            ]),
+            kind: .text,
+            preview: "private session",
+            sourceBundleIdentifier: nil,
+            retentionDays: 7,
+            maximumItems: 100
+        )
+        let replacement = try ClipboardStore(inMemoryWithKeyData: key)
+        let originalID = try #require(summary?.id)
+        #expect(try await replacement.loadSummaries(maximumItems: 100).isEmpty)
+        #expect(try await replacement.payload(id: originalID) == nil)
+
+        original = nil
+        let nextSession = try ClipboardStore(inMemoryWithKeyData: key)
+        #expect(try await nextSession.loadSummaries(maximumItems: 100).isEmpty)
+    }
+
+    @Test func inMemoryHistoryRejectsInvalidEncryptionKeys() throws {
+        #expect(throws: ClipboardPersistenceError.self) {
+            try ClipboardStore(inMemoryWithKeyData: Data(repeating: 1, count: 16))
+        }
+    }
+
     @Test func maximumItemLimitAndOwnerOnlyPermissions() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("BroccoliClipboardLimit-\(UUID().uuidString)", isDirectory: true)

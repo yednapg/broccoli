@@ -458,3 +458,55 @@ struct ShortcutRecorderRepresentable: NSViewRepresentable {
         }
     }
 }
+
+/// The stored enablement switch and access to the encryption key are different facts.
+enum ClipboardSettingsStatus: Equatable {
+    case off, starting, ready, sessionOnly, paused, unavailable
+
+    static func resolve(enabled: Bool, access: ClipboardHistoryAccess.State) -> Self {
+        guard enabled else { return .off }
+        switch access {
+        case .idle, .starting: return .starting
+        case .ready: return .ready
+        case .sessionOnly: return .sessionOnly
+        case .temporarilyUnavailable: return .paused
+        case .unavailable: return .unavailable
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .starting: "Starting"
+        case .ready: "Ready"
+        case .sessionOnly: "This Session"
+        case .paused: "Paused"
+        case .unavailable: "Unavailable"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .ready, .sessionOnly: .green
+        case .paused, .unavailable: .orange
+        case .off, .starting: .secondary
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .off, .ready: "Keep copied items in your clipboard history"
+        case .starting: "Starting Clipboard History…"
+        case .sessionOnly: "History is kept in memory until Broccoli quits"
+        case .paused: "History is paused while secure storage is unavailable. Broccoli will retry after wake or when Settings opens."
+        case .unavailable: "History is unavailable. Try again later."
+        }
+    }
+
+    var recoveryActionTitle: String? {
+        switch self {
+        case .paused, .unavailable: "Try Again"
+        case .off, .starting, .ready, .sessionOnly: nil
+        }
+    }
+}
