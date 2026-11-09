@@ -98,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         applyPresentationMode()
         preferences = AppPreferences()
         updateApplicationIcon()
+        AppUpdater.shared.start()
         rememberExternalApplication(NSWorkspace.shared.frontmostApplication)
 
         let resolvedSupportDirectory: URL
