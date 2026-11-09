@@ -57,7 +57,7 @@ struct SettingsDetailView: View {
                 onClearClipboard: context.onClearClipboard,
                 onNavigate: onNavigate,
                 clipboardAccess: context.clipboardAccess,
-                onUnlockClipboard: context.onUnlockClipboard
+                onRetryClipboard: context.onRetryClipboard
             )
         case .windows:
             WindowManagementSettingsPane(

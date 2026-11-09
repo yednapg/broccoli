@@ -8,7 +8,7 @@ struct ClipboardSettingsPane: View {
     let onClearClipboard: () -> Void
     let onNavigate: (SettingsDestination) -> Void
     @ObservedObject var clipboardAccess: ClipboardHistoryAccess
-    let onUnlockClipboard: () -> Void
+    let onRetryClipboard: () -> Void
 
     @State private var confirmClearClipboard = false
     @State private var ignoredAppsDraft: [IgnoredApplicationDraft] = []
@@ -27,7 +27,7 @@ struct ClipboardSettingsPane: View {
             Button("Cancel", role: .cancel) {}
             Button("Clear Clipboard History", role: .destructive, action: onClearClipboard)
         } message: {
-            Text("This permanently removes all encrypted clipboard items stored by Broccoli.")
+            Text("This permanently removes the items in your current clipboard history.")
         }
         .onAppear {
             if destination == .ignoredApplications {
@@ -36,25 +36,29 @@ struct ClipboardSettingsPane: View {
         }
     }
 
+    private var historyStatus: ClipboardSettingsStatus {
+        .resolve(enabled: preferences.clipboard.enabled, access: clipboardAccess.state)
+    }
+
     private var clipboard: some View {
         Group {
-            if !preferences.clipboard.enabled {
-                SettingsInfoBanner(
-                    symbol: "lock.fill",
-                    message: "Clipboard History is off. Nothing is captured until you enable it."
-                )
-            }
-
             NativeSettingsCard("History") {
-                NativeSettingsRow(symbol: "clipboard", title: "Clipboard History", subtitle: "Store encrypted clipboard items on this Mac") {
-                    Toggle("", isOn: Binding(get: { preferences.clipboard.enabled }, set: { enabled in
-                        var value = preferences.clipboard
-                        value.enabled = enabled
-                        preferences.clipboard = value
-                        if enabled { onUnlockClipboard() }
-                    }))
-                    .labelsHidden()
-                    .settingsToggleAccessibility("Enable Clipboard History", isOn: preferences.clipboard.enabled)
+                NativeSettingsRow(symbol: "clipboard", title: "Clipboard History", subtitle: historyStatus.subtitle) {
+                    HStack(spacing: 12) {
+                        if let title = historyStatus.recoveryActionTitle {
+                            Button(title, action: onRetryClipboard)
+                                .nativeSettingsGlassButtonStyle()
+                                .accessibilityLabel("Retry Clipboard History")
+                        }
+                        Toggle("", isOn: Binding(get: { preferences.clipboard.enabled }, set: { enabled in
+                            var value = preferences.clipboard
+                            value.enabled = enabled
+                            preferences.clipboard = value
+                            if enabled { onRetryClipboard() }
+                        }))
+                        .labelsHidden()
+                        .settingsToggleAccessibility("Enable Clipboard History", isOn: preferences.clipboard.enabled)
+                    }
                 }
                 NativeSettingsRow(title: "Retention") {
                     Picker("Retention", selection: clipboardBinding(\.retentionDays)) {
@@ -70,26 +74,6 @@ struct ClipboardSettingsPane: View {
                     .labelsHidden().frame(width: 100)
                 }
                 .disabled(!preferences.clipboard.enabled)
-                NativeSettingsRow(title: "Per-Item Limit", subtitle: "Maximum stored size for one clipboard item") {
-                    SettingsStatusAccessory(title: "10 MB")
-                }
-                .disabled(!preferences.clipboard.enabled)
-            }
-
-            if preferences.clipboard.enabled,
-               clipboardAccess.state == .requiresAuthorization || clipboardAccess.state == .unavailable || clipboardAccess.state == .unlocking {
-                NativeSettingsCard {
-                    NativeSettingsRow(
-                        symbol: "lock.fill",
-                        title: clipboardAccess.state == .unavailable ? "Clipboard History Is Unavailable" : "Unlock Clipboard History",
-                        subtitle: clipboardAccess.state == .unavailable
-                            ? "History is preserved. Try accessing its encryption key again."
-                            : "Allow Broccoli to access the encryption key for your saved history."
-                    ) {
-                        Button(clipboardAccess.state == .unlocking ? "Unlocking…" : "Unlock…", action: onUnlockClipboard)
-                            .disabled(clipboardAccess.state == .unlocking)
-                    }
-                }
             }
 
             NativeSettingsCard("Content Types") {
@@ -118,7 +102,7 @@ struct ClipboardSettingsPane: View {
 
             NativeSettingsCard("Privacy") {
                 Button { onNavigate(.ignoredApplications) } label: {
-                    NativeSettingsRow(symbol: "app.badge", title: "Ignored Applications", subtitle: "Password managers and apps you choose") {
+                    NativeSettingsRow(symbol: "app.badge", title: "Ignored Applications", subtitle: "Choose apps whose copied content is skipped") {
                         HStack(spacing: 6) {
                             Text(ignoredApplicationsCountText)
                             Image(systemName: "chevron.right")
@@ -126,26 +110,34 @@ struct ClipboardSettingsPane: View {
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }.buttonStyle(.plain)
-                NativeSettingsRow(symbol: "eye.slash", title: "Concealed Content", subtitle: "Transient and sensitive pasteboard data") {
-                    SettingsStatusAccessory(title: "Always Ignored", color: .green, showsIndicator: true)
+                NativeSettingsRow(title: "Sensitive Content", subtitle: "These options capture content apps mark as sensitive, temporary, or automatically generated") {
+                    Toggle("", isOn: clipboardBinding(\.capturesSensitiveContent))
+                        .labelsHidden()
+                        .settingsToggleAccessibility("Capture Sensitive Content", isOn: preferences.clipboard.capturesSensitiveContent)
                 }
-                Button(role: .destructive) { confirmClearClipboard = true } label: {
-                    NativeSettingsRow(
-                        symbol: "trash",
-                        title: "Clear Clipboard History…",
-                        subtitle: "Permanently remove encrypted clipboard items"
-                    ) {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
+                .disabled(!preferences.clipboard.enabled)
+                NativeSettingsRow(title: "Temporary Content") {
+                    Toggle("", isOn: clipboardBinding(\.capturesTemporaryContent))
+                        .labelsHidden()
+                        .settingsToggleAccessibility("Capture Temporary Content", isOn: preferences.clipboard.capturesTemporaryContent)
                 }
-                .buttonStyle(.plain)
+                .disabled(!preferences.clipboard.enabled)
+                NativeSettingsRow(title: "Automatically Generated Content") {
+                    Toggle("", isOn: clipboardBinding(\.capturesAutomaticallyGeneratedContent))
+                        .labelsHidden()
+                        .settingsToggleAccessibility("Capture Automatically Generated Content", isOn: preferences.clipboard.capturesAutomaticallyGeneratedContent)
+                }
+                .disabled(!preferences.clipboard.enabled)
+                NativeSettingsRow(
+                    symbol: "trash",
+                    title: "Clear Clipboard History",
+                    subtitle: "Permanently remove all items from history"
+                ) {
+                    Button("Clear…", role: .destructive) { confirmClearClipboard = true }
+                        .buttonStyle(.bordered)
+                        .accessibilityLabel("Clear Clipboard History")
+                }
             }
-            SettingsFootnote(
-                symbol: "key.fill",
-                text: "Items are encrypted with a key stored in Keychain and never leave your Mac."
-            )
         }
     }
 
@@ -153,13 +145,13 @@ struct ClipboardSettingsPane: View {
         let count = preferences.clipboard.ignoredBundleIdentifiers
             .subtracting(ClipboardPreferences.defaultIgnoredBundleIdentifiers)
             .count
-        return count == 1 ? "1 App" : "\(count) Apps"
+        return count == 1 ? "1 additional app" : "\(count) additional apps"
     }
 
     private var ignoredApplicationsDestination: some View {
         Group {
             SettingsDestinationIntro(
-                "Clipboard History skips content copied from applications in this list."
+                "Clipboard History skips content copied from applications in this list. Known password managers are always ignored."
             )
             NativeSettingsCard("Applications") {
                 if ignoredAppsDraft.isEmpty {
@@ -200,19 +192,7 @@ struct ClipboardSettingsPane: View {
                 .accessibilityLabel("Add Ignored Application")
                 .accessibilityHint("Opens a file chooser restricted to Mac applications.")
             }
-            NativeSettingsCard("Built-In Protection") {
-                NativeSettingsRow(
-                    symbol: "lock.shield",
-                    title: "Known Password Managers",
-                    subtitle: "Built-in password-manager identifiers and concealed content are always ignored"
-                ) {
-                    SettingsStatusAccessory(title: "Always On", color: .green, showsIndicator: true)
-                }
-            }
-            SettingsFootnote(
-                symbol: "lock.fill",
-                text: "Clipboard content from ignored applications is never captured."
-            )
+
         }
     }
 

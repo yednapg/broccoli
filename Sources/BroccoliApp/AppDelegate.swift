@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var distributedObservers: [NSObjectProtocol] = []
     private var diagnosticsStore: DiagnosticsStore!
     private var clipboardMonitor: ClipboardMonitor?
+    private var clipboardStorageMode: ClipboardHistoryStorage.Mode?
     private var clipboardKeyGate = ClipboardKeyRequestGate()
     private let clipboardAccess = ClipboardHistoryAccess()
     private var currencyRateService: CurrencyRateService?
@@ -105,9 +106,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             try? FileManager.default.createDirectory(at: resolvedSupportDirectory, withIntermediateDirectories: true)
         }
         supportDirectory = resolvedSupportDirectory
-        ClipboardStore.secureExistingStorage(
-            at: resolvedSupportDirectory.appendingPathComponent("clipboard.sqlite3")
-        )
 
         let catalogStore = CatalogStore(fileURL: resolvedSupportDirectory.appendingPathComponent("catalog.plist"))
         let usageStore = UsageStore(fileURL: resolvedSupportDirectory.appendingPathComponent("usage.plist"))
@@ -195,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 self?.settingsWindowDidAttach(window)
             },
             clipboardAccess: clipboardAccess,
-            onUnlockClipboard: { [weak self] in self?.configureClipboardIfNeeded(userInitiated: true) }
+            onRetryClipboard: { [weak self] in self?.configureClipboardIfNeeded(retry: true) }
         )
 
         coordinator.onOpenPreferences = { [weak self] section in self?.showPreferences(section: section) }
@@ -384,65 +382,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         applyWindowManagementPreferences(preferences.windowManagement)
     }
 
-    /// The key is read off the main thread: the keychain can wait on a permission prompt, and
-    /// the launcher and every shortcut must keep working meanwhile.
-    private func configureClipboardIfNeeded(userInitiated: Bool = false) {
+    /// Keychain I/O stays off the main actor, and every attempt prohibits authentication UI.
+    private func configureClipboardIfNeeded(retry: Bool = false) {
         if !preferences.clipboard.enabled { clipboardAccess.update(.idle) }
         guard clipboardKeyGate.beginRequest(
             historyEnabled: preferences.clipboard.enabled,
             historyRunning: clipboardMonitor != nil,
-            userInitiated: userInitiated
+            userInitiated: retry
         ) else {
             clipboardMonitor?.update(preferences: preferences.clipboard)
-            if preferences.clipboard.enabled, clipboardMonitor != nil { clipboardAccess.update(.ready) }
+            if preferences.clipboard.enabled, clipboardMonitor != nil {
+                clipboardAccess.update(clipboardStorageMode == .sessionOnly ? .sessionOnly : .ready)
+            }
             return
         }
-        clipboardAccess.update(.unlocking)
+        clipboardAccess.update(.starting)
         Task { @MainActor [weak self] in
             let result = await Task.detached(priority: .utility) {
-                ClipboardKeyProvider.loadOrCreate(allowUserInteraction: userInitiated)
+                ClipboardKeyProvider.loadOrCreate()
             }.value
             guard let self else { return }
-            let succeeded: Bool = if case .available = result { true } else { false }
-            self.clipboardKeyGate.finish(succeeded: succeeded)
             guard self.preferences.clipboard.enabled else {
+                self.clipboardKeyGate.finish(succeeded: true)
                 self.clipboardAccess.update(.idle)
                 return
             }
+            let started: Bool
             switch result {
-            case .available(let keyData):
-                guard self.clipboardMonitor == nil else { return }
-                self.startClipboardHistory(keyData: keyData)
-                self.clipboardAccess.update(self.clipboardMonitor == nil ? .unavailable : .ready)
-            case .requiresAuthorization:
-                self.clipboardAccess.update(.requiresAuthorization)
+            case .available(let keyData, _):
+                started = self.startClipboardHistory(keyData: keyData, mode: .persistent)
+                self.clipboardAccess.update(started ? .ready : .unavailable)
+            case .sessionOnly(let keyData):
+                started = self.startClipboardHistory(keyData: keyData, mode: .sessionOnly)
+                self.clipboardAccess.update(started ? .sessionOnly : .unavailable)
+            case .temporarilyUnavailable:
+                started = false
+                self.clipboardAccess.update(.temporarilyUnavailable)
             case .unavailable:
+                started = false
                 self.clipboardAccess.update(.unavailable)
             }
+            self.clipboardKeyGate.finish(succeeded: started)
         }
     }
 
-    private func startClipboardHistory(keyData: Data) {
-        let databaseURL = supportDirectory.appendingPathComponent("clipboard.sqlite3")
+    private func retryClipboardIfWaiting() {
+        guard clipboardAccess.state == .temporarilyUnavailable else { return }
+        configureClipboardIfNeeded(retry: true)
+    }
+
+    private func startClipboardHistory(keyData: Data, mode: ClipboardHistoryStorage.Mode) -> Bool {
+        guard clipboardMonitor == nil else { return true }
         let clipboardStore: ClipboardStore
         do {
-            clipboardStore = try ClipboardStore(databaseURL: databaseURL, keyData: keyData)
+            clipboardStore = try ClipboardHistoryStorage.open(
+                keyData: keyData, mode: mode, supportDirectory: supportDirectory
+            )
         } catch {
-            // SQLite could not even open or validate its schema. Clipboard history is optional
-            // and encrypted, so discard only these exact unusable files and recreate a clean
-            // owner-only store. No payload or path is written to diagnostics.
-            ClipboardStore.discardStorage(at: databaseURL)
-            guard let recovered = try? ClipboardStore(databaseURL: databaseURL, keyData: keyData)
-            else { return }
-            clipboardStore = recovered
+            // Failure never requests Keychain authentication or deletes existing history.
+            return false
         }
         let monitor = ClipboardMonitor(store: clipboardStore, preferences: preferences.clipboard)
+        clipboardStorageMode = mode
         clipboardMonitor = monitor
         coordinator.setClipboardMonitor(monitor)
+        return true
     }
 
     private func observeRunningApplications() {
         let center = NSWorkspace.shared.notificationCenter
+        workspaceObservers.append(center.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.retryClipboardIfWaiting()
+            }
+        })
+        workspaceObservers.append(center.addObserver(
+            forName: NSWorkspace.sessionDidBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.retryClipboardIfWaiting() }
+        })
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             workspaceObservers.append(center.addObserver(
                 forName: name,
@@ -543,6 +567,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.applyWindowManagementPreferences(self.preferences.windowManagement)
+                self.retryClipboardIfWaiting()
             }
         })
     }

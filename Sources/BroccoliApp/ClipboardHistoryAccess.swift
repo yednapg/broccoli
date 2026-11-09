@@ -4,7 +4,7 @@ import Combine
 @MainActor
 final class ClipboardHistoryAccess: ObservableObject {
     enum State: Equatable {
-        case idle, unlocking, ready, requiresAuthorization, unavailable
+        case idle, starting, ready, sessionOnly, temporarilyUnavailable, unavailable
     }
     @Published private(set) var state: State = .idle
 
