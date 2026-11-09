@@ -58,9 +58,10 @@ final class LauncherEmptyCategoryTests: XCTestCase {
 
         field.stringValue = String(repeating: "a", count: 80)
         field.layoutSubtreeIfNeeded()
-        if let clipped = field.inlineSuggestionFrame {
-            XCTAssertLessThanOrEqual(clipped.maxX, field.searchTextBounds.maxX)
-        }
+        let reserved = try XCTUnwrap(field.inlineSuggestionFrame)
+        XCTAssertGreaterThanOrEqual(reserved.width, textWidth, "Keep the complete status beside a scrolling query")
+        XCTAssertGreaterThanOrEqual(reserved.minX, field.searchTextBounds.maxX)
+        XCTAssertLessThanOrEqual(reserved.maxX, field.cancelButtonBounds.minX)
         XCTAssertNil(field.window, "The measurement must leave the desktop and keyboard untouched")
     }
 

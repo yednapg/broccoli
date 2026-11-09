@@ -22,7 +22,8 @@ final class LauncherMinimalMaterialSurfaceView: NSView {
         frame frameRect: NSRect = .zero,
         isDark: Bool,
         increasedContrast: Bool = false,
-        fill: NSColor? = nil
+        fill: NSColor? = nil,
+        samplesWindowContent: Bool = false
     ) {
         super.init(frame: frameRect)
 
@@ -45,7 +46,9 @@ final class LauncherMinimalMaterialSurfaceView: NSView {
         materialView.frame = materialClip.bounds
         materialView.autoresizingMask = [.width, .height]
         materialView.material = .underWindowBackground
-        materialView.blendingMode = .behindWindow
+        // Settings supplies a wallpaper inside its own window; the live panel samples
+        // the desktop behind its window. Keep the same material in both contexts.
+        materialView.blendingMode = samplesWindowContent ? .withinWindow : .behindWindow
         materialView.state = .active
         materialClip.addSubview(materialView)
 

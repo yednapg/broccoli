@@ -138,8 +138,8 @@ enum LauncherMainSearchResultComposer {
         return Array(resolved.prefix(max(0, limit)))
     }
 
-    /// A solved calculation stays on the search line. A second row would open the result
-    /// list just to repeat the same answer.
+    /// The panel places this canonical answer inline when it fits, or in a selectable
+    /// result row when the query and answer need more room.
     private static func calculatorRows(_ calculation: CalculatorResult) -> [RankedResult] {
         [RankedResult(
             entry: SearchEntry(
@@ -282,6 +282,9 @@ final class LauncherCoordinator {
         subsystem: "dev.gauravpandey.broccoli",
         category: "Performance"
     )
+    var onSearchSnapshotChanged: ((SearchSnapshot) -> Void)? {
+        didSet { onSearchSnapshotChanged?(snapshot) }
+    }
     private var snapshot = SearchSnapshot.empty
     private var snapshotIsDarkMode = false
     private var applications: [CachedApplication] = []
@@ -347,7 +350,9 @@ final class LauncherCoordinator {
         panel.onQueryChanged = { [weak self] query in self?.search(query) }
         panel.onExecute = { [weak self] result in self?.execute(result) }
         panel.onDidHide = { [weak self] in
-            guard let self, !self.defersSuppressedWindowRestoration else { return }
+            guard let self else { return }
+            self.cancelConfirmation()
+            guard !self.defersSuppressedWindowRestoration else { return }
             let returnsToExternalApp = self.previousApplication.map {
                 $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
             } ?? false
@@ -571,6 +576,7 @@ final class LauncherCoordinator {
             await MainActor.run { [weak self] in
                 guard let self, generation == self.snapshotBuildGeneration else { return }
                 self.snapshot = nextSnapshot
+                self.onSearchSnapshotChanged?(nextSnapshot)
                 if prewarmIcons { self.panel.prepareIcons(for: appEntries) }
                 if self.panel.isVisible { self.search(self.panel.query) }
             }
@@ -978,9 +984,11 @@ final class LauncherCoordinator {
     }
 
     private func scheduleConfirmationExpiry(id: String) {
+        let expiresAt = confirmation.expiresAt
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
-            guard let self, self.confirmation.id == id else { return }
+            guard let self, self.confirmation.id == id,
+                  self.confirmation.expiresAt == expiresAt else { return }
             self.cancelConfirmation()
         }
     }

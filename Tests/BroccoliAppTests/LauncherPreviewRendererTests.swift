@@ -18,7 +18,9 @@ final class LauncherPreviewRendererTests: XCTestCase {
                 preview.prepareForCapture()
                 let surface = try XCTUnwrap(preview.subviews.first as? LauncherLiquidGlassSurfaceView)
                 surface.assertNativeGlass(dark: mode == .dark, "\(mode) \(count)")
-                XCTAssertEqual(surface.frame.size, preview.frame.size)
+                XCTAssertEqual(surface.frame.width, preview.frame.width)
+                XCTAssertEqual(surface.frame.height, theme.panelHeight(resultCount: count, showsCategoryRow: count > 0))
+                XCTAssertEqual(preview.frame.height, theme.panelHeight(resultCount: 3, showsCategoryRow: true))
                 for glass in [surface.glass] {
                     XCTAssertEqual(glass.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]),
                                    mode == .dark ? .darkAqua : .aqua)
@@ -61,7 +63,12 @@ final class LauncherPreviewRendererTests: XCTestCase {
                         let field = try XCTUnwrap(preview.previewSearchField as? LauncherNativeSearchField)
                         XCTAssertEqual(field.stringValue, query, label)
                         let placeholder = try XCTUnwrap(field.subviews.compactMap { $0 as? NSTextView }.first, label)
-                        XCTAssertEqual(placeholder.isHidden, !query.isEmpty, label)
+                        XCTAssertEqual(placeholder.isHidden, !query.isEmpty || design == .minimal, label)
+                        XCTAssertEqual(field.centeredPlaceholderAttributedString?.string ?? "",
+                                       design == .minimal ? "" : "Search Broccoli", label)
+                        preview.updateAppearance(theme)
+                        XCTAssertEqual(field.centeredPlaceholderAttributedString?.string ?? "",
+                                       design == .minimal ? "" : "Search Broccoli", "After refresh: \(label)")
                         let layer = field.accessoryInkLayerView
                         let rep = try XCTUnwrap(layer.bitmapImageRepForCachingDisplay(in: layer.bounds))
                         layer.cacheDisplay(in: layer.bounds, to: rep)
@@ -79,7 +86,7 @@ final class LauncherPreviewRendererTests: XCTestCase {
         }
     }
 
-    func testStatusRowPreviewAndLauncherMatchAnOrdinaryResultRow() throws {
+    func testStatusOnlyPreviewAndLauncherStayCompact() throws {
         _ = NSApplication.shared
         let results = LauncherMainSearchResultComposer.compose(
             catalogResults: [], calculatorEvaluation: .incomplete, hasVisibleQuery: true,
@@ -96,11 +103,13 @@ final class LauncherPreviewRendererTests: XCTestCase {
                 fixture: .init(query: "screen", results: Array(LauncherPreviewFixture.standard.results.prefix(1))),
                 iconProvider: quietIconProvider(), interactive: true)
             normal.prepareForCapture()
-            // An application row brings its category chip; a status row is not a category.
+            // Neither surface opens an unselectable status-only result area.
             XCTAssertEqual(preview.frame.width, normal.frame.width)
-            XCTAssertEqual(preview.frame.height + LauncherLiquidGlassMetrics.categoryRowHeight, normal.frame.height)
-            XCTAssertEqual(preview.tableDocumentFrame, normal.tableDocumentFrame)
-            XCTAssertEqual(preview.tableDocumentFrame.height, theme.rowHeight)
+            XCTAssertEqual(preview.subviews.first?.frame.height, theme.searchHeight)
+            XCTAssertEqual(preview.frame.height, theme.panelHeight(resultCount: 3, showsCategoryRow: true))
+            XCTAssertTrue(preview.displayedResultIDs.isEmpty)
+            XCTAssertTrue(preview.displayedCategoryChips.isEmpty)
+            XCTAssertEqual(preview.tableDocumentFrame.height, 0)
             let controller = LauncherPanelController()
             controller.applyAppearance(preferences)
             controller.setMode(.main, initialQuery: "1+")
@@ -193,10 +202,11 @@ final class LauncherPreviewRendererTests: XCTestCase {
             let scroll = try XCTUnwrap(descendants(preview).compactMap { $0 as? NSScrollView }
                 .first { $0.documentView is NSTableView })
             let table = try XCTUnwrap(scroll.documentView as? NSTableView)
-            XCTAssertGreaterThan(scroll.contentView.bounds.minY, 0)
-            XCTAssertTrue(table.visibleRect.intersects(table.rect(ofRow: fixture.results.count - 1)))
+            XCTAssertEqual(preview.displayedResultIDs.count, 3)
+            XCTAssertEqual(scroll.contentView.bounds.minY, 0)
+            XCTAssertTrue(table.visibleRect.intersects(table.rect(ofRow: 2)))
             preview.setInteractiveQuery("")
-            XCTAssertEqual(preview.displayedResultIDs.count, design == .minimal ? fixture.results.count : 0)
+            XCTAssertEqual(preview.displayedResultIDs.count, design == .minimal ? 3 : 0)
             XCTAssertEqual(preview.frame.size, stage)
             XCTAssertEqual(preview.subviews.first?.frame.height, design == .minimal ? stage.height : theme.searchHeight)
             preview.setInteractiveQuery("screen")
@@ -324,8 +334,7 @@ final class LauncherPreviewRendererTests: XCTestCase {
     func testLiquidSurfaceRetainsItsVisibleGlassAcrossAppearanceAndExpansion() throws {
         _ = NSApplication.shared
         let surface = LauncherLiquidGlassSurfaceView(
-            frame: NSRect(x: 0, y: 0, width: 640, height: LauncherLiquidGlassMetrics.searchHeight),
-            interactive: true
+            frame: NSRect(x: 0, y: 0, width: 640, height: LauncherLiquidGlassMetrics.searchHeight)
         )
         let glass = surface.glass
         surface.appearance = NSAppearance(named: .aqua)

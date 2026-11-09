@@ -86,6 +86,11 @@ struct LauncherArrowRepeatGate {
     private(set) var lastMove: ContinuousClock.Instant?
     var interval: Duration = .milliseconds(40)
 
+    @MainActor
+    static func isRepeatingKeyEvent(_ event: NSEvent?) -> Bool {
+        event?.type == .keyDown && event?.isARepeat == true
+    }
+
     mutating func allow(isRepeat: Bool, now: ContinuousClock.Instant = .now) -> Bool {
         if !isRepeat {
             lastMove = now
@@ -239,7 +244,9 @@ enum LauncherPanelGeometry {
 /// symbol canvas and cancel control while retaining the same compact icon-to-text rhythm.
 @MainActor
 struct LauncherSearchMetrics: Equatable {
-    static let sharedEmptyInsertionPointLeadingGap: CGFloat = 1.5
+    // NSTextView rounds its inset to whole points. A fractional allowance moves the
+    // editor and placeholder onto different pixels on a 1x display.
+    static let sharedEmptyInsertionPointLeadingGap: CGFloat = 2
     /// The reference interface gives the search glyph nearly the same optical height as its query text.
     /// SF Symbols include transparent side bearings. A 34-point drawing box produces a
     /// roughly 29-point visible magnifier, matching the reference interface's optical scale beside 26-point
@@ -426,7 +433,9 @@ struct LauncherSearchGeometry {
     /// sits after it, and the query follows the token.
     func leadingAccessoryRect(height: CGFloat) -> NSRect {
         NSRect(
-            x: searchButtonRect.maxX + Self.leadingAccessoryTextGap,
+            x: metrics.symbolSize > 0
+                ? searchButtonRect.maxX + Self.leadingAccessoryTextGap
+                : bounds.minX + metrics.queryLeadingInset,
             y: bounds.midY - height / 2,
             width: leadingAccessoryWidth,
             height: height
@@ -501,6 +510,7 @@ struct LauncherSearchGeometry {
 final class LauncherNativeSearchFieldCell: NSSearchFieldCell {
     var searchMetrics: LauncherSearchMetrics = .native
     var leadingAccessoryWidth: CGFloat = 0
+    var reservedStatusWidth: CGFloat = 0
     /// The selected result's icon replaces the clear button, which then tracks no clicks.
     var showsResultIcon = false
 
@@ -531,15 +541,47 @@ final class LauncherNativeSearchFieldCell: NSSearchFieldCell {
         // the results panel collapses after the final backspace. Reapply the search geometry
         // after every native edit/select pass so the caret cannot move into the placeholder.
         editor.usesAdaptiveColorMappingForDarkAppearance = false
-        editor.textContainer?.lineFragmentPadding = 0
-        editor.textContainerInset = NSSize(
+        if !editor.hasMarkedText(), editor.font != searchMetrics.font { editor.font = searchMetrics.font }
+        if editor.textContainer?.lineFragmentPadding != 0 {
+            editor.textContainer?.lineFragmentPadding = 0
+        }
+        let inset = NSSize(
             width: searchMetrics.emptyInsertionPointLeadingGap,
             height: 0
         )
+        if editor.textContainerInset != inset { editor.textContainerInset = inset }
+    }
+
+    func synchronizeEditorGeometry(_ text: NSText, in control: NSView) {
+        guard let editor = text as? NSTextView, !editor.hasMarkedText(),
+              let clip = editor.superview as? NSClipView, let parent = clip.superview else { return }
+        // AppKit may restore the shared editor's native padding after the edit callback.
+        // Restore its text origin together with its viewport on every layout pass.
+        configureFieldEditor(editor, isEmpty: editor.string.isEmpty)
+        let rect = parent.backingAlignedRect(
+            control.convert(editorRect(forBounds: control.bounds, isEmpty: editor.string.isEmpty), to: parent),
+            options: .alignAllEdgesNearest)
+        if clip.frame != rect { clip.frame = rect }
+        // A shared field editor remains horizontally resizable after a long query.
+        // Without a viewport-sized minimum, TextKit shrinks it again after layout and
+        // NSClipView compensates with a negative scroll origin, shifting the caret.
+        editor.minSize = rect.size
+        let textWidth = (editor.string as NSString).size(withAttributes: [.font: searchMetrics.font]).width
+        let width = textWidth <= rect.width ? rect.width : max(rect.width, editor.frame.width)
+        let editorFrame = NSRect(origin: .zero, size: NSSize(width: width, height: rect.height))
+        if editor.frame != editorFrame { editor.frame = editorFrame }
+        if textWidth <= rect.width || clip.bounds.origin.x < 0 {
+            clip.bounds.origin.x = 0
+        }
+        if clip.bounds.origin.y != 0 {
+            clip.bounds.origin.y = 0
+        }
     }
 
     override func searchTextRect(forBounds rect: NSRect) -> NSRect {
-        geometry(forBounds: rect).searchTextRect
+        var result = geometry(forBounds: rect).searchTextRect
+        result.size.width = max(0, result.width - reservedStatusWidth)
+        return result
     }
 
     override func searchButtonRect(forBounds rect: NSRect) -> NSRect {
@@ -570,6 +612,7 @@ final class LauncherNativeSearchFieldCell: NSSearchFieldCell {
             event: event
         )
         configureFieldEditor(textObj, isEmpty: isEmpty)
+        synchronizeEditorGeometry(textObj, in: controlView)
     }
 
     override func select(
@@ -590,6 +633,7 @@ final class LauncherNativeSearchFieldCell: NSSearchFieldCell {
             length: selLength
         )
         configureFieldEditor(textObj, isEmpty: isEmpty)
+        synchronizeEditorGeometry(textObj, in: controlView)
     }
 }
 
@@ -919,7 +963,10 @@ final class LauncherNativeSearchField: NSSearchField {
     private let scopeTokenView = LauncherSearchScopeTokenView(frame: .zero)
     private(set) var centeredPlaceholderAttributedString: NSAttributedString?
     private(set) var inlineSuggestionText: String?
+    private var inlineSuggestionAccessibilityLabel: String?
+    private var inlineSuggestionAllowsTruncation = true
     private var selectedResult: LauncherSearchFieldResult?
+    var suppressCompletion = false { didSet { layoutCompletion() } }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1106,9 +1153,12 @@ final class LauncherNativeSearchField: NSSearchField {
     func setInlineSuggestion(
         _ text: String?,
         color: NSColor,
-        accessibilityLabel: String? = nil
+        accessibilityLabel: String? = nil,
+        allowsTruncation: Bool = true
     ) {
         inlineSuggestionText = text
+        inlineSuggestionAccessibilityLabel = accessibilityLabel
+        inlineSuggestionAllowsTruncation = allowsTruncation
         inlineSuggestionView.attributedString = NSAttributedString(
             string: text ?? "",
             attributes: [
@@ -1122,10 +1172,32 @@ final class LauncherNativeSearchField: NSSearchField {
         layoutSubtreeIfNeeded()
     }
 
+    override func accessibilityHelp() -> String? {
+        let help = super.accessibilityHelp()
+        // Inline statuses are not part of NSSearchField's editable accessibility value.
+        // Keep them available both while visible and while composing marked text.
+        guard let inlineSuggestionAccessibilityLabel else { return help }
+        return [help, inlineSuggestionAccessibilityLabel].compactMap { $0 }.joined(separator: ". ")
+    }
+
+    /// Measure the entire editable query, even when AppKit has scrolled its editor.
+    /// A clipped or partly visible answer must remain an ordinary selectable result.
+    func canFitInlineSuggestion(_ text: String) -> Bool {
+        LauncherInlineSuggestionLayout.fits(
+            query: stringValue,
+            suggestion: text,
+            font: searchMetrics.font,
+            availableWidth: searchTextBounds.width,
+            textOriginX: searchTextBounds.minX
+        )
+    }
+
     private func updateCenteredPlaceholderVisibility() {
         let isEmpty = stringValue.isEmpty
         centeredPlaceholderView.isHidden = !isEmpty
             || centeredPlaceholderAttributedString == nil
+            || !inlineSuggestionView.isHidden
+            || (currentEditor() as? NSTextView)?.hasMarkedText() == true
         // NSSearchFieldCell shows its clear button only while the field has text. The
         // selected result's icon takes its place.
         let showsResultIcon = showsResultIcon
@@ -1165,6 +1237,10 @@ final class LauncherNativeSearchField: NSSearchField {
 
     override func layout() {
         super.layout()
+        updateStatusReservation()
+        if let editor = currentEditor(), let cell = cell as? LauncherNativeSearchFieldCell {
+            cell.synchronizeEditorGeometry(editor, in: self)
+        }
         accessoryInkView.frame = bounds
         // Placeholder and live query now use the same TextKit layout engine. Keeping their
         // outer rectangles identical removes the baseline difference between direct string
@@ -1178,6 +1254,9 @@ final class LauncherNativeSearchField: NSSearchField {
             )
         }
         layoutInlineSuggestion()
+        // An empty status occupies the same line as the prompt. Decide visibility
+        // after laying it out so neither the prompt nor its ink-ceiling copy overlaps it.
+        updateCenteredPlaceholderVisibility()
         layoutResultIcon()
         layoutCompletion()
     }
@@ -1252,7 +1331,7 @@ final class LauncherNativeSearchField: NSSearchField {
     }
 
     private func completionLayout() -> LauncherSearchCompletionView.Layout? {
-        guard let selectedResult, completionView.ink != nil,
+        guard !suppressCompletion, let selectedResult, completionView.ink != nil,
               searchMetrics.completionHighlightHeight > 0,
               let text = LauncherSearchFieldAccessoryPolicy.completionText(
                   title: selectedResult.title,
@@ -1330,32 +1409,55 @@ final class LauncherNativeSearchField: NSSearchField {
     var resultIconLayerView: NSView { resultIconView }
     var showsClearButton: Bool { accessoryInkView.showsCancelButton }
 
+    private func updateStatusReservation() {
+        guard let cell = cell as? LauncherNativeSearchFieldCell else { return }
+        let marked = (currentEditor() as? NSTextView)?.hasMarkedText() == true
+        guard !marked else { return }
+        let fullBounds = backingAlignedRect(searchGeometry.searchTextRect, options: .alignAllEdgesNearest)
+        let width: CGFloat
+        if inlineSuggestionAllowsTruncation, let text = inlineSuggestionText, !marked {
+            let suffix = ceil((text as NSString).size(withAttributes: [.font: searchMetrics.font]).width)
+                + LauncherInlineSuggestionLayout.queryGap + LauncherInlineSuggestionLayout.trailingPadding
+            let queryWidth = (stringValue as NSString).size(withAttributes: [.font: searchMetrics.font]).width
+            width = queryWidth + suffix > fullBounds.width ? min(suffix, max(0, fullBounds.width - 32)) : 0
+        } else { width = 0 }
+        cell.reservedStatusWidth = width
+    }
+
     private func layoutInlineSuggestion() {
-        guard let inlineSuggestionText, !inlineSuggestionText.isEmpty else {
+        guard (currentEditor() as? NSTextView)?.hasMarkedText() != true,
+              let inlineSuggestionText, !inlineSuggestionText.isEmpty,
+              inlineSuggestionAllowsTruncation || canFitInlineSuggestion(inlineSuggestionText) else {
             inlineSuggestionView.frame = .zero
             inlineSuggestionView.isHidden = true
             return
         }
 
-        let textBounds = searchTextBounds
-        let queryEndX = queryEndX(in: textBounds)
-        let originX = ceil(queryEndX + 8)
+        let textBounds = backingAlignedRect(searchGeometry.searchTextRect, options: .alignAllEdgesNearest)
+        let reservation = (cell as? LauncherNativeSearchFieldCell)?.reservedStatusWidth ?? 0
+        let originX = inlineSuggestionAllowsTruncation
+            ? min(ceil(queryEndX(in: searchTextBounds) + LauncherInlineSuggestionLayout.queryGap),
+                  reservation > 0 ? textBounds.maxX - reservation + LauncherInlineSuggestionLayout.queryGap : textBounds.maxX)
+            : LauncherInlineSuggestionLayout.suggestionOriginX(
+                query: stringValue, font: searchMetrics.font, textOriginX: textBounds.minX
+            )
         let availableWidth = floor(textBounds.maxX - originX)
-        guard availableWidth >= 24 else {
-            inlineSuggestionView.frame = .zero
-            inlineSuggestionView.isHidden = true
-            return
-        }
-
         let suggestionSize = (inlineSuggestionText as NSString).size(
             withAttributes: [.font: searchMetrics.font]
         )
+        let suggestionWidth = ceil(suggestionSize.width) + LauncherInlineSuggestionLayout.trailingPadding
+        guard availableWidth >= min(24, suggestionWidth) else {
+            inlineSuggestionView.frame = .zero
+            inlineSuggestionView.isHidden = true
+            return
+        }
+
         let height = min(textBounds.height, ceil(suggestionSize.height))
         inlineSuggestionView.frame = backingAlignedRect(
             NSRect(
                 x: originX,
                 y: textBounds.midY - height / 2,
-                width: min(ceil(suggestionSize.width) + 2, availableWidth),
+                width: min(suggestionWidth, availableWidth),
                 height: height
             ),
             options: .alignAllEdgesNearest
@@ -1404,7 +1506,9 @@ final class LauncherNativeSearchField: NSSearchField {
     }
 
     override var searchTextBounds: NSRect {
-        backingAlignedRect(searchGeometry.searchTextRect, options: .alignAllEdgesNearest)
+        var rect = searchGeometry.searchTextRect
+        rect.size.width = max(0, rect.width - ((cell as? LauncherNativeSearchFieldCell)?.reservedStatusWidth ?? 0))
+        return backingAlignedRect(rect, options: .alignAllEdgesNearest)
     }
 
     override var cancelButtonBounds: NSRect {
@@ -1428,9 +1532,8 @@ final class LauncherNativeSearchField: NSSearchField {
         needsLayout = true
     }
 
-    /// Configure AppKit's shared editor without taking ownership of its frame. NSSearchFieldCell
-    /// already installs the clip view in `editorRect`; rewriting both the clip and document
-    /// frames here made AppKit's normal click-to-selection layout fight our layout pass.
+    /// Preserve native editing attributes. The cell synchronizes the editor and
+    /// clip view against its shared rectangle during editing and subsequent layout.
     func configureCurrentFieldEditor() {
         guard let editor = currentEditor() as? NSTextView else { return }
         (cell as? LauncherNativeSearchFieldCell)?.configureFieldEditor(
@@ -1443,6 +1546,10 @@ final class LauncherNativeSearchField: NSSearchField {
 
 @MainActor
 enum LauncherNativeSearchFieldStyle {
+    static func mainPlaceholderText(for design: LauncherDesign) -> String {
+        design == .minimal ? "" : "Search Broccoli"
+    }
+
     static func placeholder(
         _ string: String,
         metrics: LauncherSearchMetrics,
@@ -1525,19 +1632,20 @@ enum LauncherNativeSearchFieldStyle {
         to searchField: NSSearchField,
         metrics: LauncherSearchMetrics,
         iconColor: NSColor,
-        placeholderColor: NSColor? = nil
+        placeholderColor: NSColor? = nil,
+        placeholderText: String = "Search"
     ) {
         let cell = (searchField.cell as? LauncherNativeSearchFieldCell) ?? LauncherNativeSearchFieldCell(textCell: "")
         cell.searchMetrics = metrics
         if searchField.cell !== cell { searchField.cell = cell }
         (searchField as? LauncherNativeSearchField)?.searchMetrics = metrics
         let defaultPlaceholder = placeholder(
-            "Search",
+            placeholderText,
             metrics: metrics,
             color: placeholderColor ?? iconColor
         )
         if let searchField = searchField as? LauncherNativeSearchField {
-            searchField.setCenteredPlaceholder(defaultPlaceholder)
+            searchField.setCenteredPlaceholder(placeholderText.isEmpty ? nil : defaultPlaceholder)
         } else {
             searchField.placeholderAttributedString = defaultPlaceholder
         }
@@ -1854,6 +1962,7 @@ final class ResultRowView: NSTableCellView {
 
     private enum IconNormalization: Equatable {
         case legacy
+        case minimalSymbol
         case liquidSymbol
         case liquidArtwork
     }
@@ -1868,6 +1977,8 @@ final class ResultRowView: NSTableCellView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let shortcutLabel = NSTextField(labelWithString: "")
+    private var numericShortcut: String?
+    private var returnHintTarget: ExecutableTarget = .none
     /// Made the first time this row is a result Tab acts on, so other rows carry no extra views.
     private var tabHint: LauncherTabHintView?
     private let textGroupGuide = NSLayoutGuide()
@@ -2161,8 +2272,8 @@ final class ResultRowView: NSTableCellView {
         let crop = NSRect(
             x: CGFloat(minX) * scaleX,
             // Bitmap scanlines start at the top; NSImage source rectangles start at
-            // the bottom. Preserve Minimal's existing rendering while correcting the
-            // Liquid Glass crop for asymmetric symbols and native artwork.
+            // the bottom. Both symbol plates use the corrected source origin; native
+            // Minimal artwork retains its established sizing path.
             y: CGFloat(normalization == .legacy ? minY : samplePixels - maxY - 1) * scaleY,
             width: CGFloat(maxX - minX + 1) * scaleX,
             height: CGFloat(maxY - minY + 1) * scaleY
@@ -2219,6 +2330,7 @@ final class ResultRowView: NSTableCellView {
         tileSize: CGFloat,
         glyphSize: CGFloat,
         isDark: Bool,
+        glyphOffset: NSPoint = .zero,
         normalization: IconNormalization = .legacy
     ) -> NSImage {
         let glyph = normalizedIcon(
@@ -2230,7 +2342,8 @@ final class ResultRowView: NSTableCellView {
         let tinted = NSImage(size: NSSize(width: canvasSize, height: canvasSize), flipped: false) { rect in
             let drawn = glyph.copy() as? NSImage ?? glyph
             drawn.isTemplate = false
-            drawn.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+            drawn.draw(in: rect.offsetBy(dx: glyphOffset.x, dy: glyphOffset.y),
+                       from: .zero, operation: .sourceOver, fraction: 1)
             (isDark ? NSColor.white : NSColor.black).setFill()
             rect.fill(using: .sourceAtop)
             return true
@@ -2324,7 +2437,9 @@ final class ResultRowView: NSTableCellView {
                     ? LauncherLiquidGlassMetrics.resultSymbolGlyphSize
                     : LauncherMinimalMetrics.resultSymbolGlyphSize,
                 isDark: theme.isDark,
-                normalization: usesLiquidGlassLayout ? .liquidSymbol : .legacy
+                glyphOffset: usesMinimalLayout && entry.kind == .clipboard
+                    ? LauncherMinimalMetrics.clipboardSymbolOpticalOffset : .zero,
+                normalization: usesLiquidGlassLayout ? .liquidSymbol : .minimalSymbol
             )
         } else if usesMinimalLayout {
             Self.normalizedIcon(
@@ -2376,7 +2491,8 @@ final class ResultRowView: NSTableCellView {
             forRow: shortcutSlot ?? row,
             visibleResultCount: theme.visibleResultCount
         )
-        reservesShortcutColumn = theme.showsShortcuts && result.entry.kind != .status
+        reservesShortcutColumn = result.entry.kind != .status
+            && (theme.showsShortcuts || LauncherReturnHint.phrase(for: result.entry.target) != nil)
         tabHintPhrase = theme.showsTabHint ? LauncherTabHint.phrase(for: result.entry) : nil
         if let tabHintPhrase {
             let hint = installedTabHint()
@@ -2393,7 +2509,8 @@ final class ResultRowView: NSTableCellView {
         subtitleBottomConstraint.isActive = showsSubtitle
         textGroupCenterConstraint.isActive = showsSubtitle
         titleCenterConstraint.isActive = !showsSubtitle
-        shortcutLabel.stringValue = shortcut ?? ""
+        numericShortcut = theme.showsShortcuts ? shortcut : nil
+        returnHintTarget = result.entry.target
         bandTheme = theme
         selectedTextColor = theme.selectedTextColor
         selectedShortcutTextColor = theme.selectedShortcutTextColor
@@ -2469,8 +2586,12 @@ final class ResultRowView: NSTableCellView {
     }
 
     func setShortcutBadge(_ text: String?) {
-        shortcutLabel.stringValue = text ?? ""
+        numericShortcut = text
+        shortcutLabel.stringValue = LauncherReturnHint.badge(
+            for: returnHintTarget, selected: selected, numeric: text) ?? ""
     }
+
+    var displayedShortcutBadge: String { shortcutLabel.stringValue }
 
     /// Prepared rows outlive their mounted table views. Purge deleted private content too.
     func discardClipboardContent(except validIDs: Set<String>) {
@@ -2513,9 +2634,22 @@ final class ResultRowView: NSTableCellView {
 
     /// The selected row Tab acts on ends with the hint in place of its numeric shortcut.
     private func updateTrailingContent() {
-        let next: TrailingContent = if selected, tabHintPhrase != nil {
+        let returnPhrase = selected ? LauncherReturnHint.phrase(for: returnHintTarget) : nil
+        shortcutLabel.stringValue = LauncherReturnHint.badge(
+            for: returnHintTarget, selected: selected, numeric: numericShortcut) ?? ""
+        let help = LauncherTabHint.accessibilityHelp(
+            subtitle: subtitleLabel.stringValue,
+            phrase: returnPhrase == nil && selected ? tabHintPhrase : nil)
+        var actionHelp = returnPhrase.map {
+            help + (help.isEmpty ? "" : ". ") + "Press Return to " + $0.lowercased()
+        } ?? help
+        if selected, case .file = returnHintTarget {
+            actionHelp += ". Press Command-Return to reveal in Finder"
+        }
+        setAccessibilityHelp(actionHelp)
+        let next: TrailingContent = if selected, tabHintPhrase != nil, returnPhrase == nil {
             .tabHint
-        } else if reservesShortcutColumn {
+        } else if reservesShortcutColumn, !shortcutLabel.stringValue.isEmpty {
             .shortcut
         } else {
             .edge
@@ -2530,10 +2664,7 @@ final class ResultRowView: NSTableCellView {
         subtitleToShortcutConstraint.isActive = next == .shortcut
         titleToEdgeConstraint.isActive = next == .edge
         subtitleToEdgeConstraint.isActive = next == .edge
-        setAccessibilityHelp(LauncherTabHint.accessibilityHelp(
-            subtitle: subtitleLabel.stringValue,
-            phrase: next == .tabHint ? tabHintPhrase : nil
-        ))
+
     }
 
     private func updateSelectionBackground() {
@@ -2565,9 +2696,7 @@ final class ResultRowView: NSTableCellView {
     private func updateColors() {
         let highlighted = (selected || backgroundStyle == .emphasized) && selectionRecolorsContent
         titleLabel.textColor = highlighted ? selectedTextColor : titleTextColor
-        subtitleLabel.textColor = highlighted
-            ? selectedTextColor.withAlphaComponent(0.82)
-            : subtitleTextColor
+        subtitleLabel.textColor = highlighted ? selectedTextColor : subtitleTextColor
         shortcutLabel.textColor = highlighted
             ? selectedShortcutTextColor
             : shortcutTextColor
@@ -2666,57 +2795,36 @@ final class LauncherScheduledMotionCallback {
     }
 }
 
-/// A nonblocking eased progress driver for the launcher's height motion. `step` receives the
-/// curved progress on the main run loop between events; `completion` runs only when the
-/// motion finishes on its own, never after `stop()`.
-final class LauncherPanelResizeAnimation: NSAnimation {
+/// Samples Minimal's native ease-out curve on the shared display clock. A late frame
+/// catches up to the original deadline; there is no second timer competing with display.
+@MainActor
+final class LauncherPanelResizeAnimation {
+    private let curve: NSAnimation
+    private let startTime: CFTimeInterval
     private let step: @MainActor (CGFloat) -> Void
     private let completion: @MainActor () -> Void
     private var hasCompleted = false
-    private let startTime: CFTimeInterval
-    private let now: @MainActor () -> CFTimeInterval
 
     init(
         duration: TimeInterval,
         curve: NSAnimation.Curve,
         startTime: CFTimeInterval,
-        now: @escaping @MainActor () -> CFTimeInterval = { CACurrentMediaTime() },
         step: @escaping @MainActor (CGFloat) -> Void,
         completion: @escaping @MainActor () -> Void
     ) {
+        self.curve = NSAnimation(duration: duration, animationCurve: curve)
+        self.startTime = startTime
         self.step = step
         self.completion = completion
-        self.startTime = startTime
-        self.now = now
-        super.init(duration: duration, animationCurve: curve)
-        animationBlockingMode = .nonblocking
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    // A `.nonblocking` animation advances on the main run loop.
-    override var currentProgress: NSAnimation.Progress {
-        didSet {
-            guard !hasCompleted else { return }
-            // Only the actor-isolated clock closure crosses this boundary. NSAnimation's
-            // progress and curve stay in its synchronous main-run-loop callback.
-            let now = now
-            let time = MainActor.assumeIsolated { now() }
-            // Timer delivery can lag behind the requested start. Preserve the ease-out
-            // curve, but sample it on that original timeline rather than replaying it.
-            let elapsed = NSAnimation.Progress(min(1, max(0, (time - startTime) / duration)))
-            if elapsed > currentProgress { super.currentProgress = elapsed }
-            let value = CGFloat(currentValue)
-            let finished = currentProgress >= 1
-            if finished { hasCompleted = true }
-            let step = step
-            let completion = completion
-            MainActor.assumeIsolated {
-                step(value)
-                if finished { completion() }
-            }
-        }
+    func advance(to time: CFTimeInterval) {
+        guard !hasCompleted else { return }
+        let elapsed = NSAnimation.Progress(min(1, max(0, (time - startTime) / curve.duration)))
+        curve.currentProgress = max(curve.currentProgress, elapsed)
+        hasCompleted = curve.currentProgress >= 1
+        step(CGFloat(curve.currentValue))
+        if hasCompleted { completion() }
     }
 }
 
@@ -2729,7 +2837,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private let nativeSearchField = LauncherNativeSearchField()
     // The live launcher contains a real editable search control, while its enclosing glass
     // stays passive to avoid AppKit's transient rectangular click-response lens.
-    private let liquidGlassSurface = LauncherLiquidGlassSurfaceView(interactive: true)
+    private let liquidGlassSurface = LauncherLiquidGlassSurfaceView()
     private let headerSeparator = LauncherHeaderSeparatorView()
     private let categoryBar = LauncherCategoryChipBar()
     private let tableView = NSTableView()
@@ -2755,6 +2863,10 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
     private var retainedContentView: NSView?
     private var results: [RankedResult] = []
+    /// The coordinator's latest presentation input, before inline items are removed.
+    /// Reuse it when theme geometry changes so an answer can move between field and row.
+    private var appliedSearchResults: [RankedResult] = []
+    private var appliedCategoryChips = LauncherCategoryChips.none
     /// The chips above the rows. The coordinator owns the filter; this is what it last showed.
     private var categoryChips = LauncherCategoryChips.none
     private var inlineSuggestion: RankedResult?
@@ -2790,9 +2902,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private var expansionFlush: LauncherScheduledMotionCallback?
     /// Minimal's eased height change.
     private var resizeAnimation: LauncherPanelResizeAnimation?
-    private var resizeDeadline: LauncherScheduledMotionCallback?
-    /// Liquid Glass's height spring and appearance pop share one display-refresh clock, so a
-    /// keystroke during the pop still moves the window once per frame.
+    private var resizeTargetHeight: CGFloat?
+    /// Both designs share one display-refresh clock. Liquid Glass height and appearance
+    /// changes commit together, including a keystroke during the opening pop.
     private lazy var motionClock = LauncherMotionClock(now: motionTime) { [weak self] time in
         self?.stepMotion(at: time)
     }
@@ -2906,7 +3018,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
     /// True while Liquid Glass's appearance pop is still moving the panel's sides.
     var isAppearMotionInFlight: Bool { appearMotion != nil }
-    /// The display-refresh clock runs only while a spring is moving.
+    /// The display-refresh clock runs only while the panel is moving.
     var isMotionClockRunning: Bool { motionClock.isRunning }
     var windowCornerMaskRadius: CGFloat? { panel.cornerMaskRadius }
     var listedResultIDs: [String] { results.map(\.entry.id) }
@@ -2960,6 +3072,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     private func applyVisualAppearance(_ next: LauncherThemeDescriptor) {
+        let selectedID = selectedResultID
+        let scrollOrigin = scrollView.contentView.bounds.origin
         theme = next
         panel.appearance = theme.appearance
         liquidGlassSurface.updateAppearance(theme)
@@ -2986,6 +3100,11 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         )
         applyInkBlend()
         updateModeChrome()
+        lastAppliedQuery = searchField.stringValue
+        apply(appliedSearchResults, preservingSelection: true, categoryChips: appliedCategoryChips,
+              preservedSelectionID: selectedID)
+        scrollView.contentView.scroll(to: scrollOrigin)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
         nativeSearchField.needsDisplay = true
         iconCache.prewarm(
             results.map(\.entry),
@@ -3050,6 +3169,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         let oldFrame = panel.frame
         cancelPendingPanelMotion()
         cancelAppearMotion()
+        // Retire the old search-height contract before resizing the window. The
+        // persistent native field can outlive its detached content tree.
+        NSLayoutConstraint.deactivate(contentConstraints)
         pendingAppearance = nil
         appliedAppearance = preferences
         theme = descriptor ?? themeController.descriptor(for: preferences, environment: environmentProvider())
@@ -3077,6 +3199,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         panel.setFrame(preparedFrame, display: false)
         syncWindowCornerMask()
         configureContent()
+        apply(appliedSearchResults, preservingSelection: true, categoryChips: appliedCategoryChips)
         if panel.isVisible { position(on: panel.screen) }
     }
 
@@ -3085,6 +3208,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         liquidResultsExpanded = false
         confirmationEntryID = nil
         searchField.stringValue = initialQuery
+        appliedSearchResults = []
+        appliedCategoryChips = .none
         nativeSearchField.noteQueryChanged()
         inlineSuggestion = nil
         updateInlineSuggestionPresentation()
@@ -3113,6 +3238,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             return !validIDs.contains(id)
         }
         let removedRows = results.contains(where: wasRemoved) || rowsHeldForClip.contains(where: wasRemoved)
+        // The presentation input can contain rows hidden by the result cap or compact
+        // main-search state. Deleted history must not return during an appearance refresh.
+        appliedSearchResults.removeAll(where: wasRemoved)
         for row in preparedResultRows { row.discardClipboardContent(except: validIDs) }
         if searchFieldIconMemo?.kind == .clipboard { searchFieldIconMemo = nil }
         guard removedRows else { return }
@@ -3121,7 +3249,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         results.removeAll(where: wasRemoved)
         rowsHeldForClip.removeAll(where: wasRemoved)
         holdsRowsForCollapse = false
-        apply(results, preservingSelection: true, categoryChips: categoryChips)
+        apply(appliedSearchResults, preservingSelection: true, categoryChips: appliedCategoryChips)
         for row in preparedResultRows { row.discardClipboardContent(except: validIDs) }
     }
 
@@ -3140,12 +3268,15 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         present(on: nil, origin: Self.automatedTestOrigin, animatesAppearance: animatesAppearance)
     }
 
+    private var presentationForegroundPID: pid_t?
+
     private func present(on screen: NSScreen?, origin: NSPoint?, animatesAppearance: Bool) {
         NSAnimationContext.beginGrouping()
         NSAnimationContext.current.duration = 0
         NSAnimationContext.current.allowsImplicitAnimation = false
         defer { NSAnimationContext.endGrouping() }
         presentationGeneration &+= 1
+        presentationForegroundPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let generation = presentationGeneration
         cancelAppearMotion()
         if let appliedAppearance { applyAppearance(appliedAppearance) }
@@ -3163,6 +3294,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         holdsRowsForCollapse = false
         rowsHeldForClip = []
         results = []
+        appliedSearchResults = []
+        appliedCategoryChips = .none
         categoryChips = .none
         categoryBar.configure(categoryChips, theme: theme)
         lastAppliedQuery = nil
@@ -3189,8 +3322,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         panel.alphaValue = 0
         // NSPanel's nonactivating style claims keyboard focus while the preceding app
         // retains its active-window appearance and menu bar ownership.
-        panel.makeKeyAndOrderFront(nil)
+        panel.orderFront(nil)
         focusSearchField(movingCaretToEnd: true)
+        if !panel.isKeyWindow { panel.makeKey() }
         if animatesAppearance { beginAppearMotion() } else { panel.alphaValue = 1 }
         panel.contentView?.layoutSubtreeIfNeeded()
         panel.contentView?.displayIfNeeded()
@@ -3247,7 +3381,12 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     /// Reasserts the field responder after AppKit commits a delayed key-window transition.
     func restoreSearchFocusIfVisible() {
-        guard panel.isVisible else { return }
+        guard panel.isVisible,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == presentationForegroundPID,
+              NSApp.keyWindow == nil || NSApp.keyWindow === panel else { return }
+        let responder = panel.firstResponder
+        guard responder == nil || responder === panel || responder === searchField
+                || responder === searchField.currentEditor() else { return }
         if !panel.isKeyWindow { panel.makeKey() }
         focusSearchField(movingCaretToEnd: false)
     }
@@ -3304,7 +3443,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     func apply(
         _ results: [RankedResult],
         preservingSelection: Bool = false,
-        categoryChips: LauncherCategoryChips = .none
+        categoryChips: LauncherCategoryChips = .none,
+        preservedSelectionID: String? = nil
     ) {
         // Search completions can arrive inside another AppKit animation context. All row,
         // glass, and window changes belong to one nonanimated update, including selection.
@@ -3312,13 +3452,16 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         NSAnimationContext.current.duration = 0
         NSAnimationContext.current.allowsImplicitAnimation = false
         defer { NSAnimationContext.endGrouping() }
+        appliedSearchResults = results
+        appliedCategoryChips = categoryChips
         let query = searchField.stringValue
         let shouldResetScroll = query != lastAppliedQuery
         lastAppliedQuery = query
         // A new query starts on its best match. Carrying the previous pick over let it land
         // below the visible rows while the list scrolled back to the top. Refreshes of the
         // same query, such as streamed file matches, keep the user's selection.
-        let selectedEntryID: String? = if preservingSelection,
+        let selectedEntryID: String? = if let preservedSelectionID { preservedSelectionID }
+        else if preservingSelection,
                                           !shouldResetScroll,
                                           self.results.indices.contains(tableView.selectedRow) {
             self.results[tableView.selectedRow].entry.id
@@ -3329,8 +3472,21 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             && LauncherSearchFieldAccessoryPolicy.hasVisibleQuery(query)
             && !categoryChips.isEmpty
             ? categoryChips.active : nil
-        inlineSuggestion = LauncherInlineSuggestionManager.suggestion(
+        let candidate = LauncherInlineSuggestionManager.suggestion(
             from: results, mode: currentMode, emptyCategory: emptyCategory)
+        if candidate?.entry.kind == .calculator {
+            // Resolve geometry only for a measured answer; ordinary search publication
+            // does not need an extra layout pass.
+            nativeSearchField.superview?.layoutSubtreeIfNeeded()
+        }
+        let calculatorFitsInline = candidate.map {
+            $0.entry.kind != .calculator || nativeSearchField.canFitInlineSuggestion(
+                LauncherInlineSuggestionManager.presentationText(for: $0, query: query)
+            )
+        } ?? true
+        inlineSuggestion = LauncherInlineSuggestionManager.suggestion(
+            from: results, mode: currentMode, emptyCategory: emptyCategory,
+            calculatorFitsInline: calculatorFitsInline)
         let listedResults = results.filter {
             $0.entry.id != inlineSuggestion?.entry.id
         }
@@ -3380,10 +3536,14 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
                 : .none
             categoryBar.configure(self.categoryChips, theme: theme)
             updateLiquidPresentationState()
+            // Pin the complete viewport before reloading rows can trigger layout. The
+            // compact window must not first grow to Auto Layout's minimum list height.
+            updateResultsGeometry()
             if !self.results.contains(where: { $0.entry.id == confirmationEntryID }) {
                 confirmationEntryID = nil
             }
-            if inlineSuggestion != nil, selectedEntryID == nil {
+            if let inlineSuggestion,
+               selectedEntryID == nil || selectedEntryID == inlineSuggestion.entry.id {
                 performAutomaticSelectionChange {
                     tableView.deselectAll(nil)
                     tableView.reloadData()
@@ -3409,14 +3569,16 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     func showConfirmation(for entryID: String) {
+        let selectedID = selectedResultID
         confirmationEntryID = entryID
-        tableView.reloadData()
+        reloadResultsPreservingSelection(selectedID)
     }
 
     func clearConfirmation() {
         guard confirmationEntryID != nil else { return }
+        let selectedID = selectedResultID
         confirmationEntryID = nil
-        tableView.reloadData()
+        reloadResultsPreservingSelection(selectedID)
     }
 
     func showError(_ error: Error, automationRelated: Bool) {
@@ -3509,6 +3671,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !isApplyingSelection else { return }
         confirmationEntryID = nil
         refreshSelectionAppearance()
         updateHeaderSeparatorVisibility()
@@ -3560,7 +3723,11 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         switch commandSelector {
         case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)):
             let movingUp = commandSelector == #selector(NSResponder.moveUp(_:))
-            guard arrowRepeatGate.allow(isRepeat: NSApp.currentEvent?.isARepeat == true) else { return true }
+            let event = NSApp.currentEvent
+            // Accessibility and programmatic commands can arrive while AppKit is
+            // processing a notification event. isARepeat is valid only for keys.
+            let isRepeat = LauncherArrowRepeatGate.isRepeatingKeyEvent(event)
+            guard arrowRepeatGate.allow(isRepeat: isRepeat) else { return true }
             handle(movingUp ? .up : .down)
         case #selector(NSResponder.insertNewline(_:)):
             handle(NSApp.currentEvent?.modifierFlags.contains(.command) == true ? .reveal : .execute)
@@ -3945,7 +4112,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         case .main:
             nativeSearchField.setScope(nil)
             // Minimal's collapsed bar is only the caret. The words appear when typing.
-            placeholder = theme.design == .minimal ? "" : "Search Broccoli"
+            placeholder = LauncherNativeSearchFieldStyle.mainPlaceholderText(for: theme.design)
         case .fileSearch:
             nativeSearchField.setScope("Files")
             placeholder = "Search names and paths"
@@ -3954,7 +4121,12 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             placeholder = "Filter history"
         }
         searchField.setAccessibilityLabel(currentMode.searchTitle)
-        searchField.setAccessibilityHelp("Type to search applications, settings, and actions")
+        let help: String = switch currentMode {
+        case .main: "Type to search applications, settings, and actions"
+        case .fileSearch: "Type to search file names and paths in your selected search locations"
+        case .clipboard: "Type to filter clipboard history. Press Return to copy the selected item"
+        }
+        searchField.setAccessibilityHelp(help)
         if placeholder.isEmpty {
             nativeSearchField.setCenteredPlaceholder(nil)
         } else {
@@ -4003,18 +4175,19 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private func updateInlineSuggestionPresentation() {
         nativeSearchField.setInlineSuggestion(
             inlineSuggestion.map {
-                LauncherInlineSuggestionManager.displayText(
+                LauncherInlineSuggestionManager.presentationText(
                     for: $0,
                     query: searchField.stringValue
                 )
             },
-            color: .secondaryLabelColor,
+            color: theme.resultSubtitleColor,
             accessibilityLabel: inlineSuggestion.map {
                 LauncherInlineSuggestionManager.accessibilityLabel(
                     for: $0,
                     query: searchField.stringValue
                 )
-            }
+            },
+            allowsTruncation: inlineSuggestion?.entry.kind != .calculator
         )
     }
 
@@ -4107,7 +4280,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         let first = firstFullyVisibleResultRow()
         for row in 0..<min(results.count, tableView.numberOfRows) {
             guard let view = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ResultRowView else { continue }
-            let text = results[row].entry.kind == .status
+            let text = results[row].entry.kind == .status || !theme.showsShortcuts
                 ? nil
                 : LauncherNumericShortcut.label(
                     forRow: row - first,
@@ -4133,19 +4306,26 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         // the line before the window has shrunk.
         let hasResults = holdsRowsForCollapse || presentsResultViewport
         let insets = theme.resultVerticalInsets(resultCount: hasResults ? results.count : 0)
+        // Replace the bottom pin before publishing larger top/bottom insets. Even a
+        // hidden or Reduce Motion resize still starts in the compact content frame;
+        // pinning both edges there would require a negative scroll-view height.
+        if holdsRowsForCollapse {
+            if resultsMotionHeightConstraint?.isActive == false, !scrollView.isHidden {
+                setResultsViewportMotionHeight(scrollView.frame.height)
+            }
+        } else if desiredPanelHeight > panel.frame.height {
+            setResultsViewportMotionHeight(theme.resultsViewportHeight(resultCount: hasResults ? results.count : 0))
+        }
         resultsTopConstraint?.constant = theme.resultsTopOffset(
             resultCount: hasResults ? results.count : 0,
             showsCategoryRow: presentsCategoryRow
         )
         resultsBottomConstraint?.constant = -insets.bottom
-        categoryBar.isHidden = !presentsCategoryRow
-        if holdsRowsForCollapse {
-            if resultsMotionHeightConstraint?.isActive == false, !scrollView.isHidden {
-                setResultsViewportMotionHeight(scrollView.frame.height)
-            }
-        } else {
+        if !holdsRowsForCollapse, !isExpansionAnimationInFlight,
+           desiredPanelHeight <= panel.frame.height {
             setResultsViewportMotionHeight(nil)
         }
+        categoryBar.isHidden = !presentsCategoryRow
         scrollView.isHidden = !hasResults
         updateHeaderSeparatorVisibility()
     }
@@ -4165,6 +4345,11 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             NSLayoutConstraint.deactivate([pinned])
             NSLayoutConstraint.activate([fixed])
         } else if fixed.isActive {
+            // Cancellation can happen midway through growth or at a spring's short
+            // collapse frame. Keep the viewport independent until the current frame
+            // can contain its required top and bottom insets without negative height.
+            let minimumHeight = (resultsTopConstraint?.constant ?? 0) - pinned.constant
+            guard panel.frame.height >= minimumHeight else { return }
             NSLayoutConstraint.deactivate([fixed])
             NSLayoutConstraint.activate([pinned])
         }
@@ -4187,6 +4372,13 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     private func resizePanel(to height: CGFloat, display: Bool) {
+        // Catalog/icon refreshes can publish the same height while it is still growing.
+        // Keep that motion's original deadline instead of restarting its ease-out tail.
+        if theme.design == .minimal, display, panel.isVisible,
+           cachedExpansionAnimationDuration > 0,
+           (pendingExpansionTarget?.height ?? resizeTargetHeight) == height {
+            return
+        }
         let frame = LauncherPanelGeometry.resizing(panel.frame, toHeight: height)
         // A spring passing through the new height still has velocity to spend; retarget it
         // rather than stopping the window dead.
@@ -4196,9 +4388,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         if shouldAnimate {
             // Rows and text have already committed synchronously above this call. Only the
             // surface motion is deferred, so input and result delivery never wait for it.
-            // Minimal starts its nonblocking clock now: deferring its start adds a whole
-            // AppKit turn before the 80 ms motion can begin. Frames still step between
-            // events. A shrink waits briefly so a newer keystroke can keep the panel open.
+            // Minimal starts its display clock now. A shrink waits briefly so a newer
+            // keystroke can keep the panel open.
             let isShrinking = frame.height < panel.frame.height
             if theme.design == .minimal {
                 // A newer result set owns the next target, including its shrink wait.
@@ -4233,9 +4424,12 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
                 scheduleExpansionFlush(after: delay)
             }
         } else {
-            cancelPendingPanelMotion()
+            // Keep the viewport independent of the compact frame until the complete
+            // surface hierarchy has committed its new size, including instant growth.
+            cancelPendingPanelMotion(preservingResultsViewportHeight: true)
             releaseRowsHeldForClipping(clearResults: holdsRowsForCollapse)
             commitPanelFrame(frame, display: display)
+            setResultsViewportMotionHeight(nil)
         }
     }
 
@@ -4262,14 +4456,12 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         }
         let startHeight = panel.frame.height
         let targetHeight = target.height
-        // `setFrame(_:display:animate: true)` runs a blocking animation that holds every
-        // keystroke until it finishes. A nonblocking animation steps the same window-server
-        // frame between events, and a newer target restarts from the interpolated height.
+        // Use the native curve as a sampler, with frame delivery owned by the shared
+        // display link. Input never waits for a blocking AppKit window animation.
         let animation = LauncherPanelResizeAnimation(
             duration: cachedExpansionAnimationDuration,
             curve: LauncherMotionMetrics.minimalExpansionAnimationCurve,
             startTime: startTime,
-            now: motionTime,
             step: { [weak self] progress in
                 guard let self else { return }
                 let height = startHeight + (targetHeight - startHeight) * progress
@@ -4283,36 +4475,23 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             },
             completion: { [weak self] in
                 guard let self else { return }
-                self.resizeDeadline?.cancel()
-                self.resizeDeadline = nil
                 self.resizeAnimation = nil
+                self.resizeTargetHeight = nil
                 self.finishPanelMotion()
             }
         )
-        animation.frameRate = Float(panel.screen?.maximumFramesPerSecond ?? 60)
         resizeAnimation = animation
-        // Commit the first real frame immediately when a delayed flush finally runs.
-        // An already-expired motion completes here instead of getting another 80 ms.
-        animation.currentProgress = 0
-        guard resizeAnimation === animation else { return }
-        // NSAnimation's last run-loop frame can arrive after its duration, especially
-        // when the first table display is expensive. Commit the exact endpoint at the
-        // same run-loop deadline instead of waiting for another frame tick.
-        let remaining = max(0, startTime + cachedExpansionAnimationDuration - motionTime())
-        resizeDeadline = LauncherScheduledMotionCallback(after: remaining) { [weak self] in
-            guard let self else { return }
-            self.stopResizeAnimation()
-            self.finishPanelMotion()
-        }
-        animation.start()
+        resizeTargetHeight = targetHeight
+        // Prepare the frame for the next refresh immediately. Waiting for a newly created
+        // display link would leave a compact bar sitting still before the first growth.
+        stepMotion(at: max(motionTime(), startTime + refreshInterval))
+        if resizeAnimation != nil { motionClock.start(on: panel.screen) }
     }
 
     private func stopResizeAnimation() {
-        resizeDeadline?.cancel()
-        resizeDeadline = nil
-        guard let animation = resizeAnimation else { return }
         resizeAnimation = nil
-        animation.stop()
+        resizeTargetHeight = nil
+        if heightSpring == nil, appearMotion == nil { motionClock.stop() }
     }
 
     /// Starts Liquid Glass's height spring, or bends the running one toward a new height.
@@ -4385,7 +4564,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         guard appearMotion != nil else { return }
         appearMotion = nil
         applyPanelGeometry(appearFrame(scale: 1, height: panel.frame.height), display: panel.isVisible)
-        if heightSpring == nil { motionClock.stop() }
+        if heightSpring == nil, resizeAnimation == nil { motionClock.stop() }
     }
 
     /// The panel at `scale` times the theme's width about its current center. Each side
@@ -4403,16 +4582,23 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         )
     }
 
-    /// One display frame of Liquid Glass motion: the height spring moves the bottom edge,
-    /// the appearance pop moves the sides, and both commit in one geometry transaction.
+    /// One display frame: Minimal samples its ease-out curve; Liquid Glass samples its
+    /// height and appearance springs. Geometry commits with the rows in one transaction.
     func stepMotion(at time: CFTimeInterval) {
         lastMotionFrameTime = time
         guard panel.isVisible, !isNativeWindowDragActive else {
             // Dismissal and the end of a drag commit their own geometry.
             heightSpring = nil
             appearMotion = nil
+            resizeAnimation = nil
+            resizeTargetHeight = nil
             panel.alphaValue = 1
             motionClock.stop()
+            return
+        }
+        if let animation = resizeAnimation {
+            animation.advance(to: time)
+            if resizeAnimation == nil { motionClock.stop() }
             return
         }
         let tolerance = Double(LauncherMotionMetrics.springRestTolerance)
@@ -4552,6 +4738,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     /// Reloads the table without letting the accent selection drop out and return.
     private func reloadResultsPreservingSelection(_ entryID: String?) {
+        let scrollOrigin = scrollView.contentView.bounds.origin
         let row = LauncherSelection.preferredRow(preservingEntryID: entryID, in: results)
         performAutomaticSelectionChange {
             NSAnimationContext.runAnimationGroup { context in
@@ -4575,6 +4762,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
                 refreshSelectionAppearance()
             }
         }
+        scrollView.contentView.scroll(to: scrollOrigin)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
         // The same row index can now hold a different result, which the table does not
         // report as a selection change.
         updateSearchFieldResult()
@@ -4582,12 +4771,12 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     /// Drops any scheduled or in-flight transition, leaving the window frame where it is.
     /// Callers that need a specific frame commit it themselves.
-    private func cancelPendingPanelMotion() {
+    private func cancelPendingPanelMotion(preservingResultsViewportHeight: Bool = false) {
         expansionFlush?.cancel()
         expansionFlush = nil
         pendingExpansionTarget = nil
         pendingExpansionStartTime = nil
-        setResultsViewportMotionHeight(nil)
+        if !preservingResultsViewportHeight { setResultsViewportMotionHeight(nil) }
         stopResizeAnimation()
         heightSpring = nil
         if appearMotion == nil { motionClock.stop() }

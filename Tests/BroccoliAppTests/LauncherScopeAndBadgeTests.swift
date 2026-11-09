@@ -31,7 +31,9 @@ final class LauncherScopeAndBadgeTests: XCTestCase {
                 )
                 XCTAssertEqual(
                     token.minX,
-                    field.searchButtonBounds.maxX + LauncherSearchGeometry.leadingAccessoryTextGap,
+                    metrics.symbolSize > 0
+                        ? field.searchButtonBounds.maxX + LauncherSearchGeometry.leadingAccessoryTextGap
+                        : plainTextBounds.minX,
                     accuracy: 1,
                     "The scope token follows the magnifier"
                 )

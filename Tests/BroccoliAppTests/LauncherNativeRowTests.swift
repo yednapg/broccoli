@@ -115,15 +115,15 @@ final class LauncherNativeRowTests: XCTestCase {
                 XCTAssertEqual(row.layer?.backgroundColor?.alpha ?? 1, 0, "The band, not the cell, carries the selection. \(label)")
                 if contrast {
                     XCTAssertTrue(theme.selectionColor.isEqual(NSColor.controlAccentColor), label)
-                    XCTAssertTrue(title.textColor?.isEqual(NSColor.alternateSelectedControlTextColor) == true, label)
-                    XCTAssertTrue(shortcut.textColor?.isEqual(NSColor.alternateSelectedControlTextColor) == true, label)
+                    XCTAssertTrue(title.textColor?.isEqual(LauncherSemanticInk.accentText) == true, label)
+                    XCTAssertTrue(shortcut.textColor?.isEqual(LauncherSemanticInk.accentText) == true, label)
                 } else {
                     let selection = try XCTUnwrap(theme.selectionColor.usingColorSpace(.sRGB))
                     XCTAssertEqual(selection.redComponent, dark ? 35.0 / 255 : 0, accuracy: 0.0001, label)
                     XCTAssertEqual(selection.greenComponent, dark ? 35.0 / 255 : 0, accuracy: 0.0001, label)
                     XCTAssertEqual(selection.alphaComponent, dark ? 1 : 0.11, accuracy: 0.0001, label)
                     XCTAssertTrue(title.textColor?.isEqual(unselectedTitle) == true, "Selected titles keep their color. \(label)")
-                    XCTAssertTrue(shortcut.textColor?.isEqual(NSColor.tertiaryLabelColor) == true, label)
+                    XCTAssertTrue(shortcut.textColor?.isEqual(LauncherSemanticInk.secondary) == true, label)
                 }
                 row.setSelected(false)
                 XCTAssertNil(LauncherInkBlend.applied(to: band), label)
@@ -142,7 +142,7 @@ final class LauncherNativeRowTests: XCTestCase {
                     for: preferences, reducedTransparency: false, increasedContrast: contrast)
                 let label = "\(mode) contrast \(contrast)"
                 XCTAssertTrue(theme.selectionColor.isEqual(NSColor.controlAccentColor), label)
-                XCTAssertTrue(theme.selectedTextColor.isEqual(NSColor.alternateSelectedControlTextColor), label)
+                XCTAssertTrue(theme.selectedTextColor.isEqual(LauncherSemanticInk.accentText), label)
                 XCTAssertTrue(theme.selectionRecolorsContent, label)
                 XCTAssertTrue(theme.resultTitleColor.isEqual(NSColor.labelColor), label)
                 XCTAssertEqual(theme.resultHorizontalInset, 0, label)
@@ -167,7 +167,7 @@ final class LauncherNativeRowTests: XCTestCase {
         row.layoutSubtreeIfNeeded()
         XCTAssertEqual(row.selectionBandView.layer?.backgroundColor?.alpha ?? 1, 0, "Minimal selects the table row")
         let title = try XCTUnwrap(row.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == result.entry.title })
-        XCTAssertTrue(title.textColor?.isEqual(NSColor.alternateSelectedControlTextColor) == true)
+        XCTAssertTrue(title.textColor?.isEqual(LauncherSemanticInk.accentText) == true)
         XCTAssertEqual(
             title.alignmentRect(forFrame: title.frame).minX + LauncherMinimalMetrics.resultTableHorizontalInset,
             LauncherMinimalMetrics.resultTextLeadingInset,
@@ -247,7 +247,11 @@ final class LauncherNativeRowTests: XCTestCase {
             let otherRow = configuredRow(other, theme: theme, width: 620)
             let otherFields = otherRow.subviews.compactMap { $0 as? NSTextField }
             XCTAssertTrue(otherFields.filter { $0.alignment != .right }.dropFirst().allSatisfy(\.isHidden), other.entry.id)
-            XCTAssertTrue(otherFields.contains { !$0.isHidden && $0.alignment == .right }, other.entry.id)
+            if case .clipboardItem = other.entry.target {
+                XCTAssertFalse(otherFields.contains { !$0.isHidden && $0.alignment == .right }, "Unselected clipboard items keep their existing shortcut behavior")
+            } else {
+                XCTAssertTrue(otherFields.contains { !$0.isHidden && $0.alignment == .right }, other.entry.id)
+            }
         }
 
         let minimal = LauncherThemeController().descriptor(for: .defaults(design: .minimal))

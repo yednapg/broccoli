@@ -365,10 +365,46 @@ final class LauncherPanelPreparedViewTests: XCTestCase {
 
     func testNonactivatingPresentationKeepsTheSearchEditorReady() throws {
         _ = NSApplication.shared
+        final class NativeNonactivatingPanel: NSPanel {
+            override var canBecomeKey: Bool { true }
+            override var canBecomeMain: Bool { false }
+        }
+
+        let currentApplication = NSRunningApplication.current
+        let precedingApplication = NSWorkspace.shared.frontmostApplication
+        let frontmostPID = precedingApplication?.processIdentifier
+        let currentApplicationWasActive = currentApplication.isActive
+        let precedingApplicationWasActive = precedingApplication?.isActive
+        // AppKit can mark NSApp active while a nonactivating panel holds keyboard
+        // focus, even though the owning process never becomes the active app.
+        // Measure the native contract on this OS instead of assuming a version.
+        let nativePanelApplicationIsActive: Bool = {
+            let panel = NativeNonactivatingPanel(
+                contentRect: NSRect(x: -16000, y: -16000, width: 200, height: 60),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            panel.isReleasedWhenClosed = false
+            panel.hidesOnDeactivate = false
+            defer {
+                panel.orderOut(nil)
+                panel.close()
+            }
+            panel.orderFront(nil)
+            panel.makeKey()
+            XCTAssertTrue(panel.isKeyWindow)
+            XCTAssertEqual(currentApplication.isActive, currentApplicationWasActive)
+            XCTAssertEqual(precedingApplication?.isActive, precedingApplicationWasActive)
+            XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmostPID)
+            return NSApp.isActive
+        }()
+        XCTAssertEqual(currentApplication.isActive, currentApplicationWasActive)
+        XCTAssertEqual(precedingApplication?.isActive, precedingApplicationWasActive)
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmostPID)
+
         for design in LauncherDesign.allCases {
             for mode in [LauncherAppearanceMode.light, .dark] {
-                let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-                let applicationWasActive = NSApp.isActive
                 let controller = LauncherPanelController()
                 var preferences = LauncherAppearancePreferences.defaults(design: design)
                 preferences.mode = mode
@@ -379,7 +415,9 @@ final class LauncherPanelPreparedViewTests: XCTestCase {
                 XCTAssertTrue(window.styleMask.contains(.nonactivatingPanel))
                 XCTAssertTrue(window.isKeyWindow)
                 XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmostPID)
-                XCTAssertEqual(NSApp.isActive, applicationWasActive)
+                XCTAssertEqual(currentApplication.isActive, currentApplicationWasActive)
+                XCTAssertEqual(precedingApplication?.isActive, precedingApplicationWasActive)
+                XCTAssertEqual(NSApp.isActive, nativePanelApplicationIsActive)
                 XCTAssertTrue(controller.searchFieldView.needsPanelToBecomeKey)
                 let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
                 editor.insertText("focus fixture", replacementRange: NSRange(location: 0, length: 0))
@@ -401,7 +439,9 @@ final class LauncherPanelPreparedViewTests: XCTestCase {
                     XCTAssertEqual(controller.query, "focus fixture")
                     XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 3))
                     XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmostPID)
-                    XCTAssertEqual(NSApp.isActive, applicationWasActive)
+                    XCTAssertEqual(currentApplication.isActive, currentApplicationWasActive)
+                    XCTAssertEqual(precedingApplication?.isActive, precedingApplicationWasActive)
+                    XCTAssertEqual(NSApp.isActive, nativePanelApplicationIsActive)
                 }
             }
         }

@@ -478,12 +478,16 @@ final class LauncherModeTests: XCTestCase {
             return false
         }
 
+        let window = BroccoliAppTestWindows.window(size: NSSize(width: 320, height: 160), styleMask: [.titled])
+        window.contentView?.addSubview(recorder)
+        XCTAssertTrue(recorder.beginRecording())
         recorder.keyDown(with: try XCTUnwrap(shortcutEvent(modifiers: [.control])))
 
         XCTAssertEqual(attempted, controlSpace)
         XCTAssertEqual(recorder.configuration, .commandSpace)
 
         recorder.onChange = { _ in true }
+        XCTAssertTrue(recorder.beginRecording())
         recorder.keyDown(with: try XCTUnwrap(shortcutEvent(modifiers: [.control])))
         XCTAssertEqual(recorder.configuration, controlSpace)
     }

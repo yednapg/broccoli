@@ -23,7 +23,7 @@ final class LauncherSelectionBandTests: XCTestCase {
             let moved = try selectedCell(in: fixture.panel)
             assertFill(.controlAccentColor, on: moved)
             let title = try titleField(in: moved)
-            XCTAssertTrue(title.textColor?.isEqual(NSColor.alternateSelectedControlTextColor) == true)
+            XCTAssertTrue(title.textColor?.isEqual(LauncherSemanticInk.accentText) == true)
 
             fixture.search("screen ")
             try await fixture.waitFor {

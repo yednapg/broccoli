@@ -1,6 +1,63 @@
 @preconcurrency import AppKit
 import BroccoliCore
 
+/// Shared text ink for translucent surfaces. Resolve in the drawing appearance so
+/// the live launcher and its preview use the same foreground over native materials.
+enum LauncherSemanticInk {
+    static let secondaryOpacity: CGFloat = 0.72
+    static let secondary = NSColor(name: "LauncherSecondaryInk") { appearance in
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return (dark ? NSColor.white : NSColor.black).withAlphaComponent(secondaryOpacity)
+    }
+
+    static let accentText = NSColor(name: "LauncherAccentText") { appearance in
+        var resolved = NSColor.white
+        appearance.performAsCurrentDrawingAppearance {
+            guard let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) else { return }
+            func linear(_ value: CGFloat) -> CGFloat {
+                value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            let luminance = 0.2126 * linear(accent.redComponent)
+                + 0.7152 * linear(accent.greenComponent) + 0.0722 * linear(accent.blueComponent)
+            let whiteContrast = 1.05 / (luminance + 0.05)
+            let blackContrast = (luminance + 0.05) / 0.05
+            resolved = whiteContrast >= 4.5 || whiteContrast >= blackContrast ? .white : .black
+        }
+        return resolved
+    }
+}
+
+/// The query and a complete calculator answer share one line only when both fit.
+/// Live search and its Settings preview use the same font measurement and spacing.
+@MainActor
+enum LauncherInlineSuggestionLayout {
+    static let queryGap: CGFloat = 8
+    static let trailingPadding: CGFloat = 2
+
+    static func suggestionOriginX(query: String, font: NSFont, textOriginX: CGFloat) -> CGFloat {
+        let queryWidth = (query as NSString).size(withAttributes: [.font: font]).width
+        return ceil(textOriginX + queryWidth + queryGap)
+    }
+
+    static func requiredWidth(
+        query: String, suggestion: String, font: NSFont, textOriginX: CGFloat = 0
+    ) -> CGFloat {
+        let answerWidth = (suggestion as NSString).size(withAttributes: [.font: font]).width
+        return suggestionOriginX(query: query, font: font, textOriginX: textOriginX)
+            - textOriginX + ceil(answerWidth) + trailingPadding
+    }
+
+    static func fits(
+        query: String, suggestion: String, font: NSFont,
+        availableWidth: CGFloat, textOriginX: CGFloat = 0
+    ) -> Bool {
+        guard availableWidth.isFinite, availableWidth > 0,
+              !query.contains(where: \.isNewline), !suggestion.contains(where: \.isNewline) else { return false }
+        return requiredWidth(query: query, suggestion: suggestion, font: font, textOriginX: textOriginX)
+            <= floor(availableWidth)
+    }
+}
+
 /// Screen-space feedback while Window Server moves the launcher.
 enum LauncherAlignmentMetrics {
     /// A stable screen-space target; dragging the launcher never changes these anchors.
@@ -23,9 +80,10 @@ enum LauncherMinimalMetrics {
     /// The collapsed bar stays at this height. Result rows are shorter.
     static let searchHeight: CGFloat = 55
     static let rowHeight: CGFloat = 50
-    static let searchFontSize: CGFloat = 32
-    static let searchFontWeight = NSFont.Weight.light
-    /// Shortcuts, the clear button, and the header rule end this far from the right edge.
+    static let searchFontSize: CGFloat = 26
+    static let searchFontWeight = NSFont.Weight.regular
+    /// The query, result icons, and header rule share this outer horizontal inset.
+    /// Shortcuts and the clear button end the same distance from the right edge.
     static let contentHorizontalInset: CGFloat = 12
     static var searchHorizontalInset: CGFloat { contentHorizontalInset }
     /// The caret runs from the query font's ascender to its descender.
@@ -34,7 +92,6 @@ enum LauncherMinimalMetrics {
         return font.ascender - font.descender
     }
     /// The bar leaves this much space above and below the caret, rounded to a Retina pixel.
-    /// The caret keeps the same distance from the left edge, so all three sides match.
     static var searchCaretMargin: CGFloat {
         ((searchHeight - searchCaretHeight) / 2 * 2).rounded() / 2
     }
@@ -42,7 +99,7 @@ enum LauncherMinimalMetrics {
     static let insertionPointWidth: CGFloat = 2
     /// The query's insertion line, measured from the panel's left edge. The caret is centered
     /// on it and a text selection starts on it.
-    static var searchLeadingInset: CGFloat { searchCaretMargin + insertionPointWidth / 2 }
+    static var searchLeadingInset: CGFloat { contentHorizontalInset }
     /// The field's alignment rect is what the leading constraint positions, but AppKit draws
     /// the query two points to the left of it and the caret another half point before that.
     static let queryOriginCorrection: CGFloat = 2.5
@@ -95,6 +152,8 @@ enum LauncherMinimalMetrics {
     static let resultIconBody: CGFloat = 34
     /// SF Symbols sit on a plate the size of a Settings icon. The glyph is smaller than the plate.
     static let resultSymbolGlyphSize: CGFloat = 18
+    /// Balance the clipboard strokes inside its plate (measured at Retina scale).
+    static let clipboardSymbolOpticalOffset = NSPoint(x: 0.5, y: 0.5)
     static let resultSymbolTileCornerRatio: CGFloat = 0.22
     /// Sampled from the dark Settings pane artwork, which reads as a plate rather than pure black.
     static let resultSymbolTileDark = NSColor(srgbRed: 28.0 / 255, green: 28.0 / 255, blue: 28.0 / 255, alpha: 1)
@@ -106,12 +165,9 @@ enum LauncherMinimalMetrics {
     static let resultShortcutFontSize: CGFloat = 16
     static let resultShortcutFontWeight = NSFont.Weight.regular
     /// Subtitles and unselected shortcuts share one ink: the label color at this opacity.
-    static let secondaryInkOpacity: CGFloat = 0.40
+    static let secondaryInkOpacity = LauncherSemanticInk.secondaryOpacity
     /// Resolved against the drawing appearance, as a semantic label color is.
-    static let secondaryInk = NSColor(name: "LauncherMinimalSecondaryInk") { appearance in
-        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        return (isDark ? NSColor.white : NSColor.black).withAlphaComponent(secondaryInkOpacity)
-    }
+    static let secondaryInk = LauncherSemanticInk.secondary
     /// Lowers a centered title stack so the rendered letters share the row's midpoint.
     /// The line boxes sit one point high once AppKit has drawn them.
     static let resultTextOpticalLift: CGFloat = -1
@@ -338,20 +394,10 @@ enum LauncherLiquidGlassMetrics {
         return [0, customColourMiddleLocation * fraction, fraction].map { NSNumber(value: Double($0)) }
     }
 
-    /// The results island covers this much of the bar island's lower edge, where the bar's
-    /// glass draws its bottom rim: 1.5 points of rim and the start of its glow.
-    static let barRimCover: CGFloat = 2
-    /// Inside that edge the results island fades out over this distance, so the two islands'
-    /// glass blends instead of tracing the bar's ends. Wider reaches the query's line.
-    static let islandBlend: CGFloat = 16
-    /// The bar's glass reaches this far under the results island's opaque edge, so
-    /// antialiasing never leaves a crack between the islands.
-    static let islandSeamOverlap: CGFloat = 0.5
-
     /// Every Dark ink is a neutral lift added to the glass (plus-lighter), so its color
-    /// comes from the wallpaper. The placeholder, magnifier, and clear button match
-    /// The reference interface's +125 per channel.
-    static let darkInkLift: CGFloat = 0.49
+    /// comes from the wallpaper. The placeholder also needs 4.5:1 over controlled
+    /// Dark surfaces, so its lift is stronger than the original +125 sample.
+    static let darkInkLift: CGFloat = 0.55
     /// The reference interface's placeholder, magnifier, and clear button stop brightening at this gray:
     /// over bright glass they measured a neutral (242,242,242), min(fill + 125, 242) per
     /// channel. Glyph copies in this gray take the darker of themselves and what is beneath.
@@ -359,9 +405,9 @@ enum LauncherLiquidGlassMetrics {
     static let darkQueryLift: CGFloat = 0.88
     static let darkRuleLift: CGFloat = 0.12
     /// Light placeholder, magnifier, and clear button: black at this opacity subtracted from
-    /// the glass (plus-darker), which matches the reference interface's −124 per channel on clean stems and
-    /// keeps the wallpaper's hue.
-    static let lightInkOpacity: CGFloat = 0.485
+    /// the glass (plus-darker). The contrast-tested strength keeps the wallpaper
+    /// hue while meeting 4.5:1 over the controlled Light surfaces.
+    static let lightInkOpacity: CGFloat = 0.55
     /// Light typed query: black at this opacity subtracted from the glass, the reference interface's
     /// fill − 179 per channel, the same hue-carrying ink as its result titles.
     static let lightQueryOpacity: CGFloat = 0.70
@@ -594,20 +640,20 @@ struct LauncherThemeDescriptor {
     var resultSubtitleColor: NSColor {
         switch design {
         case .minimal: minimalSecondaryInk
-        case .liquidGlass: .secondaryLabelColor
+        case .liquidGlass: LauncherSemanticInk.secondary
         }
     }
 
     var resultShortcutColor: NSColor {
         switch design {
         case .minimal: minimalSecondaryInk
-        case .liquidGlass: .tertiaryLabelColor
+        case .liquidGlass: LauncherSemanticInk.secondary
         }
     }
 
-    /// Increase Contrast keeps the system's stronger secondary label.
+    /// Increase Contrast uses the system's full-strength label.
     private var minimalSecondaryInk: NSColor {
-        environment.increasesContrast ? .secondaryLabelColor : LauncherMinimalMetrics.secondaryInk
+        environment.increasesContrast ? .labelColor : LauncherMinimalMetrics.secondaryInk
     }
 
     var searchPlaceholderColor: NSColor {
@@ -617,7 +663,7 @@ struct LauncherThemeDescriptor {
             // The reference interface's placeholder over glass.
             return searchIconColor
         case .minimal:
-            return .placeholderTextColor
+            return LauncherSemanticInk.secondary
         }
     }
 
@@ -1019,8 +1065,8 @@ final class LauncherThemeController {
                         : LauncherMinimalMetrics.darkOpaqueBackground)
                     : NSColor(calibratedWhite: 0.93, alpha: 1),
                 selectionColor: .controlAccentColor,
-                selectedTextColor: .alternateSelectedControlTextColor,
-                selectedShortcutTextColor: .alternateSelectedControlTextColor,
+                selectedTextColor: LauncherSemanticInk.accentText,
+                selectedShortcutTextColor: LauncherSemanticInk.accentText,
                 hasShadow: true,
                 showsSubtitles: preferences.showsSubtitles,
                 showsShortcuts: preferences.showsShortcuts,
@@ -1058,8 +1104,8 @@ final class LauncherThemeController {
                             green: LauncherLiquidGlassMetrics.darkSelectionLift,
                             blue: LauncherLiquidGlassMetrics.darkSelectionLift, alpha: 1)
                         : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: LauncherLiquidGlassMetrics.lightSelectionOpacity)),
-                selectedTextColor: .alternateSelectedControlTextColor,
-                selectedShortcutTextColor: .alternateSelectedControlTextColor,
+                selectedTextColor: LauncherSemanticInk.accentText,
+                selectedShortcutTextColor: LauncherSemanticInk.accentText,
                 // The glass brings no shadow of its own. The native window shadow, tracing
                 // the capsule, draws the contact line and the rim at the capsule's ends.
                 hasShadow: true,
