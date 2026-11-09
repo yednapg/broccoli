@@ -5,6 +5,7 @@ struct FilesSettingsPane: View {
     let destination: SettingsDestination
     @ObservedObject var preferences: AppPreferences
     let onNavigate: (SettingsDestination) -> Void
+    @State private var selectedFolderID: String?
     @State private var folderIssues: [String: FileSearchAccessIssue] = [:]
 
     @ViewBuilder
@@ -38,13 +39,10 @@ struct FilesSettingsPane: View {
                     }
                 }
                 .disabled(!preferences.fileSearch.enabled)
-                NativeSettingsRow(symbol: "circle.dashed", title: "Search Index Status", subtitle: "Availability is checked when a file query starts") {
-                    SettingsStatusAccessory(title: "On Demand", color: .secondary, showsIndicator: true)
-                }
             }
             NativeSettingsCard("Search Locations") {
-                NativeSettingsRow(symbol: "folder", title: "Search", subtitle: "Limit file search to the folders you choose") {
-                    Picker("Search Locations", selection: Binding(
+                NativeSettingsRow(symbol: "folder", title: "Search Scope", subtitle: FileSearchSettingsPresentation.scopeDescription(preferences.fileSearch.scope)) {
+                    Picker("Search Scope", selection: Binding(
                         get: { preferences.fileSearch.scope },
                         set: { scope in
                             var value = preferences.fileSearch
@@ -55,37 +53,7 @@ struct FilesSettingsPane: View {
                         ForEach(FileSearchScope.allCases) { scope in Text(scope.title).tag(scope) }
                     }
                     .labelsHidden()
-                    .accessibilityLabel("Search Locations")
-                }
-                if preferences.fileSearch.scope == .allLocations {
-                    NativeSettingsRow(symbol: "house", title: "Home and Mounted Volumes", subtitle: "Protected folders need your permission before their files can appear") {
-                        SettingsStatusAccessory(title: "Included")
-                    }
-                } else if preferences.fileSearch.folders.isEmpty {
-                    NativeSettingsRow(title: "No Folders Selected", subtitle: "Add a folder to start searching. Other locations will not be searched.") {
-                        EmptyView()
-                    }
-                }
-                ForEach(preferences.fileSearch.folders) { folder in
-                    NativeSettingsRow(symbol: "folder", title: URL(fileURLWithPath: folder.path).lastPathComponent, subtitle: folder.path) {
-                        HStack {
-                            if let issue = folderIssues[folder.path] {
-                                Button(issue.reason == .accessRequired ? "Allow Access…" : "Locate…") {
-                                    addFolders(startingAt: URL(fileURLWithPath: folder.path), replacing: folder.path)
-                                }
-                                .accessibilityLabel("Allow access to \(folder.path)")
-                            }
-                            Button("Remove", role: .destructive) {
-                                var value = preferences.fileSearch
-                                value.folders.removeAll { $0.id == folder.id }
-                                preferences.fileSearch = value
-                            }
-                            .accessibilityLabel("Remove \(folder.path) from search folders")
-                        }
-                    }
-                }
-                NativeSettingsRow(title: "Search Folders", subtitle: "Choosing a folder also allows Broccoli to search inside it") {
-                    Button("Add Folder…") { addFolders() }
+                    .accessibilityLabel("Search Scope")
                 }
                 SettingsNavigationRow(
                     symbol: "eye.slash",
@@ -96,25 +64,100 @@ struct FilesSettingsPane: View {
                 }
             }
             .disabled(!preferences.fileSearch.enabled)
-            NativeSettingsCard("Keyboard") {
-                NativeSettingsRow(title: "Return") { SettingsStatusAccessory(title: "Open Item") }
-                NativeSettingsRow(title: "Command–Return") { SettingsStatusAccessory(title: "Reveal in Finder") }
+            NativeSettingsCard(preferences.fileSearch.scope == .allLocations ? "Folder Access" : "Search Folders") {
+                folderList
             }
-            SettingsFootnote(
-                symbol: "checkmark.shield",
-                text: "File queries and opened result paths are never stored. Your chosen search folders are saved on this Mac. Search uses the system search index; excluded and inaccessible locations stay excluded."
-            )
+            .id("Search Folders")
+            .disabled(!preferences.fileSearch.enabled)
         }
+    }
+
+    private var folderList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if preferences.fileSearch.scope == .allLocations {
+                Text("Saved permissions allow access inside these folders without limiting the search scope.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(SettingsShellLayout.rowHorizontalPadding)
+            }
+            NativeSettingsFittedList(items: preferences.fileSearch.folders, selection: $selectedFolderID) { folder in
+                HStack(spacing: 8) {
+                    Image(systemName: "folder")
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(URL(fileURLWithPath: folder.path).lastPathComponent)
+                            .lineLimit(1)
+                        Text(folder.path)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 0)
+                    if let issue = folderIssues[folder.path] {
+                        Button(issue.reason == .accessRequired ? "Allow Access…" : "Locate…") {
+                            addFolders(startingAt: URL(fileURLWithPath: folder.path), replacing: folder.path)
+                        }
+                        .buttonStyle(.borderless)
+                        .fixedSize()
+                        .accessibilityLabel(FileSearchSettingsPresentation.recoveryLabel(for: issue, path: folder.path))
+                    }
+                }
+                .help(folder.path)
+            }
+            .accessibilityLabel(preferences.fileSearch.scope == .allLocations ? "Folder Access" : "Search Folders")
+            .overlay {
+                if preferences.fileSearch.folders.isEmpty {
+                    Text(preferences.fileSearch.scope == .allLocations
+                         ? "No saved folder access. Add a folder to allow access inside it."
+                         : "No folders selected. Add a folder to search; other locations will not be searched.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding()
+                        .allowsHitTesting(false)
+                }
+            }
+            NativeSettingsDivider()
+            HStack(spacing: 12) {
+                Button { addFolders() } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("Add Folder")
+                .help("Choose a folder and allow Broccoli to search inside it.")
+                Button { removeSelectedFolder() } label: {
+                    Image(systemName: "minus")
+                }
+                .disabled(!preferences.fileSearch.folders.contains { $0.id == selectedFolderID })
+                .accessibilityLabel("Remove Selected Folder")
+                .help("Remove this folder from the list without deleting its files.")
+                Spacer()
+            }
+            .buttonStyle(.borderless)
+            .padding(.horizontal, SettingsShellLayout.rowHorizontalPadding)
+            .padding(.vertical, 8)
+        }
+        .onChange(of: preferences.fileSearch.folders) { _, folders in
+            if !folders.contains(where: { $0.id == selectedFolderID }) {
+                selectedFolderID = nil
+            }
+        }
+    }
+
+    private func removeSelectedFolder() {
+        guard let selectedFolderID else { return }
+        var value = preferences.fileSearch
+        value.folders.removeAll { $0.id == selectedFolderID }
+        preferences.fileSearch = value
+        self.selectedFolderID = nil
     }
 
     private func addFolders(startingAt url: URL? = nil, replacing path: String? = nil) {
         let folders = FileSearchFolderAccess.chooseFolders(startingAt: url)
         guard !folders.isEmpty else { return }
-        var value = preferences.fileSearch
-        if let path { value.folders.removeAll { $0.path == path } }
-        folders.forEach { value.remember($0) }
-        value.scope = .selectedFolders
-        preferences.fileSearch = value
+        preferences.fileSearch = FileSearchSettingsPresentation.adding(
+            folders, replacing: path, to: preferences.fileSearch
+        )
     }
 
     private func refreshFolderAccess() async {
@@ -128,9 +171,6 @@ struct FilesSettingsPane: View {
 
     private var excludedLocationsDestination: some View {
         Group {
-            SettingsDestinationIntro(
-                "These privacy and reliability exclusions always apply to file search."
-            )
             NativeSettingsCard("Always Excluded") {
                 NativeSettingsRow(symbol: "folder.badge.minus", title: "Hidden Items", subtitle: "Names beginning with a period are excluded")
                 NativeSettingsRow(symbol: "books.vertical", title: "Library", subtitle: "Your ~/Library folder is excluded")
@@ -138,13 +178,36 @@ struct FilesSettingsPane: View {
                 NativeSettingsRow(symbol: "internaldrive", title: "System Locations", subtitle: "System, Library, private, usr, bin, and sbin are excluded")
                 NativeSettingsRow(symbol: "lock", title: "Inaccessible Paths", subtitle: "Locations macOS does not permit are skipped")
             }
-            SettingsFootnote(
-                symbol: "checkmark.shield",
-                text: "Broccoli never recursively scans these locations."
-            )
         }
     }
 
 
 }
 
+
+enum FileSearchSettingsPresentation {
+    static func adding(
+        _ folders: [FileSearchFolder],
+        replacing path: String? = nil,
+        to preferences: FileSearchPreferences
+    ) -> FileSearchPreferences {
+        guard !folders.isEmpty else { return preferences }
+        var value = preferences
+        if let path { value.folders.removeAll { $0.path == path } }
+        folders.forEach { value.remember($0) }
+        return value
+    }
+
+    static func scopeDescription(_ scope: FileSearchScope) -> String {
+        switch scope {
+        case .allLocations:
+            "Search accessible files in your home folder and mounted volumes"
+        case .selectedFolders:
+            "Search only inside the folders listed below"
+        }
+    }
+
+    static func recoveryLabel(for issue: FileSearchAccessIssue, path: String) -> String {
+        issue.reason == .accessRequired ? "Allow access to \(path)" : "Locate \(path)"
+    }
+}

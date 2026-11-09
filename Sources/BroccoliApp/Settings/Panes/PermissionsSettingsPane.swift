@@ -3,13 +3,12 @@ import SwiftUI
 
 struct PermissionsSettingsPane: View {
     let destination: SettingsDestination
-    @ObservedObject var preferences: AppPreferences
-    let onClearUsage: () -> Void
     let onExportDiagnostics: () -> Void
     let onNavigate: (SettingsDestination) -> Void
 
-    @State private var confirmClearUsage = false
     @State private var automationPermission: AutomationPermissionState = .checking
+    @State private var accessibilityTrusted = AccessibilityPermissionChecker.isTrusted
+    @State private var permissionRefresh = 0
 
     @ViewBuilder
     var body: some View {
@@ -20,20 +19,22 @@ struct PermissionsSettingsPane: View {
                 privacy
             }
         }
-        .alert("Clear Learned Usage?", isPresented: $confirmClearUsage) {
-            Button("Cancel", role: .cancel) {}
-            Button("Clear Learned Usage", role: .destructive, action: onClearUsage)
-        } message: {
-            Text("This resets local result ranking. Your preferences and clipboard history are not affected.")
+        .task(id: permissionRefresh) {
+            automationPermission = .checking
+            let state = await AutomationPermissionChecker.current()
+            guard !Task.isCancelled else { return }
+            automationPermission = state
+            accessibilityTrusted = AccessibilityPermissionChecker.isTrusted
         }
-        .task {
-            automationPermission = await AutomationPermissionChecker.current()
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            accessibilityTrusted = AccessibilityPermissionChecker.isTrusted
+            permissionRefresh += 1
         }
     }
 
     private var privacy: some View {
         Group {
-            NativeSettingsCard("Permissions") {
+            NativeSettingsCard() {
                 Button { onNavigate(.automation) } label: {
                     NativeSettingsRow(symbol: "gearshape.2", title: "Automation", subtitle: "Required only for appearance and confirmed power actions") {
                         HStack(spacing: 6) {
@@ -47,35 +48,29 @@ struct PermissionsSettingsPane: View {
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }.buttonStyle(.plain)
-                NativeSettingsRow(
-                    symbol: "accessibility",
-                    title: "Window Control",
-                    subtitle: "Managed in \(WindowManagementPermissionPresentation.settingsName)"
-                ) {
-                    SettingsStatusAccessory(
-                        title: AccessibilityPermissionChecker.isTrusted ? "Granted" : "On Demand",
-                        color: AccessibilityPermissionChecker.isTrusted ? .green : .secondary,
-                        showsIndicator: true
-                    )
+                Button { onNavigate(.section(.windows)) } label: {
+                    NativeSettingsRow(
+                        symbol: "accessibility",
+                        title: "Window Control",
+                        subtitle: "Review access in \(WindowManagementPermissionPresentation.settingsName)"
+                    ) {
+                        HStack(spacing: 8) {
+                            SettingsStatusAccessory(
+                                title: accessibilityTrusted ? "Active" : "Access Not Active",
+                                color: accessibilityTrusted ? .green : .secondary,
+                                showsIndicator: true
+                            )
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
-                NativeSettingsRow(symbol: "folder", title: "Files & Folders", subtitle: "Availability is checked when a file query starts") {
-                    SettingsStatusAccessory(title: "On Demand", color: .secondary, showsIndicator: true)
-                }
-            }
-            NativeSettingsCard("Local Data") {
-                NativeSettingsRow(symbol: "waveform.path.ecg", title: "Learned Usage", subtitle: "Selection counts used for adaptive ranking") {
-                    Button("Clear…") { confirmClearUsage = true }
-                }
-                NativeSettingsRow(symbol: "clipboard", title: "Clipboard History", subtitle: "Encrypted locally when enabled") {
-                    SettingsStatusAccessory(
-                        title: preferences.clipboard.enabled ? "On" : "Off",
-                        color: preferences.clipboard.enabled ? .green : .secondary,
-                        showsIndicator: true
-                    )
-                }
-                NativeSettingsRow(symbol: "internaldrive", title: "Application Catalog", subtitle: "Cached locally for faster startup") {
-                    SettingsStatusAccessory(title: "Local", color: .green, showsIndicator: true)
-                }
+                .buttonStyle(.plain)
+                SettingsNavigationRow(
+                    title: "Files & Folders",
+                    subtitle: "Access and the system index are checked when a file search starts"
+                ) { onNavigate(.section(.files)) }
+
             }
             NativeSettingsCard("Diagnostics") {
                 Button(action: onExportDiagnostics) {
@@ -84,54 +79,26 @@ struct PermissionsSettingsPane: View {
                         title: "Export Diagnostics",
                         subtitle: "JSON without queries, titles, paths, or clipboard data"
                     ) {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 12))
                             .foregroundStyle(.tertiary)
                     }
                 }
                 .buttonStyle(.plain)
             }
-            SettingsFootnote(
-                symbol: "lock.fill",
-                text: "Broccoli sends no telemetry, analytics, queries, or usage history."
-            )
         }
     }
 
     private var automationDestination: some View {
-        Group {
-            SettingsDestinationIntro(
-                "Broccoli asks only when a protected action is used for the first time."
-            )
-            NativeSettingsCard("System Events") {
-                AutomationStatusRow(state: automationPermission)
-                    .frame(minHeight: 54)
-                NativeSettingsRow(
-                    symbol: "circle.lefthalf.filled",
-                    title: "Protected Actions",
-                    subtitle: "Dark Mode and confirmed power actions require Automation"
-                ) {
-                    SettingsStatusAccessory(title: "On First Use", color: .orange, showsIndicator: true)
-                }
-            }
-            HStack(spacing: 8) {
-                Spacer()
-                Button("Refresh Status", action: refreshAutomationPermission)
-                if automationPermission == .denied {
-                    Button("Open Privacy Settings…", action: openAutomationSettings)
-                        .nativeSettingsProminentGlassButtonStyle()
-                }
-            }
-            SettingsFootnote(
-                symbol: "lock.open",
-                text: "Search, application launching, audio controls, and file search do not require Automation."
-            )
-        }
+        AutomationSettingsContent(
+            state: automationPermission,
+            onRefresh: refreshAutomationPermission,
+            onOpenSettings: openAutomationSettings
+        )
     }
 
     private func refreshAutomationPermission() {
-        automationPermission = .checking
-        Task { automationPermission = await AutomationPermissionChecker.current() }
+        permissionRefresh += 1
     }
 
     private func openAutomationSettings() {
@@ -151,5 +118,25 @@ struct PermissionsSettingsPane: View {
     }
 
 
+}
+
+struct AutomationSettingsContent: View {
+    let state: AutomationPermissionState
+    let onRefresh: () -> Void
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        NativeSettingsCard("System Events") {
+            AutomationStatusRow(state: state, onRefresh: onRefresh)
+            NativeSettingsRow(
+                title: "Automation Settings",
+                subtitle: "Manage Broccoli’s access to System Events"
+            ) {
+                Button("Open Settings…", action: onOpenSettings)
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Open Automation Settings")
+            }
+        }
+    }
 }
 

@@ -3,24 +3,15 @@ import SwiftUI
 
 struct SearchSettingsPane: View {
     @ObservedObject var preferences: AppPreferences
-    let onClearUsage: () -> Void
-
-    @State private var confirmClearUsage = false
 
     var body: some View {
         search
-            .alert("Clear Learned Usage?", isPresented: $confirmClearUsage) {
-                Button("Cancel", role: .cancel) {}
-                Button("Clear Learned Usage", role: .destructive, action: onClearUsage)
-            } message: {
-                Text("This resets local result ranking. Your preferences and clipboard history are not affected.")
-            }
     }
 
     private var search: some View {
         Group {
             NativeSettingsCard("Result Sources") {
-                NativeSettingsRow(symbol: "app", title: "Applications", subtitle: "Installed apps from standard folders and system search discovery") {
+                NativeSettingsRow(symbol: "app", title: "Applications", subtitle: "Find applications installed on this Mac") {
                     Toggle("", isOn: $preferences.applicationsEnabled)
                         .labelsHidden()
                         .settingsToggleAccessibility("Include Applications", isOn: preferences.applicationsEnabled)
@@ -30,7 +21,7 @@ struct SearchSettingsPane: View {
                         .labelsHidden()
                         .settingsToggleAccessibility("Include System Settings", isOn: preferences.settingsEnabled)
                 }
-                NativeSettingsRow(symbol: "bolt", title: "System Actions", subtitle: "Built-in audited commands") {
+                NativeSettingsRow(symbol: "bolt", title: "System Actions", subtitle: "Commands for your Mac, such as volume and appearance") {
                     Toggle("", isOn: $preferences.actionsEnabled)
                         .labelsHidden()
                         .settingsToggleAccessibility("Include System Actions", isOn: preferences.actionsEnabled)
@@ -42,7 +33,7 @@ struct SearchSettingsPane: View {
                         .labelsHidden()
                         .settingsToggleAccessibility("Show Recent Selections", isOn: preferences.recentItemsEnabled)
                 }
-                NativeSettingsRow(title: "Adaptive Ranking", subtitle: "Improve ordering from selections stored only on this Mac") {
+                NativeSettingsRow(title: "Adaptive Ranking", subtitle: "Improve result ordering based on your selections") {
                     Toggle("", isOn: $preferences.adaptiveRankingEnabled)
                         .labelsHidden()
                         .settingsToggleAccessibility("Use Adaptive Ranking", isOn: preferences.adaptiveRankingEnabled)
@@ -57,24 +48,7 @@ struct SearchSettingsPane: View {
                     .frame(width: 140)
                     .accessibilityLabel("Web Search")
                 }
-                Button { confirmClearUsage = true } label: {
-                    NativeSettingsRow(
-                        symbol: "trash",
-                        title: "Clear Learned Usage…",
-                        subtitle: "Return result ordering to its default state"
-                    ) {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.red)
             }
-            SettingsFootnote(
-                symbol: "lock.fill",
-                text: "Search queries are never saved. A query leaves this Mac only when you choose a web search."
-            )
         }
     }
 

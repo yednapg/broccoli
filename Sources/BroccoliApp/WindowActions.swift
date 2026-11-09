@@ -463,6 +463,22 @@ struct WindowManagementPreferences: Codable, Equatable, Sendable {
         }
     }
 
+    /// Includes removed defaults and shortcuts assigned to custom layouts or workspaces.
+    var hasModifiedShortcuts: Bool {
+        shortcuts != Self().shortcuts
+            || !unassignedShortcuts.isEmpty
+            || customLayouts.contains { $0.shortcut != nil }
+            || workspaces.contains { $0.shortcut != nil }
+    }
+
+    /// Resets only shortcut assignments, preserving feature enablement and window settings.
+    mutating func resetShortcutsToDefaults() {
+        shortcuts = Self().shortcuts
+        unassignedShortcuts = []
+        for index in customLayouts.indices { customLayouts[index].shortcut = nil }
+        for index in workspaces.indices { workspaces[index].shortcut = nil }
+    }
+
     /// Moves the window shortcuts to the recommended Control-Option set. Actions that ship with
     /// a shortcut get theirs, an action the user assigned gets its recommended shortcut when it
     /// has one, and any other shortcut macOS keeps for itself is removed.

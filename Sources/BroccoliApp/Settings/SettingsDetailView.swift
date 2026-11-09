@@ -6,12 +6,14 @@ import SwiftUI
 /// router state-free prevents a change in one feature from invalidating every Settings page.
 struct SettingsDetailView: View {
     let destination: SettingsDestination
+    var revealTarget: String? = nil
     let context: BroccoliSettingsContext
     let onNavigate: (SettingsDestination) -> Void
 
     var body: some View {
         NativeSettingsPane(
-            title: destination.title
+            title: destination.title,
+            revealTarget: revealTarget
         ) {
             pageContent
         }
@@ -27,6 +29,7 @@ struct SettingsDetailView: View {
                 destination: destination,
                 preferences: context.preferences,
                 initialShortcutError: context.initialShortcutError,
+                runtimeStatus: context.runtimeStatus,
                 onShortcutChanged: context.onShortcutChanged,
                 onNavigate: onNavigate
             )
@@ -36,10 +39,7 @@ struct SettingsDetailView: View {
                 previewRenderer: context.previewRenderer
             )
         case .search:
-            SearchSettingsPane(
-                preferences: context.preferences,
-                onClearUsage: context.onClearUsage
-            )
+            SearchSettingsPane(preferences: context.preferences)
         case .files:
             FilesSettingsPane(
                 destination: destination,
@@ -61,9 +61,10 @@ struct SettingsDetailView: View {
             WindowManagementSettingsPane(
                 preferences: context.preferences,
                 initialWindowShortcutError: context.initialWindowShortcutError,
+                runtimeStatus: context.runtimeStatus,
                 onWindowShortcutChanged: context.onWindowShortcutChanged,
                 onWindowShortcutsEnabledChanged: context.onWindowShortcutsEnabledChanged,
-                onUseRecommendedWindowShortcuts: context.onUseRecommendedWindowShortcuts,
+                onResetWindowShortcutsToDefaults: context.onResetWindowShortcutsToDefaults,
                 onCaptureWorkspace: context.onCaptureWorkspace
             )
         case .actions:
@@ -71,8 +72,6 @@ struct SettingsDetailView: View {
         case .privacy:
             PermissionsSettingsPane(
                 destination: destination,
-                preferences: context.preferences,
-                onClearUsage: context.onClearUsage,
                 onExportDiagnostics: context.onExportDiagnostics,
                 onNavigate: onNavigate
             )

@@ -2712,13 +2712,13 @@ final class LauncherAppearanceTests: XCTestCase {
     func testSettingsShellUsesCherrySceneGeometry() {
         XCTAssertEqual(SettingsShellLayout.sidebarWidth, 209)
         XCTAssertEqual(SettingsShellLayout.contentWidth, 980)
-        XCTAssertEqual(SettingsShellLayout.searchFieldControlSize, .extraLarge)
+        XCTAssertEqual(SettingsShellLayout.searchFieldControlSize, .large)
         XCTAssertEqual(SettingsShellLayout.sidebarLabelFontSize, 14)
         XCTAssertEqual(
             SettingsShellLayout.searchFieldFontSize,
             SettingsShellLayout.sidebarLabelFontSize
         )
-        XCTAssertEqual(SettingsShellLayout.sidebarRowContentHeight, 28)
+        XCTAssertEqual(SettingsShellLayout.sidebarRowContentHeight, 22)
         XCTAssertEqual(SettingsShellLayout.sidebarIconCanvasSize, 18)
         XCTAssertEqual(SettingsShellLayout.sidebarIconTrailingPadding, 3)
         XCTAssertEqual(SettingsWindowGeometry.initialContentSize.width, SettingsShellLayout.contentWidth)
@@ -2791,8 +2791,8 @@ final class LauncherAppearanceTests: XCTestCase {
 
         SettingsNativeSearchFieldAppearance.apply(to: field)
 
-        XCTAssertEqual(field.controlSize, .extraLarge)
-        XCTAssertEqual(field.intrinsicContentSize.height, 36)
+        XCTAssertEqual(field.controlSize, .large)
+        XCTAssertEqual(field.intrinsicContentSize.height, 28)
         XCTAssertEqual(field.font?.pointSize, SettingsShellLayout.searchFieldFontSize)
     }
 
@@ -2903,10 +2903,10 @@ final class LauncherAppearanceTests: XCTestCase {
         XCTAssertFalse(shell.canGoBack)
         XCTAssertFalse(shell.canGoForward)
 
-        shell.navigate(to: .launcherPreview)
-        XCTAssertEqual(shell.selection, .appearance)
-        XCTAssertEqual(shell.destination, .launcherPreview)
-        XCTAssertEqual(shell.destination.title, "Launcher Preview")
+        shell.navigate(to: .excludedLocations)
+        XCTAssertEqual(shell.selection, .files)
+        XCTAssertEqual(shell.destination, .excludedLocations)
+        XCTAssertEqual(shell.destination.title, "Excluded Locations")
         XCTAssertTrue(shell.canGoBack)
         XCTAssertFalse(shell.canGoForward)
 
@@ -2916,7 +2916,7 @@ final class LauncherAppearanceTests: XCTestCase {
         XCTAssertTrue(shell.canGoForward)
 
         shell.goForward()
-        XCTAssertEqual(shell.destination, .launcherPreview)
+        XCTAssertEqual(shell.destination, .excludedLocations)
         XCTAssertTrue(shell.canGoBack)
         XCTAssertFalse(shell.canGoForward)
     }
@@ -2927,13 +2927,13 @@ final class LauncherAppearanceTests: XCTestCase {
         shell.searchQuery = "preview"
         shell.isSearchPresented = true
 
-        shell.navigate(to: .launcherPreview)
+        shell.navigate(to: .excludedLocations)
         shell.selectSection(.files)
         XCTAssertEqual(shell.searchQuery, "")
         XCTAssertFalse(shell.isSearchPresented)
         XCTAssertEqual(shell.selection, .files)
         XCTAssertEqual(shell.destination, .section(.files))
-        XCTAssertFalse(shell.canGoBack)
+        XCTAssertTrue(shell.canGoBack)
         XCTAssertFalse(shell.canGoForward)
     }
 

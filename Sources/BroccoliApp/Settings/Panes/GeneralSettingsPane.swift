@@ -6,6 +6,7 @@ struct GeneralSettingsPane: View {
     let destination: SettingsDestination
     @ObservedObject var preferences: AppPreferences
     let initialShortcutError: String?
+    @ObservedObject var runtimeStatus: SettingsRuntimeStatus = .init()
     let onShortcutChanged: (HotKeyConfiguration) -> String?
     let onNavigate: (SettingsDestination) -> Void
 
@@ -27,9 +28,16 @@ struct GeneralSettingsPane: View {
         }
         .onAppear {
             if shortcutStatus.isEmpty {
-                shortcutStatus = initialShortcutError ?? GeneralShortcutPresentation.registeredStatus
+                shortcutStatus = runtimeStatus.shortcutRegistrationError ?? GeneralShortcutPresentation.registeredStatus
             }
             refreshLaunchAtLoginStatus()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshLaunchAtLoginStatus()
+            shortcutStatus = runtimeStatus.shortcutRegistrationError ?? GeneralShortcutPresentation.registeredStatus
+        }
+        .onChange(of: runtimeStatus.shortcutRegistrationError) { _, error in
+            shortcutStatus = error ?? GeneralShortcutPresentation.registeredStatus
         }
     }
 
@@ -161,7 +169,7 @@ struct GeneralSettingsPane: View {
                     NativeSettingsRow(
                         symbol: "1.circle",
                         title: "Open Keyboard Shortcuts",
-                        subtitle: "Choose the search section in the sidebar."
+                        subtitle: "Review the Spotlight shortcuts that may conflict with Broccoli."
                     ) {
                         Image(systemName: "arrow.up.forward.square")
                             .foregroundStyle(.secondary)
@@ -171,7 +179,7 @@ struct GeneralSettingsPane: View {
                 NativeSettingsRow(
                     symbol: "2.circle",
                     title: "Turn Off the System Search Shortcut",
-                    subtitle: "This releases Command-Space for Broccoli."
+                    subtitle: "If you use Command-Space for Broccoli, turn off the matching Spotlight shortcut."
                 )
                 NativeSettingsRow(
                     symbol: "3.circle",

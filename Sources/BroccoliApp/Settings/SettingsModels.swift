@@ -41,7 +41,6 @@ enum PreferencesSection: String, CaseIterable, Identifiable, Hashable {
 enum SettingsDestination: Hashable {
     case section(PreferencesSection)
     case shortcutTroubleshooting
-    case launcherPreview
     case excludedLocations
     case ignoredApplications
     case automation
@@ -50,7 +49,6 @@ enum SettingsDestination: Hashable {
         switch self {
         case .section(let section): section
         case .shortcutTroubleshooting: .general
-        case .launcherPreview: .appearance
         case .excludedLocations: .files
         case .ignoredApplications: .clipboard
         case .automation: .privacy
@@ -61,7 +59,6 @@ enum SettingsDestination: Hashable {
         switch self {
         case .section(let section): section.title
         case .shortcutTroubleshooting: "Shortcut Troubleshooting"
-        case .launcherPreview: "Launcher Preview"
         case .excludedLocations: "Excluded Locations"
         case .ignoredApplications: "Ignored Applications"
         case .automation: "Automation"
@@ -90,20 +87,34 @@ enum LaunchAtLoginMessageStyle: Equatable {
 }
 
 enum SettingsShellLayout {
-    static let detailContentWidth: CGFloat = 660
-    static let detailHorizontalPadding: CGFloat = 28
-    static let rowHorizontalPadding: CGFloat = 16
-    static let rowVerticalPadding: CGFloat = 10
+    static let searchResultIconSpacing: CGFloat = 8
+    static let searchResultTitleFontSize: CGFloat = 13
+    static let searchResultContextFontSize: CGFloat = 11
+    static let searchResultVerticalPadding: CGFloat = 4
+    static let folderListMaximumHeight: CGFloat = 160
+    static let folderListEmptyHeight: CGFloat = 64
+    static let fittedListVerticalPadding: CGFloat = 8
+    static let fittedListRowVerticalPadding: CGFloat = 4
     // Cherry's reference Settings window uses a 209-point sidebar inside a 980-point scene.
     // The compatibility split view and the native scene's initial split position share it.
     static let sidebarWidth: CGFloat = 209
     static let contentWidth: CGFloat = 980
-    static let searchFieldControlSize: NSControl.ControlSize = .extraLarge
+    static let searchFieldControlSize: NSControl.ControlSize = .large
     static let sidebarLabelFontSize: CGFloat = 14
     static let searchFieldFontSize = sidebarLabelFontSize
-    static let sidebarRowContentHeight: CGFloat = 28
+    static let sidebarRowContentHeight: CGFloat = 22
     static let sidebarIconCanvasSize: CGFloat = 18
     static let sidebarIconTrailingPadding: CGFloat = 3
+    static let detailContentWidth: CGFloat = 660
+    static let detailHorizontalPadding: CGFloat = 28
+    static let paneVerticalSpacing: CGFloat = 16
+    static let paneTopPadding: CGFloat = 16
+    static let paneBottomPadding: CGFloat = 24
+    static let sectionHeaderFontSize: CGFloat = 14
+    static let sectionHeaderSpacing: CGFloat = 8
+    static let rowHorizontalPadding: CGFloat = 16
+    static let rowVerticalPadding: CGFloat = 10
+    static let rowAccessorySpacing: CGFloat = 16
 }
 
 enum SettingsWindowGeometry {
@@ -143,77 +154,171 @@ struct IgnoredApplicationDraft: Identifiable {
     var id: String { bundleIdentifier }
 }
 
-/// Shared state for the native Settings sidebar, search, and drill-down navigation.
+/// A history entry preserves what was actually visible, including an in-progress search.
+struct SettingsNavigationEntry: Equatable {
+    let destination: SettingsDestination
+    let searchQuery: String
+    let revealedSetting: String?
+    var selectedSearchResultID: String? = nil
+}
+
+/// One model owns sidebar navigation, search presentation, and Back/Forward history.
 @MainActor
 @Observable
 final class SettingsShellModel {
     private(set) var selection: PreferencesSection
     private(set) var destination: SettingsDestination
-    private(set) var backHistory: [SettingsDestination] = []
-    private(set) var forwardHistory: [SettingsDestination] = []
+    private(set) var revealedSetting: String?
+    var selectedSearchResultID: String?
+    private(set) var backHistory: [SettingsNavigationEntry] = []
+    private(set) var forwardHistory: [SettingsNavigationEntry] = []
     var searchQuery = "" {
-        didSet { presentationDidChange?() }
+        didSet {
+            guard !isRestoringEntry else { return }
+            let wasSearching = !oldValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if wasSearching != isSearching {
+                appendHistory(SettingsNavigationEntry(
+                    destination: destination,
+                    searchQuery: oldValue,
+                    revealedSetting: revealedSetting,
+                    selectedSearchResultID: selectedSearchResultID
+                ))
+            }
+            if oldValue != searchQuery {
+                forwardHistory.removeAll(keepingCapacity: true)
+                revealedSetting = nil
+                selectedSearchResultID = searchResults.first?.id
+            }
+            presentationDidChange?()
+        }
     }
     var isSearchPresented = false
 
-    /// AppKit uses this lightweight callback to keep native toolbar controls synchronized.
-    /// SwiftUI continues to observe the published values directly.
     @ObservationIgnored var presentationDidChange: (() -> Void)?
     @ObservationIgnored var selectionDidChange: ((PreferencesSection) -> Void)?
+    @ObservationIgnored private var isRestoringEntry = false
+    private static let maximumHistoryEntries = 100
 
     init(initialSection: PreferencesSection = .general) {
         selection = initialSection
         destination = .section(initialSection)
     }
 
+    var isSearching: Bool {
+        !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    var searchResults: [SettingsSearchItem] { SettingsSearchItem.results(for: searchQuery) }
     var canGoBack: Bool { !backHistory.isEmpty }
     var canGoForward: Bool { !forwardHistory.isEmpty }
-    var sidebarSelection: PreferencesSection? {
-        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? selection
-            : nil
-    }
+    var sidebarSelection: PreferencesSection? { isSearching ? nil : selection }
 
-    /// Sidebar changes represent a new top-level context and intentionally reset detail
-    /// history. Drill-down rows use `navigate(to:)` so Back and Forward remain meaningful.
     func selectSection(_ section: PreferencesSection, clearingSearch: Bool = true) {
-        selection = section
-        destination = .section(section)
-        backHistory.removeAll(keepingCapacity: true)
-        forwardHistory.removeAll(keepingCapacity: true)
-        if clearingSearch {
-            searchQuery = ""
-            isSearchPresented = false
-        }
-        selectionDidChange?(section)
-        presentationDidChange?()
+        transition(to: SettingsNavigationEntry(
+            destination: .section(section),
+            searchQuery: clearingSearch ? "" : searchQuery,
+            revealedSetting: nil
+        ))
     }
 
     func navigate(to destination: SettingsDestination) {
-        guard destination != self.destination else { return }
-        backHistory.append(self.destination)
-        forwardHistory.removeAll(keepingCapacity: true)
-        self.destination = destination
-        selection = destination.section
-        selectionDidChange?(destination.section)
-        presentationDidChange?()
+        transition(to: SettingsNavigationEntry(
+            destination: destination,
+            searchQuery: "",
+            revealedSetting: nil
+        ))
+    }
+
+    func openSearchResult(_ result: SettingsSearchItem) {
+        transition(to: SettingsNavigationEntry(
+            destination: result.destination,
+            searchQuery: searchQuery,
+            revealedSetting: result.anchor,
+            selectedSearchResultID: result.id
+        ))
+    }
+
+    func moveSearchSelection(by offset: Int) {
+        let results = searchResults
+        guard !results.isEmpty else { selectedSearchResultID = nil; return }
+        let current = results.firstIndex { $0.id == selectedSearchResultID } ?? (offset > 0 ? -1 : results.count)
+        selectedSearchResultID = results[min(max(current + offset, 0), results.count - 1)].id
+    }
+
+    func openSelectedSearchResult() {
+        let results = searchResults
+        guard let result = results.first(where: { $0.id == selectedSearchResultID }) ?? results.first else { return }
+        openSearchResult(result)
+    }
+
+    func dismissSearch() {
+        guard isSearching else {
+            isSearchPresented = false
+            return
+        }
+        if let previous = backHistory.last,
+           previous.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           previous.destination == destination {
+            goBack()
+        } else {
+            transition(to: SettingsNavigationEntry(
+                destination: destination,
+                searchQuery: "",
+                revealedSetting: nil
+            ))
+        }
     }
 
     func goBack() {
-        guard let destination = backHistory.popLast() else { return }
-        forwardHistory.append(self.destination)
-        self.destination = destination
-        selection = destination.section
-        selectionDidChange?(destination.section)
-        presentationDidChange?()
+        guard let entry = backHistory.popLast() else { return }
+        forwardHistory.append(currentEntry)
+        restore(entry)
     }
 
     func goForward() {
-        guard let destination = forwardHistory.popLast() else { return }
-        backHistory.append(self.destination)
-        self.destination = destination
-        selection = destination.section
-        selectionDidChange?(destination.section)
+        guard let entry = forwardHistory.popLast() else { return }
+        appendHistory(currentEntry)
+        restore(entry)
+    }
+
+    private var currentEntry: SettingsNavigationEntry {
+        SettingsNavigationEntry(
+            destination: destination,
+            searchQuery: searchQuery,
+            revealedSetting: revealedSetting,
+            selectedSearchResultID: selectedSearchResultID
+        )
+    }
+
+    private func transition(to entry: SettingsNavigationEntry) {
+        guard entry != currentEntry else {
+            isSearchPresented = isSearching
+            return
+        }
+        appendHistory(currentEntry)
+        forwardHistory.removeAll(keepingCapacity: true)
+        restore(entry)
+    }
+
+    private func appendHistory(_ entry: SettingsNavigationEntry) {
+        guard backHistory.last != entry else { return }
+        backHistory.append(entry)
+        if backHistory.count > Self.maximumHistoryEntries {
+            backHistory.removeFirst(backHistory.count - Self.maximumHistoryEntries)
+        }
+    }
+
+    private func restore(_ entry: SettingsNavigationEntry) {
+        isRestoringEntry = true
+        destination = entry.destination
+        selection = entry.destination.section
+        searchQuery = entry.searchQuery
+        revealedSetting = entry.revealedSetting
+        isSearchPresented = isSearching
+        selectedSearchResultID = entry.selectedSearchResultID.flatMap { id in
+            searchResults.contains { $0.id == id } ? id : nil
+        } ?? searchResults.first?.id
+        isRestoringEntry = false
+        selectionDidChange?(selection)
         presentationDidChange?()
     }
 }
@@ -229,11 +334,11 @@ final class BroccoliSettingsContext {
     let initialWindowShortcutError: String?
     let onWindowShortcutChanged: (WindowShortcutTarget, HotKeyConfiguration?) -> WindowShortcutChangeResult
     let onWindowShortcutsEnabledChanged: (Bool) -> String?
-    let onUseRecommendedWindowShortcuts: () -> String?
+    let onResetWindowShortcutsToDefaults: () -> String?
     let onCaptureWorkspace: (String) async -> String?
-    let onClearUsage: () -> Void
     let onClearClipboard: () -> Void
     let clipboardAccess: ClipboardHistoryAccess
+    let runtimeStatus: SettingsRuntimeStatus
     let currencyRates: CurrencyRateService?
     let onRetryClipboard: () -> Void
     let onExportDiagnostics: () -> Void
@@ -247,15 +352,15 @@ final class BroccoliSettingsContext {
         initialWindowShortcutError: String?,
         onWindowShortcutChanged: @escaping (WindowShortcutTarget, HotKeyConfiguration?) -> WindowShortcutChangeResult,
         onWindowShortcutsEnabledChanged: @escaping (Bool) -> String?,
-        onUseRecommendedWindowShortcuts: @escaping () -> String?,
+        onResetWindowShortcutsToDefaults: @escaping () -> String?,
         onCaptureWorkspace: @escaping (String) async -> String?,
-        onClearUsage: @escaping () -> Void,
         onClearClipboard: @escaping () -> Void,
         onExportDiagnostics: @escaping () -> Void,
         onWindowAttached: @escaping (NSWindow) -> Void,
         restorationDefaults: UserDefaults = .standard,
         clipboardAccess: ClipboardHistoryAccess = ClipboardHistoryAccess(),
         onRetryClipboard: @escaping () -> Void = {},
+        runtimeStatus: SettingsRuntimeStatus = SettingsRuntimeStatus(),
         currencyRates: CurrencyRateService? = nil
     ) {
         let shell = SettingsShellModel(
@@ -272,13 +377,13 @@ final class BroccoliSettingsContext {
         self.initialWindowShortcutError = initialWindowShortcutError
         self.onWindowShortcutChanged = onWindowShortcutChanged
         self.onWindowShortcutsEnabledChanged = onWindowShortcutsEnabledChanged
-        self.onUseRecommendedWindowShortcuts = onUseRecommendedWindowShortcuts
+        self.onResetWindowShortcutsToDefaults = onResetWindowShortcutsToDefaults
         self.onCaptureWorkspace = onCaptureWorkspace
-        self.onClearUsage = onClearUsage
         self.onClearClipboard = onClearClipboard
         self.clipboardAccess = clipboardAccess
-        self.onRetryClipboard = onRetryClipboard
+        self.runtimeStatus = runtimeStatus
         self.currencyRates = currencyRates
+        self.onRetryClipboard = onRetryClipboard
         self.onExportDiagnostics = onExportDiagnostics
         previewRenderer = LauncherPreviewRenderer()
         self.onWindowAttached = onWindowAttached

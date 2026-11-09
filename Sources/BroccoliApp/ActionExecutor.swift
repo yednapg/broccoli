@@ -10,14 +10,12 @@ enum ActionExecutionError: LocalizedError {
     case unknownAction
     case scriptCompilation(String)
     case scriptExecution(String)
-    case unavailable
 
     var errorDescription: String? {
         switch self {
         case .unknownAction: "This action is not registered."
         case .scriptCompilation(let message): "The system action could not be prepared: \(message)"
         case .scriptExecution(let message): "The system action failed: \(message)"
-        case .unavailable: "This action is unavailable on this Mac."
         }
     }
 }
