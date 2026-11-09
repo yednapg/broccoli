@@ -64,9 +64,27 @@ public struct SearchEntry: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+struct SearchMatchTerms: Sendable {
+    let keywordTokens: [String]
+    let keywordWords: [[String]]
+    let titleWordStarts: [String]
+    let keywordWordStarts: [String]
+
+    init(entry: SearchEntry) {
+        let keywords = entry.keywords.map(SearchNormalizer.tokens)
+        keywordWords = keywords
+        keywordTokens = keywords.flatMap { $0 }
+        titleWordStarts = Self.wordStarts(entry.tokens)
+        keywordWordStarts = keywords.flatMap(Self.wordStarts)
+    }
+
+    private static func wordStarts(_ tokens: [String]) -> [String] {
+        tokens.indices.map { tokens[$0...].joined() }
+    }
+}
+
 public struct SearchSnapshot: Sendable {
     public let entries: [SearchEntry]
-    public let entriesByID: [String: SearchEntry]
     public let indexByID: [String: Int]
     public let highPrefixIndex: [String: [Int]]
     public let titleTrigramIndex: [String: [Int]]
@@ -78,10 +96,11 @@ public struct SearchSnapshot: Sendable {
     public let applicationNameIndex: [String: [Int]]
     public let runningIndices: [Int]
     public let localizedSortRanks: [Int]
+    let matchTerms: [SearchMatchTerms]
 
     public init(entries: [SearchEntry]) {
         self.entries = entries
-        self.entriesByID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+        self.matchTerms = entries.map(SearchMatchTerms.init)
         self.indexByID = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($0.element.id, $0.offset) })
         var highPrefixes: [String: [Int]] = [:]
         var titleTrigrams: [String: [Int]] = [:]
@@ -113,9 +132,9 @@ public struct SearchSnapshot: Sendable {
 
             var entryKeywordPrefixes: Set<String> = []
             var entryKeywordTrigrams: Set<String> = []
-            for keyword in entry.keywords {
+            for (keywordIndex, keyword) in entry.keywords.enumerated() {
                 entryKeywordPrefixes.formUnion(Self.prefixes(of: keyword))
-                for token in SearchNormalizer.tokens(keyword) {
+                for token in matchTerms[index].keywordWords[keywordIndex] {
                     entryKeywordPrefixes.formUnion(Self.prefixes(of: token))
                 }
                 entryKeywordTrigrams.formUnion(Self.trigrams(in: keyword))
