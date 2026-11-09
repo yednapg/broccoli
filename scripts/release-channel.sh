@@ -1,7 +1,25 @@
 #!/bin/zsh
 # Sourced by build, verify, and install. Validate before compiling or replacing a bundle.
-BROCCOLI_CHANNEL="${BROCCOLI_CHANNEL:-beta}"
+if [[ -z "${BROCCOLI_CHANNEL+x}" ]]; then
+  # Resolve only while packaging. Installed apps never inspect Git branches.
+  BROCCOLI_SOURCE_BRANCH="$(git -C "${${(%):-%x}:A:h:h}" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+  case "${BROCCOLI_SOURCE_BRANCH}" in
+    main) BROCCOLI_CHANNEL=public ;;
+    beta) BROCCOLI_CHANNEL=beta ;;
+    ai) BROCCOLI_CHANNEL=ai ;;
+    *) BROCCOLI_CHANNEL=dev ;;
+  esac
+fi
 case "${BROCCOLI_CHANNEL}" in
+  dev|ai)
+    if [[ "${BROCCOLI_CHANNEL}" == dev ]]; then
+      BROCCOLI_APP_NAME="Broccoli Dev"
+    else
+      BROCCOLI_APP_NAME="Broccoli AI"
+    fi
+    BROCCOLI_BUNDLE_IDENTIFIER="dev.gauravpandey.broccoli.${BROCCOLI_CHANNEL}"
+    BROCCOLI_ICON_NAME="BroccoliDev"
+    ;;
   beta)
     BROCCOLI_APP_NAME="Broccoli Beta"
     BROCCOLI_BUNDLE_IDENTIFIER="dev.gauravpandey.broccoli.beta"
@@ -13,7 +31,7 @@ case "${BROCCOLI_CHANNEL}" in
     BROCCOLI_ICON_NAME="Broccoli"
     ;;
   *)
-    print -u2 "BROCCOLI_CHANNEL must be beta or public."
+    print -u2 "BROCCOLI_CHANNEL must be public, beta, dev, or ai."
     return 2
     ;;
 esac
