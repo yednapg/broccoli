@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AboutSettingsPane: View {
     let onExportDiagnostics: () -> Void
+    @ObservedObject private var updater = AppUpdater.shared
 
     var body: some View {
         about
@@ -20,6 +21,22 @@ struct AboutSettingsPane: View {
             }
             .padding(.horizontal, SettingsShellLayout.rowHorizontalPadding)
             .id("Version")
+            if updater.isConfigured {
+                NativeSettingsCard("Updates") {
+                    NativeSettingsRow(title: "Check Automatically", subtitle: "Check quietly for updates. You choose when to download and install.") {
+                        Toggle("", isOn: Binding(
+                            get: { updater.automaticallyChecksForUpdates },
+                            set: { updater.setAutomaticChecks($0) }
+                        ))
+                        .labelsHidden()
+                        .settingsToggleAccessibility("Check Automatically for Updates", isOn: updater.automaticallyChecksForUpdates)
+                    }
+                    NativeSettingsRow(title: "Software Updates", subtitle: "Updates stay within this app’s release channel.") {
+                        Button("Check for Updates…") { updater.checkForUpdates() }
+                            .disabled(!updater.canCheckForUpdates)
+                    }
+                }
+            }
             NativeSettingsCard("Support") {
                 Link(destination: AboutSettingsLinks.github) {
                     NativeSettingsRow(title: "GitHub", subtitle: "Downloads and release notes on GitHub") {
