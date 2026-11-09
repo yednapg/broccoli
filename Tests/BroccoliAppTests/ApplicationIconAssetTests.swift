@@ -17,7 +17,7 @@ final class ApplicationIconAssetTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        for asset in ["Broccoli", "BroccoliBeta"] {
+        for asset in ["Broccoli", "BroccoliBeta", "BroccoliAlpha"] {
             for rendition in ["Default", "Dark"] {
                 let output = directory.appendingPathComponent("\(asset)-\(rendition).png")
                 let process = Process()
@@ -39,6 +39,9 @@ final class ApplicationIconAssetTests: XCTestCase {
                 } else if asset == "Broccoli" {
                     XCTAssertGreaterThan(color.greenComponent, color.redComponent + 0.06)
                     XCTAssertGreaterThan(color.greenComponent, color.blueComponent + 0.02)
+                } else if asset == "BroccoliAlpha" {
+                    XCTAssertGreaterThan(color.redComponent, color.blueComponent + 0.2)
+                    XCTAssertGreaterThan(color.greenComponent, color.blueComponent + 0.1)
                 } else {
                     XCTAssertGreaterThan(color.blueComponent, color.greenComponent + 0.06)
                     XCTAssertGreaterThan(color.redComponent, color.greenComponent + 0.06)
@@ -55,6 +58,19 @@ final class ApplicationIconAssetTests: XCTestCase {
                         }
                     }
                     XCTAssertGreaterThan(violetSamples, 20, "Beta retains violet artwork in both appearances.")
+                }
+                if asset == "BroccoliAlpha" {
+                    var yellowSamples = 0
+                    for x in stride(from: 32, to: 224, by: 4) {
+                        for y in stride(from: 32, to: 224, by: 4) {
+                            guard let ink = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                            if ink.redComponent > ink.blueComponent + 0.2,
+                               ink.greenComponent > ink.blueComponent + 0.1 {
+                                yellowSamples += 1
+                            }
+                        }
+                    }
+                    XCTAssertGreaterThan(yellowSamples, 20, "Alpha retains yellow artwork in both appearances.")
                 }
             }
         }
