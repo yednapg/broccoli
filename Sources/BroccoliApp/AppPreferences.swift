@@ -46,7 +46,7 @@ final class AppPreferences: ObservableObject {
         didSet { save(windowManagement, Key.windowManagement) }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, distribution: AppDistribution = AppIdentity.distribution) {
         self.defaults = defaults
         defaults.register(defaults: [
             Key.applicationsEnabled: true,
@@ -105,7 +105,7 @@ final class AppPreferences: ObservableObject {
            let decoded = try? PropertyListDecoder().decode(HotKeyConfiguration.self, from: data) {
             hotKey = decoded
         } else {
-            hotKey = .commandSpace
+            hotKey = distribution.defaultLauncherShortcut
         }
     }
 
