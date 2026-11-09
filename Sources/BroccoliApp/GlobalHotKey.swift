@@ -31,6 +31,11 @@ struct HotKeyConfiguration: Codable, Equatable, Sendable {
         modifiers: UInt32(cmdKey)
     )
 
+    static let commandShiftSpace = HotKeyConfiguration(
+        keyCode: UInt32(kVK_Space),
+        modifiers: UInt32(cmdKey | shiftKey)
+    )
+
     /// VoiceOver uses Control-Option for its own commands.
     var usesVoiceOverKeys: Bool {
         let voiceOverKeys = UInt32(controlKey | optionKey)

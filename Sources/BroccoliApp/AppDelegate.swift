@@ -96,10 +96,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
         let resolvedSupportDirectory: URL
         do {
-            resolvedSupportDirectory = try PersistencePaths.applicationSupportDirectory()
+            resolvedSupportDirectory = try PersistencePaths.applicationSupportDirectory(
+                bundleIdentifier: AppIdentity.bundleIdentifier
+            )
         } catch {
             resolvedSupportDirectory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("Broccoli", isDirectory: true)
+                .appendingPathComponent(AppIdentity.bundleIdentifier, isDirectory: true)
             try? FileManager.default.createDirectory(at: resolvedSupportDirectory, withIntermediateDirectories: true)
         }
         supportDirectory = resolvedSupportDirectory

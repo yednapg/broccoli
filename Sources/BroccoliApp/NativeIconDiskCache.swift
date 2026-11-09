@@ -76,13 +76,16 @@ final class NativeIconDiskCache: @unchecked Sendable {
         self.pruneInterval = max(1, pruneInterval)
     }
 
-    static func defaultDirectory() -> URL? {
-        guard let base = FileManager.default.urls(
+    static func defaultDirectory(
+        bundleIdentifier: String = AppIdentity.bundleIdentifier,
+        baseDirectory: URL? = nil
+    ) -> URL? {
+        guard let base = baseDirectory ?? FileManager.default.urls(
             for: .cachesDirectory,
             in: .userDomainMask
         ).first else { return nil }
         let directory = base
-            .appendingPathComponent("dev.gauravpandey.broccoli", isDirectory: true)
+            .appendingPathComponent(bundleIdentifier, isDirectory: true)
             .appendingPathComponent("NativeIcons", isDirectory: true)
         do {
             try FileManager.default.createDirectory(

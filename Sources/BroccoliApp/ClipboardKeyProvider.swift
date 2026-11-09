@@ -36,7 +36,7 @@ enum ClipboardKeyLoadResult: Sendable, Equatable {
 }
 
 enum ClipboardKeyProvider {
-    private static let service = "dev.gauravpandey.broccoli.clipboard"
+    private static let service = "\(AppIdentity.bundleIdentifier).clipboard"
     private static let account = "history-encryption-key-v1"
     private static let operationLock = NSLock()
 

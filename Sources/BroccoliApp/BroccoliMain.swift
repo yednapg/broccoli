@@ -82,7 +82,7 @@ struct BroccoliMain: App {
         // Keep the AppKit launcher panel out of SwiftUI's window restoration while still
         // providing the primary SwiftUI scene context that owns environment presentation
         // actions. Cherry uses the same suppressed-launch WindowGroup pattern.
-        WindowGroup("Broccoli", id: "launcher") {
+        WindowGroup(AppIdentity.displayName, id: "launcher") {
             SuppressedLauncherSceneRoot()
         }
         .defaultLaunchBehavior(.suppressed)
@@ -92,14 +92,15 @@ struct BroccoliMain: App {
             BroccoliSettingsSceneRoot(appDelegate: appDelegate)
         }
         .commands {
+            CommandGroup(replacing: .newItem) { }
             // Command-Q closes Settings. Quitting stays an explicit menu item.
             // Closing Settings never stops the launcher.
             CommandGroup(replacing: .appTermination) {
-                Button("Close Broccoli Settings") {
+                Button("Close \(AppIdentity.displayName) Settings") {
                     appDelegate.closeSettings()
                 }
                 .keyboardShortcut("q", modifiers: .command)
-                Button("Quit Broccoli") {
+                Button("Quit \(AppIdentity.displayName)") {
                     NSApp.terminate(nil)
                 }
             }

@@ -14,7 +14,7 @@ struct AboutSettingsPane: View {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable().scaledToFit().frame(width: 72, height: 72)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Broccoli").font(.system(size: 24, weight: .semibold))
+                    Text(AppIdentity.displayName).font(.system(size: 24, weight: .semibold))
                     Text("Version \(appVersion) (\(appBuild))").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }

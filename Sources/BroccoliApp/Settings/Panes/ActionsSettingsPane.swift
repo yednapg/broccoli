@@ -16,7 +16,7 @@ struct ActionsSettingsPane: View {
                     NativeSettingsRow(
                         symbol: SettingsActionIconSource.symbolName(for: definition),
                         title: definition.id == "broccoli.preferences"
-                            ? "Open Broccoli Settings"
+                            ? "Open \(AppIdentity.displayName) Settings"
                             : definition.title,
                         subtitle: definition.id == "broccoli.preferences"
                             ? "Open this Settings window from launcher search"

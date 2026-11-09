@@ -179,6 +179,13 @@ final class ClipboardCaptureTests: XCTestCase {
         preferences.ignoredBundleIdentifiers.insert("example.ignored")
         XCTAssertTrue(ClipboardCaptureBuilder.shouldIgnoreSource("example.ignored", preferences: preferences))
         XCTAssertTrue(ClipboardCaptureBuilder.shouldIgnoreSource("dev.gauravpandey.broccoli", preferences: preferences))
+        for sourceDistribution in AppDistribution.allCases {
+            for runningDistribution in AppDistribution.allCases {
+                XCTAssertTrue(ClipboardCaptureBuilder.shouldIgnoreSource(
+                    sourceDistribution.bundleIdentifier, preferences: preferences,
+                    broccoliBundleIdentifier: runningDistribution.bundleIdentifier))
+            }
+        }
         XCTAssertFalse(ClipboardCaptureBuilder.shouldIgnoreSource(nil, preferences: preferences))
     }
 

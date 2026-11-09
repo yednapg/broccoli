@@ -417,6 +417,7 @@ enum ClipboardCaptureBuilder {
     ) -> Bool {
         guard let bundleIdentifier else { return false }
         return bundleIdentifier == broccoliBundleIdentifier
+            || AppIdentity.supportedBundleIdentifiers.contains(bundleIdentifier)
             || preferences.ignoredBundleIdentifiers.contains(bundleIdentifier)
             || ClipboardPreferences.defaultIgnoredBundleIdentifiers.contains(bundleIdentifier)
     }
