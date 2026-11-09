@@ -79,8 +79,13 @@ time, since all apps act on the same windows when those features are enabled.
 Keep distributing beta revisions for as long as needed. Public and beta can
 have independent version/build histories. Set BROCCOLI_VERSION to the numeric
 app version and BROCCOLI_BUILD_NUMBER to an increasing build number for that app.
-The beta app name and icon identify prerelease builds without adding a suffix
-to CFBundleShortVersionString.
+Displayed versions and release names use `0.1.0-dev`, `0.1.0-beta`, and `0.1.0`
+for Dev, Beta, and Stable. Set only the numeric base (`0.1.0`) in
+`Support/Info.plist` or `BROCCOLI_VERSION`; packaging writes the channel label
+to `BroccoliDisplayVersion` while keeping Apple’s `CFBundleShortVersionString`
+numeric. Sparkle compares the increasing build number and displays the channel
+label. About declares no Broccoli license; bundled third-party notices remain
+with their dependencies.
 
 Keep the last approved public release available while development continues
 in beta. Publishing a new beta should not change the public download. Promote
@@ -165,7 +170,7 @@ generated notes. A passing pipeline does not establish these checks.
 Versions come from `Support/Info.plist`. Build numbers use `github.run_number`,
 shared across channels. Before activation, ensure it exceeds any distributed
 build number. Keep workflow numbering history stable. Tags are unique, such as
-`dev-v0.0.1-build42`; an existing release is never overwritten. Rerunning an
+`v0.1.0-dev-build42`; an existing release is never overwritten. Rerunning an
 already-published build fails; a new manual workflow run receives a new number.
 
 Prereleases never become the latest stable release. For Main, review the draft's
