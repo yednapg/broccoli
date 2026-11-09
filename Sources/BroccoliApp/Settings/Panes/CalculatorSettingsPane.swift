@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CalculatorSettingsPane: View {
     @ObservedObject var preferences: AppPreferences
+    var currencyRates: CurrencyRateService? = nil
 
     var body: some View {
         calculator
@@ -9,7 +10,7 @@ struct CalculatorSettingsPane: View {
 
     private var calculator: some View {
         Group {
-            NativeSettingsCard("Calculator") {
+            NativeSettingsCard {
                 NativeSettingsRow(symbol: "function", title: "Enable Calculator", subtitle: "Detect expressions automatically while searching") {
                     Toggle("", isOn: Binding(
                         get: { preferences.calculator.enabled },
@@ -82,7 +83,7 @@ struct CalculatorSettingsPane: View {
                 .disabled(!preferences.calculator.enabled)
                 NativeSettingsRow(
                     title: "Natural Phrasing",
-                    subtitle: "Apple Intelligence can interpret unfamiliar wording. \(CalculatorIntentInterpreter.availabilityLabel())"
+                    subtitle: "Interpret unfamiliar wording. \(CalculatorIntentInterpreter.availabilityLabel())."
                 ) {
                     Toggle("", isOn: calculatorBinding(\.naturalPhrasingEnabled))
                         .labelsHidden()
@@ -91,38 +92,10 @@ struct CalculatorSettingsPane: View {
                             isOn: preferences.calculator.naturalPhrasingEnabled
                         )
                 }
-                .disabled(!preferences.calculator.enabled)
+                .disabled(!preferences.calculator.enabled || !CalculatorIntentInterpreter.isAvailable)
             }
             NativeSettingsCard("Currency") {
-                NativeSettingsRow(title: "Home Currency", subtitle: "Used when an amount has no target currency") {
-                    Picker("Home Currency", selection: calculatorBinding(\.homeCurrencyCode)) {
-                        Text("Automatic").tag("")
-                        Text("USD").tag("USD")
-                        Text("EUR").tag("EUR")
-                        Text("GBP").tag("GBP")
-                        Text("INR").tag("INR")
-                        Text("JPY").tag("JPY")
-                        Text("CAD").tag("CAD")
-                        Text("AUD").tag("AUD")
-                    }
-                    .labelsHidden()
-                    .frame(width: 120)
-                }
-                .disabled(!preferences.calculator.enabled)
-                NativeSettingsRow(title: "Extra Currency", subtitle: "Shown when the amount is already in your home currency") {
-                    Picker("Extra Currency", selection: calculatorBinding(\.secondaryCurrencyCode)) {
-                        Text("Automatic").tag("")
-                        Text("USD").tag("USD")
-                        Text("EUR").tag("EUR")
-                        Text("GBP").tag("GBP")
-                        Text("INR").tag("INR")
-                        Text("JPY").tag("JPY")
-                    }
-                    .labelsHidden()
-                    .frame(width: 120)
-                }
-                .disabled(!preferences.calculator.enabled)
-                NativeSettingsRow(title: "Currency Rates", subtitle: "Download a daily rate table. Amounts stay on this Mac.") {
+                NativeSettingsRow(title: "Currency Rates", subtitle: "Download a dated rate table for currency conversions") {
                     Toggle("", isOn: calculatorBinding(\.onlineRatesEnabled))
                         .labelsHidden()
                         .settingsToggleAccessibility(
@@ -131,12 +104,34 @@ struct CalculatorSettingsPane: View {
                         )
                 }
                 .disabled(!preferences.calculator.enabled)
-            }
-            NativeSettingsCard("Copying Results") {
-                NativeSettingsRow(title: "Return Key", subtitle: "Copies the formatted answer and closes Broccoli") {
-                    SettingsStatusAccessory(title: "Copy Answer")
+                NativeSettingsRow(title: "Home Currency", subtitle: "Used when an amount has no target currency") {
+                    Picker("Home Currency", selection: calculatorBinding(\.homeCurrencyCode)) {
+                        Text(CalculatorSettingsPresentation.automaticHomeTitle(locale: .current)).tag("")
+                        ForEach(CalculatorSettingsPresentation.currencyChoices(for: preferences.calculator), id: \.self) { code in
+                            Text(code).tag(code)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 172)
                 }
-                .disabled(!preferences.calculator.enabled)
+                .disabled(!currencyControlsAvailable)
+                NativeSettingsRow(title: "Extra Currency", subtitle: "Shown when the amount is already in your home currency") {
+                    Picker("Extra Currency", selection: calculatorBinding(\.secondaryCurrencyCode)) {
+                        Text(CalculatorSettingsPresentation.automaticExtraTitle(preferences: preferences.calculator, locale: .current)).tag("")
+                        ForEach(CalculatorSettingsPresentation.currencyChoices(for: preferences.calculator), id: \.self) { code in
+                            Text(code).tag(code)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 172)
+                }
+                .disabled(!currencyControlsAvailable)
+                if !preferences.calculator.onlineRatesEnabled {
+                    NativeSettingsRow(title: "Currency Conversion Is Off", subtitle: "Turn on Currency Rates to use your saved currency choices.")
+                } else if let currencyRates, preferences.calculator.enabled {
+                    CurrencyRatesSettingsStatusRow(rates: currencyRates)
+                        .id("Currency Rate Status")
+                }
             }
             NativeSettingsCard("Supported") {
                 VStack(alignment: .leading, spacing: 8) {
@@ -147,10 +142,10 @@ struct CalculatorSettingsPane: View {
                     }
                     ExamplePill("10 km in mi", detail: "6.21371 mi")
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
+                .padding(.horizontal, SettingsShellLayout.rowHorizontalPadding)
+                .padding(.vertical, SettingsShellLayout.rowVerticalPadding)
             }
-            SettingsFootnote(symbol: "lock", text: "Calculations run on this Mac. Currency rates download daily, and nothing you type is sent.")
+            .id("Supported")
         }
     }
 
@@ -177,12 +172,12 @@ struct CalculatorSettingsPane: View {
         ],
     ]
 
-    /// The widest capability symbol at the 11-point row size. Every symbol starts at the
+    /// The widest capability symbol at the shared row size. Every symbol starts at the
     /// leading edge of this column, so the icons share one line and every title still
     /// starts on one line.
-    static let capabilitySymbolColumn: CGFloat = 18
+    static let capabilitySymbolColumn: CGFloat = 20
     static let capabilitySymbolGap: CGFloat = 8
-    static let capabilitySymbolPointSize: CGFloat = 11
+    static let capabilitySymbolPointSize: CGFloat = 12
 
     private func capabilityGrid(_ capabilities: [Capability]) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -192,13 +187,17 @@ struct CalculatorSettingsPane: View {
                         .frame(width: Self.capabilitySymbolColumn, alignment: .leading)
                         .accessibilityHidden(true)
                     Text(capability.title)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             }
         }
         .font(.system(size: Self.capabilitySymbolPointSize))
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var currencyControlsAvailable: Bool {
+        preferences.calculator.enabled && preferences.calculator.onlineRatesEnabled
     }
 
     private func calculatorBinding<Value>(_ keyPath: WritableKeyPath<CalculatorPreferences, Value>) -> Binding<Value> {
@@ -212,3 +211,42 @@ struct CalculatorSettingsPane: View {
 
 }
 
+
+/// Display the resolved automatic choice without changing the stored preference.
+enum CalculatorSettingsPresentation {
+    static let supportedCurrencyCodes = ["USD", "EUR", "GBP", "INR", "JPY", "CAD", "AUD"]
+
+    static func currencyChoices(for preferences: CalculatorPreferences) -> [String] {
+        var choices = supportedCurrencyCodes
+        for code in [preferences.homeCurrencyCode, preferences.secondaryCurrencyCode]
+            where !code.isEmpty && !choices.contains(code) {
+            choices.append(code)
+        }
+        return choices
+    }
+
+    static func automaticHomeTitle(locale: Locale) -> String {
+        locale.currency.map { "Automatic (\($0.identifier))" } ?? "Automatic (Region)"
+    }
+
+    static func automaticExtraTitle(preferences: CalculatorPreferences, locale: Locale) -> String {
+        let home = preferences.homeCurrencyCode.isEmpty
+            ? locale.currency?.identifier
+            : preferences.homeCurrencyCode
+        return "Automatic (\(home == "USD" ? "EUR" : "USD"))"
+    }
+}
+
+private struct CurrencyRatesSettingsStatusRow: View {
+    @ObservedObject var rates: CurrencyRateService
+
+    var body: some View {
+        NativeSettingsRow(title: rates.statusTitle, subtitle: rates.statusDetail) {
+            Button(rates.isRefreshing ? "Refreshing…" : "Refresh") {
+                rates.refreshIfNeeded(force: true)
+            }
+            .disabled(rates.isRefreshing)
+            .accessibilityLabel("Refresh Currency Rates")
+        }
+    }
+}

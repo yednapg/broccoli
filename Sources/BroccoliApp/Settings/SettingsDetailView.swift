@@ -49,7 +49,7 @@ struct SettingsDetailView: View {
                 onNavigate: onNavigate
             )
         case .calculator:
-            CalculatorSettingsPane(preferences: context.preferences)
+            CalculatorSettingsPane(preferences: context.preferences, currencyRates: context.currencyRates)
         case .clipboard:
             ClipboardSettingsPane(
                 destination: destination,

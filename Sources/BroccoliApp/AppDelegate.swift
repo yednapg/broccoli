@@ -141,7 +141,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         currencyRateService = CurrencyRateService(
             store: rateStore,
             isEnabled: { [weak self] in
-                self?.preferences.calculator.onlineRatesEnabled ?? false
+                guard let calculator = self?.preferences.calculator else { return false }
+                return calculator.enabled && calculator.onlineRatesEnabled
             },
             onUpdate: { [weak self] snapshot in
                 self?.coordinator.updateCurrencyRates(snapshot)
@@ -193,7 +194,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 self?.settingsWindowDidAttach(window)
             },
             clipboardAccess: clipboardAccess,
-            onRetryClipboard: { [weak self] in self?.configureClipboardIfNeeded(retry: true) }
+            onRetryClipboard: { [weak self] in self?.configureClipboardIfNeeded(retry: true) },
+            currencyRates: currencyRateService
         )
 
         coordinator.onOpenPreferences = { [weak self] section in self?.showPreferences(section: section) }
@@ -233,11 +235,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         lifecycleState.beginTermination()
+        currencyRateService?.stop()
         windowActionTask?.cancel()
         return .terminateNow
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        currencyRateService?.refreshIfNeeded()
         NativeIconAppearance.shared.refresh()
         panel?.restoreSearchFocusIfVisible()
         panel?.refreshDisplayedNativeIcons()
@@ -365,6 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             DispatchQueue.main.async {
                 self.preferenceUpdateScheduled = false
                 self.configureClipboardIfNeeded()
+                self.currencyRateService?.preferencesDidChange()
                 self.coordinator.updatePreferences()
             }
         }
@@ -457,6 +462,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.currencyRateService?.refreshIfNeeded()
                 self?.retryClipboardIfWaiting()
             }
         })
