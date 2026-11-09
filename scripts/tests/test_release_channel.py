@@ -90,6 +90,7 @@ class ReleaseChannelTests(unittest.TestCase):
                 self.assertEqual(actual["CFBundleIconName"], icon)
                 self.assertEqual(actual["CFBundleIconFile"], icon)
                 self.assertEqual(actual["BroccoliReleaseChannel"], channel)
+                self.assertEqual(actual["BroccoliDisplayVersion"], original["CFBundleShortVersionString"] + {"beta": "-beta", "dev": "-dev"}.get(channel, ""))
                 for key in ("CFBundleExecutable", "LSMinimumSystemVersion", "LSUIElement",
                             "CFBundleShortVersionString", "CFBundleVersion"):
                     self.assertEqual(actual[key], original[key])

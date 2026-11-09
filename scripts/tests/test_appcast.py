@@ -11,10 +11,12 @@ spec.loader.exec_module(module)
 class AppcastTests(unittest.TestCase):
     def testFeedsKeepTheirChannelAndNumericBuild(self):
         for channel in ("public", "beta", "dev"):
-            meta = dict(channel=channel, version="1.2.3", build="42", app_name="Broccoli",
-                        tag=f"{channel}-v1.2.3-build42")
+            display = "1.2.3" + (f"-{channel}" if channel != "public" else "")
+            meta = dict(channel=channel, version="1.2.3", display_version=display, build="42", app_name="Broccoli",
+                        tag=f"v{display}-build42")
             root = ET.fromstring(module.appcast(meta, "signature", 100))
             self.assertEqual(root.findtext(f"channel/item/{{{module.SPARKLE}}}version"), "42")
+            self.assertEqual(root.findtext(f"channel/item/{{{module.SPARKLE}}}shortVersionString"), display)
             enclosure = root.find("channel/item/enclosure")
             self.assertIn(f'/{meta["tag"]}/{meta["tag"]}.zip', enclosure.get("url"))
             self.assertEqual(enclosure.get(f"{{{module.SPARKLE}}}edSignature"), "signature")

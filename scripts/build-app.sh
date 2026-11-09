@@ -114,9 +114,6 @@ cp "${ICON_COMPOSER_DOCUMENT}/Assets/Broccoli-Light.png" \
 cp "${ICON_COMPOSER_DOCUMENT}/Assets/Broccoli-Dark.png" \
   "${RESOURCES_DIR}/Broccoli-AppIcon-Dark-1024.png"
 
-if [[ -n "${BROCCOLI_VERSION:-}" ]]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${BROCCOLI_VERSION}" "${CONTENTS_DIR}/Info.plist"
-fi
 if [[ -n "${BROCCOLI_BUILD_NUMBER:-}" ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BROCCOLI_BUILD_NUMBER}" "${CONTENTS_DIR}/Info.plist"
 fi

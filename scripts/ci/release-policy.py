@@ -17,11 +17,13 @@ def release_metadata(branch, revision, build, info):
     if not re.fullmatch(r"[1-9][0-9]*", str(build)):
         raise ValueError("Build number must be a positive integer.")
     version = info["CFBundleShortVersionString"]
-    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", version):
-        raise ValueError("App version must have one to three numeric components.")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Base app version must have three numeric components.")
     channel, name = channels[branch]
+    display_version = version + (f"-{channel}" if channel != "public" else "")
     return dict(branch=branch, channel=channel, app_name=name, revision=revision,
-                version=version, build=str(build), tag=f"{channel}-v{version}-build{build}",
+                version=version, display_version=display_version, build=str(build),
+                tag=f"v{display_version}-build{build}",
                 draft=branch == "main")
 
 
