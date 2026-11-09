@@ -4,7 +4,11 @@ import argparse
 import json
 import plistlib
 import re
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from versioning import resolve_version
 
 
 def release_metadata(branch, revision, build, info):
@@ -36,4 +40,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with Path(args.info).open("rb") as stream:
         info = plistlib.load(stream)
+    info["CFBundleShortVersionString"] = resolve_version(Path.cwd(), args.branch, args.revision)["version"]
     print(json.dumps(release_metadata(args.branch, args.revision, args.build, info), indent=2))

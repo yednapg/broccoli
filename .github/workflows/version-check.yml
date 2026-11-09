@@ -1,0 +1,36 @@
+name: Version checks
+on:
+  push:
+    branches: [dev, beta, main]
+  pull_request:
+    branches: [dev, beta, main]
+permissions:
+  contents: read
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test commit and promotion rules
+        run: python3 -B scripts/tests/test_versioning.py
+      - name: Show computed version
+        env:
+          VERSION_BRANCH: ${{ github.base_ref || github.ref_name }}
+          VERSION_SOURCE: ${{ github.head_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--branch "$VERSION_BRANCH" --json)
+          if [ -n "$VERSION_SOURCE" ]; then
+            args+=(--promotion-source "$VERSION_SOURCE")
+          fi
+          python3 -B scripts/versioning.py "${args[@]}" | tee version.json
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          result = json.load(open('version.json'))
+          print('Computed version: **' + result['display_version'] + '**')
+          print('\nVersion checks only; no release or tag is created.')
+          PY
