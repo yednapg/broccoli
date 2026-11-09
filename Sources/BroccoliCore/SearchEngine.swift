@@ -21,11 +21,16 @@ public struct SearchEngine: Sendable {
         usage: [String: UsageRecord],
         preferences: SearchPreferences = SearchPreferences(),
         now: Date = Date(),
-        limit: Int = 8
+        limit: Int = 8,
+        isCancelled: @Sendable () -> Bool = { false }
     ) -> [RankedResult] {
+        guard limit > 0, !isCancelled() else { return [] }
         let normalizedQuery = SearchNormalizer.normalize(query)
-        let compactQuery = SearchNormalizer.compact(query)
-        let queryTokens = SearchNormalizer.tokens(query)
+        let compactQuery = normalizedQuery.filter { $0.isLetter || $0.isNumber }
+        var seenTokens: Set<String> = []
+        let allQueryTokens = normalizedQuery.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        let queryTokens = allQueryTokens.filter { seenTokens.insert($0).inserted }
+        let isMultiTokenQuery = allQueryTokens.count > 1
         var best: [Candidate] = []
         best.reserveCapacity(limit)
 
@@ -33,6 +38,7 @@ public struct SearchEngine: Sendable {
             guard preferences.recentItemsEnabled else { return [] }
             for (index, entry) in snapshot.entries.enumerated()
                 where preferences.includes(entry) {
+                if index.isMultiple(of: 64), isCancelled() { return [] }
                 guard let record = usage[entry.id] else { continue }
                 insert(
                     Candidate(
@@ -46,44 +52,47 @@ public struct SearchEngine: Sendable {
                     limit: limit
                 )
             }
-            return Self.groupedByKind(best.map(\.result))
+            return isCancelled() ? [] : Self.groupedByKind(best.map(\.result))
         }
 
         let bundleNameMatches = Self.applicationsNamed(byBundleQuery: normalizedQuery, snapshot: snapshot)
         var candidateIndices: any Sequence<Int>
-        if queryTokens.count > 1 {
-            let perToken = queryTokens
-                .map { candidates(for: $0, snapshot: snapshot) }
-                .sorted { $0.count < $1.count }
-            guard let first = perToken.first, !first.isEmpty || !bundleNameMatches.isEmpty else { return [] }
-            var intersection = first
-            for candidates in perToken.dropFirst() where !intersection.isEmpty {
-                intersection.formIntersection(candidates)
+        if isMultiTokenQuery {
+            var intersection: Set<Int>?
+            for token in queryTokens {
+                guard !isCancelled() else { return [] }
+                let next = candidates(for: token, snapshot: snapshot)
+                if intersection == nil { intersection = next }
+                else { intersection?.formIntersection(next) }
+                if intersection?.isEmpty == true { break }
             }
-            candidateIndices = intersection
+            guard let intersection, !intersection.isEmpty || !bundleNameMatches.isEmpty else { return [] }
+            candidateIndices = intersection.union(bundleNameMatches)
         } else if normalizedQuery.count >= 3 {
             var candidates: Set<Int> = []
             if let high = snapshot.highPrefixIndex[normalizedQuery] {
                 candidates.formUnion(high)
             }
-            candidates.formUnion(intersectedTrigramCandidates(
-                query: normalizedQuery,
-                index: snapshot.titleTrigramIndex
-            ))
-            addFocused(
-                snapshot.keywordPrefixIndex[normalizedQuery] ?? [],
-                snapshot: snapshot,
-                usage: usage,
-                to: &candidates,
-                limit: limit
-            )
-            addFocused(
-                intersectedTrigramCandidates(query: normalizedQuery, index: snapshot.keywordTrigramIndex),
-                snapshot: snapshot,
-                usage: usage,
-                to: &candidates,
-                limit: limit
-            )
+            if candidates.count != snapshot.entries.count {
+                candidates.formUnion(intersectedTrigramCandidates(
+                    query: normalizedQuery,
+                    index: snapshot.titleTrigramIndex
+                ))
+                addFocused(
+                    snapshot.keywordPrefixIndex[normalizedQuery] ?? [],
+                    snapshot: snapshot,
+                    usage: usage,
+                    to: &candidates,
+                    limit: limit
+                )
+                addFocused(
+                    intersectedTrigramCandidates(query: normalizedQuery, index: snapshot.keywordTrigramIndex),
+                    snapshot: snapshot,
+                    usage: usage,
+                    to: &candidates,
+                    limit: limit
+                )
+            }
             candidateIndices = candidates
         } else if let titlePrefixes = snapshot.titleShortPrefixIndex[normalizedQuery],
                   titlePrefixes.count >= limit {
@@ -128,14 +137,19 @@ public struct SearchEngine: Sendable {
         // class ahead of usage.
         let selectionLeads = normalizedQuery.count == 1
         var settings: [Candidate] = []
+        var candidateOffset = 0
         for index in candidateIndices {
+            if candidateOffset.isMultiple(of: 64), isCancelled() { return [] }
+            candidateOffset += 1
             let entry = snapshot.entries[index]
             guard preferences.includes(entry) else { continue }
             guard let match = matchScore(
                 query: normalizedQuery,
                 compactQuery: compactQuery,
                 queryTokens: queryTokens,
+                isMultiTokenQuery: isMultiTokenQuery,
                 entry: entry,
+                terms: snapshot.matchTerms[index],
                 spellsBundleName: bundleNameMatches.contains(index)
             ) else { continue }
             let runningBonus = entry.isRunning ? 20 : 0
@@ -172,6 +186,7 @@ public struct SearchEngine: Sendable {
         let relevant = best.filter {
             $0.matchesTitle || !kindsMatchedByTitle.contains($0.result.entry.kind)
         }
+        guard !isCancelled() else { return [] }
         return Self.groupedByKind(relevant.map(\.result))
     }
 
@@ -192,7 +207,9 @@ public struct SearchEngine: Sendable {
         query: String,
         compactQuery: String,
         queryTokens: [String],
+        isMultiTokenQuery: Bool,
         entry: SearchEntry,
+        terms: SearchMatchTerms,
         spellsBundleName: Bool
     ) -> Match? {
         func titleMatch(_ score: Int) -> Match { Match(score: score, matchesTitle: true) }
@@ -206,8 +223,8 @@ public struct SearchEngine: Sendable {
         // names (for example, 1Password) searchable through the direct-prefix checks above,
         // but do not surface incidental matches such as the System Settings term “802.1X”.
         if query.allSatisfy(\.isNumber) { return nil }
-        if queryTokens.count > 1 {
-            let keywordTokens = entry.keywords.flatMap(SearchNormalizer.tokens)
+        if isMultiTokenQuery {
+            let keywordTokens = terms.keywordTokens
             var score = 400
             var everyTokenInTitle = true
             for token in queryTokens {
@@ -223,9 +240,7 @@ public struct SearchEngine: Sendable {
                 } else if keywordTokens.contains(where: { $0.hasPrefix(token) }) {
                     score += 75
                     everyTokenInTitle = false
-                } else if entry.keywords.contains(where: {
-                    SearchNormalizer.matchesFromWordStart(token, in: $0)
-                }) {
+                } else if terms.keywordWordStarts.contains(where: { $0.hasPrefix(token) }) {
                     score += 60
                     everyTokenInTitle = false
                 } else {
@@ -247,14 +262,12 @@ public struct SearchEngine: Sendable {
         // Application names match inside the word, so “code” finds Xcode.
         // A Settings title does not: the query has to start one of its words.
         if entry.kind != .systemSetting, entry.normalizedTitle.contains(query) { return titleMatch(450) }
-        if SearchNormalizer.matchesFromWordStart(compactQuery, in: entry.title) { return titleMatch(450) }
+        if !compactQuery.isEmpty && terms.titleWordStarts.contains(where: { $0.hasPrefix(compactQuery) }) { return titleMatch(450) }
         for keyword in entry.keywords where keyword.hasPrefix(query) { return keywordMatch(350) }
         if !compactQuery.isEmpty,
            entry.compactKeywords.contains(where: { $0.hasPrefix(compactQuery) }) { return keywordMatch(350) }
-        if entry.keywords.contains(where: {
-            SearchNormalizer.tokens($0).contains { $0.hasPrefix(query) }
-        }) { return keywordMatch(250) }
-        if entry.keywords.contains(where: { SearchNormalizer.matchesFromWordStart(compactQuery, in: $0) }) {
+        if terms.keywordTokens.contains(where: { $0.hasPrefix(query) }) { return keywordMatch(250) }
+        if !compactQuery.isEmpty && terms.keywordWordStarts.contains(where: { $0.hasPrefix(compactQuery) }) {
             return keywordMatch(250)
         }
         return nil
@@ -263,6 +276,9 @@ public struct SearchEngine: Sendable {
     private func candidates(for term: String, snapshot: SearchSnapshot) -> Set<Int> {
         var result = Set(snapshot.highPrefixIndex[term] ?? [])
         result.formUnion(snapshot.keywordPrefixIndex[term] ?? [])
+        // A broad prefix already covers the complete snapshot. Trigram unions
+        // cannot add candidates, so avoid rebuilding those same large sets.
+        if result.count == snapshot.entries.count { return result }
         if term.count >= 3 {
             result.formUnion(intersectedTrigramCandidates(
                 query: term,

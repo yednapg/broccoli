@@ -646,7 +646,8 @@ final class LauncherCoordinator {
                     snapshot: snapshot,
                     usage: usage,
                     preferences: searchPreferences,
-                    limit: resultLimit
+                    limit: resultLimit,
+                    isCancelled: { cancellationToken.isCancelled }
                 )
             } else {
                 []
