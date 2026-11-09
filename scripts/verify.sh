@@ -30,7 +30,7 @@ if [[ "${BACKGROUND_INSTALL}" == "1" ]]; then
   # The native field-editor test sends key events through NSApp. Keep it in
   # the full suite, outside background verification on the user's desktop.
   BROCCOLI_ALIGNMENT_WINDOW_TESTS=0 swift test --filter \
-    'BroccoliCoreTests|LauncherSearchAlignmentTests|LauncherEmptyClipboardTests|LauncherPreviewRendererTests/testPreviewQueryHidesThePlaceholderAndShowsTheClearButton|AppIdentityTests|AppDistributionTests|ApplicationIconAssetTests|LauncherPreviewWallpaperLoaderTests|LauncherPreviewWallpaperProviderTests|LauncherPreviewSceneTests|LauncherPreviewAnchorTests|SettingsPreviewCatalogTests|ClipboardKeyProviderTests|ClipboardKeyRequestGateTests|ClipboardHistoryStorageTests|ClipboardCaptureTests|ClipboardPrivacyChoiceTests|WindowShortcutResetTests|FilesSettingsFolderSelectionTests|FilesSettingsFolderLayoutTests|LauncherReturnHintTests|LauncherCalculatorPreviewTests|SettingsSearchTests|SettingsNavigationTests|SettingsNativeSearchInputTests/(testFindsTheActualSwiftUISidebarFieldInTheWindowFrame|testNativeEditingReturnAndClearReachTheSameModel|testNativeArrowsAndEscapeDoNotEditTheQueryOrTakeFocus)|SettingsSidebarSelectionTests|ClipboardNonactivatingSourceTests|SettingsStatePresentationTests|LauncherAlignmentGuidesTests|ApplicationLifecycleTests/(testHandLaunchOpensSettingsAndLoginLaunchStaysQuiet|testBackgroundLaunchStaysQuiet)'
+    'BroccoliCoreTests|AppUpdaterTests|LauncherSearchAlignmentTests|LauncherEmptyClipboardTests|LauncherPreviewRendererTests/testPreviewQueryHidesThePlaceholderAndShowsTheClearButton|AppIdentityTests|AppDistributionTests|ApplicationIconAssetTests|LauncherPreviewWallpaperLoaderTests|LauncherPreviewWallpaperProviderTests|LauncherPreviewSceneTests|LauncherPreviewAnchorTests|SettingsPreviewCatalogTests|ClipboardKeyProviderTests|ClipboardKeyRequestGateTests|ClipboardHistoryStorageTests|ClipboardCaptureTests|ClipboardPrivacyChoiceTests|WindowShortcutResetTests|FilesSettingsFolderSelectionTests|FilesSettingsFolderLayoutTests|LauncherReturnHintTests|LauncherCalculatorPreviewTests|SettingsSearchTests|SettingsNavigationTests|SettingsNativeSearchInputTests/(testFindsTheActualSwiftUISidebarFieldInTheWindowFrame|testNativeEditingReturnAndClearReachTheSameModel|testNativeArrowsAndEscapeDoNotEditTheQueryOrTakeFocus)|SettingsSidebarSelectionTests|ClipboardNonactivatingSourceTests|SettingsStatePresentationTests|LauncherAlignmentGuidesTests|ApplicationLifecycleTests/(testHandLaunchOpensSettingsAndLoginLaunchStaysQuiet|testBackgroundLaunchStaysQuiet)'
 else
   print "==> Running tests"
   swift test
@@ -60,6 +60,31 @@ if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APP_PATH}/Con
    || "$(/usr/libexec/PlistBuddy -c 'Print :BroccoliReleaseChannel' "${APP_PATH}/Contents/Info.plist")" != "${BROCCOLI_CHANNEL}" ]]; then
   print -u2 "The application identity does not match the selected release channel."
   exit 1
+fi
+if [[ -d "${APP_PATH}/Contents/Frameworks/Sparkle.framework" ]]; then
+  if [[ "${BROCCOLI_CHANNEL}" != ai ]]; then
+    python3 - "${APP_PATH}/Contents/Info.plist" "${PROJECT_DIR}/Support/SparklePublicKey.txt" "${BROCCOLI_CHANNEL}" <<'PYTHON'
+import plistlib, sys
+from pathlib import Path
+info = plistlib.loads(Path(sys.argv[1]).read_bytes())
+assert info["SUPublicEDKey"] == Path(sys.argv[2]).read_text().strip(), "Update signing key mismatch"
+assert info["SUFeedURL"] == f"https://github.com/yednapg/broccoli-releases/releases/download/updates-{sys.argv[3]}/appcast.xml", "Update channel mismatch"
+assert info["SUEnableAutomaticChecks"] is True
+assert info["SUAutomaticallyUpdate"] is False
+assert info["SUAllowsAutomaticUpdates"] is False, "Installing updates requires consent"
+assert info["SUEnableSystemProfiling"] is False
+PYTHON
+  fi
+  if [[ "${VERIFY_UNIVERSAL}" == 1 ]]; then
+    for SPARKLE_BINARY in Sparkle Autoupdate Updater.app/Contents/MacOS/Updater \
+      XPCServices/Downloader.xpc/Contents/MacOS/Downloader \
+      XPCServices/Installer.xpc/Contents/MacOS/Installer; do
+      SPARKLE_ARCHS="$(lipo -archs "${APP_PATH}/Contents/Frameworks/Sparkle.framework/Versions/B/${SPARKLE_BINARY}")"
+      [[ "${SPARKLE_ARCHS}" == *arm64* && "${SPARKLE_ARCHS}" == *x86_64* ]] || {
+        print -u2 "Sparkle ${SPARKLE_BINARY} must support both architectures."; exit 1
+      }
+    done
+  fi
 fi
 LOCALIZED_INFO="${APP_PATH}/Contents/Resources/en.lproj/InfoPlist.strings"
 plutil -lint "${LOCALIZED_INFO}"
