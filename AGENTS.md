@@ -80,7 +80,9 @@ or update installed apps; rebuild the destination channel after approved promoti
 - Preserve saved shortcuts. Fresh installations have distinct launcher defaults;
   report conflicts rather than silently replacing the user's choices.
 - Only one channel should control desktop window automation at a time.
-- No automatic updater or release schedule exists. Future updates need separate feeds.
+- On branches containing the release automation, Dev/Beta pushes publish after
+  checks pass; Main prepares a draft. Sparkle uses separate public/Beta/Dev feeds.
+  AI has no updater or release job. No daily/weekly schedule is configured.
 - `scripts/install-branch.sh main|beta|dev|ai` exports an isolated branch snapshot
   and applies the current channel compatibility support before using the supported
   installer. It performs no checkout, merge, or Git mutation. The old AI prototype
@@ -122,7 +124,7 @@ or update installed apps; rebuild the destination channel after approved promoti
 | Launcher preview | `LauncherPreviewRenderer.swift`, `LauncherInteractivePreview.swift` | The preview uses the production measurements and rendering decisions. It must not become a second approximation of the launcher. |
 | Channel identity and packaging | `AppIdentity.swift`, `scripts/release-channel.sh`, `scripts/build-app.sh`, `scripts/verify-signing.sh` | Use the existing channel identity path; do not derive app identity from a Git branch name at runtime. Inspect availability on older branches. |
 | AI and Ask prototype | `Assistant/LocalAssistantService.swift`, `Assistant/AssistantConnections.swift`, `LauncherModeController.swift`, `ASSISTANT.md` on `ai` | Keep connection secrets in the existing secure path, retrieved content untrusted, and tool policy separate from model output. Integration must preserve current launcher, clipboard, and permission fixes. |
-| Updates, when implemented | Existing channel policy and `Settings/Panes/AboutSettingsPane.swift` | Keep eligibility, policy, presentation, and updater callbacks separate. Background checks stay quiet; download and installation consent remain explicit. |
+| Updates, where implemented | Existing channel policy and `Settings/Panes/AboutSettingsPane.swift` | Keep eligibility, policy, presentation, and updater callbacks separate. Background checks stay quiet; download and installation consent remain explicit. |
 | Bundle and release work | `Support/`, `scripts/` | Keep the bundle identifier, signing requirements, entitlements, version metadata, architecture checks, and appcast expectations aligned. |
 
 ## Branches and a dirty worktree
