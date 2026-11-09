@@ -3,6 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="${0:A:h}"
 PROJECT_DIR="${SCRIPT_DIR:h}"
+source "${SCRIPT_DIR}/release-channel.sh"
 source "${SCRIPT_DIR}/select-xcode.sh"
 
 VERIFY_UNIVERSAL="${VERIFY_UNIVERSAL:-0}"
@@ -18,10 +19,18 @@ fi
 
 cd "${PROJECT_DIR}"
 
+print "==> Checking release-channel isolation"
+python3 -B "${SCRIPT_DIR}/tests/test_release_channel.py"
+
+print "==> Checking signing profile policy"
+python3 -B "${SCRIPT_DIR}/tests/test_signing_profile.py"
+
 if [[ "${BACKGROUND_INSTALL}" == "1" ]]; then
   print "==> Running background-safe tests (desktop tests deferred)"
+  # The native field-editor test sends key events through NSApp. Keep it in
+  # the full suite, outside background verification on the user's desktop.
   BROCCOLI_ALIGNMENT_WINDOW_TESTS=0 swift test --filter \
-    'BroccoliCoreTests|LauncherAlignmentGuidesTests|ApplicationLifecycleTests/(testHandLaunchOpensSettingsAndLoginLaunchStaysQuiet|testBackgroundLaunchStaysQuiet)'
+    'BroccoliCoreTests|LauncherSearchAlignmentTests|LauncherEmptyClipboardTests|LauncherPreviewRendererTests/testPreviewQueryHidesThePlaceholderAndShowsTheClearButton|AppIdentityTests|AppDistributionTests|ApplicationIconAssetTests|LauncherPreviewWallpaperLoaderTests|LauncherPreviewWallpaperProviderTests|LauncherPreviewSceneTests|LauncherPreviewAnchorTests|SettingsPreviewCatalogTests|ClipboardKeyProviderTests|ClipboardKeyRequestGateTests|ClipboardHistoryStorageTests|ClipboardCaptureTests|ClipboardPrivacyChoiceTests|WindowShortcutResetTests|FilesSettingsFolderSelectionTests|FilesSettingsFolderLayoutTests|LauncherReturnHintTests|LauncherCalculatorPreviewTests|SettingsSearchTests|SettingsNavigationTests|SettingsNativeSearchInputTests/(testFindsTheActualSwiftUISidebarFieldInTheWindowFrame|testNativeEditingReturnAndClearReachTheSameModel|testNativeArrowsAndEscapeDoNotEditTheQueryOrTakeFocus)|SettingsSidebarSelectionTests|ClipboardNonactivatingSourceTests|SettingsStatePresentationTests|LauncherAlignmentGuidesTests|ApplicationLifecycleTests/(testHandLaunchOpensSettingsAndLoginLaunchStaysQuiet|testBackgroundLaunchStaysQuiet)'
 else
   print "==> Running tests"
   swift test
@@ -33,15 +42,36 @@ zsh "${SCRIPT_DIR}/run-benchmark.sh"
 print "==> Building application (UNIVERSAL=${VERIFY_UNIVERSAL})"
 UNIVERSAL="${VERIFY_UNIVERSAL}" zsh "${SCRIPT_DIR}/build-app.sh"
 
-APP_PATH="${PROJECT_DIR}/build/Broccoli.app"
+APP_PATH="${PROJECT_DIR}/build/${BROCCOLI_APP_NAME}.app"
 EXECUTABLE_PATH="${APP_PATH}/Contents/MacOS/Broccoli"
 ASSET_CATALOG_PATH="${APP_PATH}/Contents/Resources/Assets.car"
 
 print "==> Verifying application signature"
 codesign --verify --deep --strict "${APP_PATH}"
+zsh "${SCRIPT_DIR}/verify-signing.sh" "${APP_PATH}"
 
-if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "${APP_PATH}/Contents/Info.plist")" != "Broccoli" ]]; then
-  print -u2 "Expected CFBundleIconName to reference the adaptive Broccoli icon."
+for IDENTITY_KEY in CFBundleName CFBundleDisplayName; do
+  if [[ "$(/usr/libexec/PlistBuddy -c "Print :${IDENTITY_KEY}" "${APP_PATH}/Contents/Info.plist")" != "${BROCCOLI_APP_NAME}" ]]; then
+    print -u2 "Expected ${IDENTITY_KEY} to identify ${BROCCOLI_APP_NAME}."
+    exit 1
+  fi
+done
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APP_PATH}/Contents/Info.plist")" != "${BROCCOLI_BUNDLE_IDENTIFIER}" \
+   || "$(/usr/libexec/PlistBuddy -c 'Print :BroccoliReleaseChannel' "${APP_PATH}/Contents/Info.plist")" != "${BROCCOLI_CHANNEL}" ]]; then
+  print -u2 "The application identity does not match the selected release channel."
+  exit 1
+fi
+LOCALIZED_INFO="${APP_PATH}/Contents/Resources/en.lproj/InfoPlist.strings"
+plutil -lint "${LOCALIZED_INFO}"
+for NAME_KEY in CFBundleName CFBundleDisplayName; do
+  if [[ "$(plutil -extract "${NAME_KEY}" raw -o - "${LOCALIZED_INFO}")" != "${BROCCOLI_APP_NAME}" ]]; then
+    print -u2 "Expected localized ${NAME_KEY} to identify ${BROCCOLI_APP_NAME}."
+    exit 1
+  fi
+done
+
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "${APP_PATH}/Contents/Info.plist")" != "${BROCCOLI_ICON_NAME}" ]]; then
+  print -u2 "Expected CFBundleIconName to reference the adaptive ${BROCCOLI_ICON_NAME} icon."
   exit 1
 fi
 if [[ ! -f "${ASSET_CATALOG_PATH}" ]]; then
