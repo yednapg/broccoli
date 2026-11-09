@@ -11,6 +11,11 @@ SOURCE_EXECUTABLE="${SOURCE_APP}/Contents/MacOS/Broccoli"
 INSTALLED_EXECUTABLE="${INSTALLED_APP}/Contents/MacOS/Broccoli"
 STAGING_APP="${APPLICATIONS_DIR}/.${BROCCOLI_APP_NAME}.app.installing-$$"
 BACKUP_APP="${APPLICATIONS_DIR}/.${BROCCOLI_APP_NAME}.app.previous-$$"
+process_pattern_for() {
+  python3 -c 'import re, sys; print("^" + re.escape(sys.argv[1]) + r"([[:space:]].*)?$")' "$1"
+}
+INSTALLED_PROCESS_PATTERN="$(process_pattern_for "${INSTALLED_EXECUTABLE}")"
+SOURCE_PROCESS_PATTERN="$(process_pattern_for "${SOURCE_EXECUTABLE}")"
 BACKGROUND_INSTALL="${BROCCOLI_BACKGROUND_INSTALL:-0}"
 if [[ "${BACKGROUND_INSTALL}" != "0" && "${BACKGROUND_INSTALL}" != "1" ]]; then
   print -u2 "BROCCOLI_BACKGROUND_INSTALL must be 0 or 1."
@@ -28,7 +33,7 @@ trap cleanup EXIT
 stop_running_copy() {
   local label="$1"
   local executable="$2"
-  local process_pattern="^${executable}([[:space:]].*)?$"
+  local process_pattern="$(process_pattern_for "${executable}")"
 
   pgrep -f "${process_pattern}" >/dev/null 2>&1 || return 0
   print "==> Quitting ${label} ${BROCCOLI_APP_NAME}"
@@ -74,8 +79,6 @@ if [[ "${BACKGROUND_INSTALL}" == "1" ]]; then
 else
   open "${INSTALLED_APP}"
 fi
-INSTALLED_PROCESS_PATTERN="^${INSTALLED_EXECUTABLE}([[:space:]].*)?$"
-SOURCE_PROCESS_PATTERN="^${SOURCE_EXECUTABLE}([[:space:]].*)?$"
 for _ in {1..50}; do
   pgrep -f "${INSTALLED_PROCESS_PATTERN}" >/dev/null 2>&1 && break
   sleep 0.1
@@ -89,9 +92,18 @@ pgrep -f "${SOURCE_PROCESS_PATTERN}" >/dev/null 2>&1 && {
   exit 1
 }
 
-REVISION="$(git -C "${PROJECT_DIR}" rev-parse --short=12 HEAD)"
-if [[ -n "$(git -C "${PROJECT_DIR}" status --short)" ]]; then
+if [[ "$(shasum -a 256 "${SOURCE_EXECUTABLE}" | cut -d ' ' -f 1)" != "$(shasum -a 256 "${INSTALLED_EXECUTABLE}" | cut -d ' ' -f 1)" ]]; then
+  print -u2 "Installed and verified build executable hashes differ."
+  exit 1
+fi
+
+if [[ -f "${PROJECT_DIR}/.broccoli-source.json" ]]; then
+  print "Installed ${INSTALLED_APP} from an isolated branch snapshot with local channel support."
+  cat "${PROJECT_DIR}/.broccoli-source.json"
+elif [[ -n "$(git -C "${PROJECT_DIR}" status --short)" ]]; then
+  REVISION="$(git -C "${PROJECT_DIR}" rev-parse --short=12 HEAD)"
   print "Installed ${INSTALLED_APP} from ${REVISION} with uncommitted changes. This exact build is not on GitHub."
 else
+  REVISION="$(git -C "${PROJECT_DIR}" rev-parse --short=12 HEAD)"
   print "Installed ${INSTALLED_APP} from clean revision ${REVISION}."
 fi
