@@ -59,7 +59,9 @@ struct GeneralSettingsPane: View {
                 ) {
                     ShortcutRecorderRepresentable(
                         configuration: preferences.hotKey,
-                        onChange: applyShortcutChange
+                        // Explicit closure avoids a Swift 6.3 IRGen crash when
+                        // converting this actor-isolated method to a callback.
+                        onChange: { value in applyShortcutChange(value) }
                     )
                     .frame(width: 132, height: 30)
                     .accessibilityLabel("Global Shortcut")
