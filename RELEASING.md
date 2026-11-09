@@ -235,6 +235,9 @@ Accepted result followed by stapling, signature checks and Gatekeeper assessment
 can publish. It also assesses the extracted final ZIP. Workflow artifacts retain
 release evidence and Apple diagnostics for 30 days, including failed runs.
 Published assets include the ZIP, checksum, source metadata, toolchain and result.
+The publishing job downloads the exact artifact ID returned by its build job,
+so retrying publication reuses that verified artifact rather than looking for a
+new attempt name or resubmitting it to Apple.
 
 If Apple is still processing at timeout, download `notary-submission.json` from
 the run artifact and use its ID with `notarytool info`/`wait`/`log` and the local
