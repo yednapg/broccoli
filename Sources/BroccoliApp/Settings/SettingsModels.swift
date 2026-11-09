@@ -90,6 +90,8 @@ enum LaunchAtLoginMessageStyle: Equatable {
 }
 
 enum SettingsShellLayout {
+    static let rowHorizontalPadding: CGFloat = 16
+    static let rowVerticalPadding: CGFloat = 10
     // Cherry's reference Settings window uses a 209-point sidebar inside a 980-point scene.
     // The compatibility split view and the native scene's initial split position share it.
     static let sidebarWidth: CGFloat = 209
@@ -230,6 +232,7 @@ final class BroccoliSettingsContext {
     let onClearUsage: () -> Void
     let onClearClipboard: () -> Void
     let clipboardAccess: ClipboardHistoryAccess
+    let currencyRates: CurrencyRateService?
     let onRetryClipboard: () -> Void
     let onExportDiagnostics: () -> Void
     let previewRenderer: LauncherPreviewRenderer
@@ -250,7 +253,8 @@ final class BroccoliSettingsContext {
         onWindowAttached: @escaping (NSWindow) -> Void,
         restorationDefaults: UserDefaults = .standard,
         clipboardAccess: ClipboardHistoryAccess = ClipboardHistoryAccess(),
-        onRetryClipboard: @escaping () -> Void = {}
+        onRetryClipboard: @escaping () -> Void = {},
+        currencyRates: CurrencyRateService? = nil
     ) {
         let shell = SettingsShellModel(
             initialSection: SettingsPaneRestoration.restoredSection(from: restorationDefaults)
@@ -272,6 +276,7 @@ final class BroccoliSettingsContext {
         self.onClearClipboard = onClearClipboard
         self.clipboardAccess = clipboardAccess
         self.onRetryClipboard = onRetryClipboard
+        self.currencyRates = currencyRates
         self.onExportDiagnostics = onExportDiagnostics
         previewRenderer = LauncherPreviewRenderer()
         self.onWindowAttached = onWindowAttached
