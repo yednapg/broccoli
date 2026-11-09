@@ -26,6 +26,12 @@ enum CalculatorIntentInterpreter {
         var operation: String
     }
 
+    static var isAvailable: Bool {
+        let model = SystemLanguageModel.default
+        guard case .available = model.availability else { return false }
+        return model.supportsLocale()
+    }
+
     static func availabilityLabel() -> String {
         let model = SystemLanguageModel.default
         switch model.availability {
@@ -46,10 +52,7 @@ enum CalculatorIntentInterpreter {
     }
 
     static func interpret(_ query: String) async -> String? {
-        let model = SystemLanguageModel.default
-        guard case .available = model.availability, model.supportsLocale() else {
-            return nil
-        }
+        guard isAvailable else { return nil }
 
         return await withTaskGroup(of: String?.self) { group in
             group.addTask {

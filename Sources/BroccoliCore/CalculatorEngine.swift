@@ -133,14 +133,19 @@ public struct CalculatorEngine: Sendable {
         guard !query.isEmpty else {
             return normalized.explicitlyRequested ? .incomplete : .notExpression
         }
-        var tokens = lex(query, locale: context.locale)
+        if query.range(of: #"[0-9][eE][+-]$"#, options: .regularExpression) != nil { return .incomplete }
+        var decimalLiterals: [Decimal?] = []
+        var tokens = lex(query, locale: context.locale, decimalLiterals: &decimalLiterals)
+        guard tokens.allSatisfy({ if case .num(let value) = $0 { return value.isFinite }; return true }) else {
+            return !normalized.explicitlyRequested && query.allSatisfy(\.isNumber) ? .notExpression : .invalid
+        }
         tokens = stripFiller(tokens)
         guard !tokens.isEmpty else {
             return normalized.explicitlyRequested ? .incomplete : .notExpression
         }
 
         if let result = timeQuery(tokens, context: context) { return result }
-        if let result = dateQuery(tokens, raw: query, context: context) { return result }
+        if let result = dateQuery(tokens, context: context) { return result }
         if let result = financeQuery(tokens, context: context) { return result }
         if let result = currencyQuery(tokens, context: context) { return result }
         if let result = percentQuery(tokens, context: context) { return result }
@@ -154,10 +159,17 @@ public struct CalculatorEngine: Sendable {
 
         let claimed = normalized.explicitlyRequested || isConfident(query, tokens: tokens)
         guard claimed else { return .notExpression }
-        guard let value = evaluate(tokens, context: context) else {
+        var parser = Parser(tokens: tokens, context: context, decimalLiterals: decimalLiterals)
+        guard let value = try? parser.parse() else {
             return isIncomplete(query, tokens: tokens) ? .incomplete : .invalid
         }
-        let formatted = format(value, context: context)
+        let formatted: String
+        if let integer = value.exactInteger {
+            formatted = FormatterBox.shared.integerString(integer, locale: context.locale,
+                usesGroupingSeparator: context.usesGroupingSeparator)
+        } else {
+            formatted = format(value.approximate, context: context)
+        }
         return .value(CalculatorResult(displayText: formatted, copyText: formatted, context: trigContext(for: query)))
     }
 
@@ -167,18 +179,21 @@ public struct CalculatorEngine: Sendable {
         if word(tokens, 0) == "time" {
             if word(tokens, 1) == "diff" || word(tokens, 1) == "difference" {
                 guard let place = takePlace(tokens, from: 2, context: context) else { return .incomplete }
+                guard place.next == tokens.count else { return .invalid }
                 return timeDifference(place, context: context)
             }
             if word(tokens, 1) == "in", case .num(let amount) = token(tokens, 2), let unitWord = word(tokens, 3) {
                 let seconds = durationSeconds(amount, unitWord: unitWord)
                 guard let seconds else { return nil }
+                guard let when = addingCalendarTimeInterval(seconds, to: context.now, calendar: context.calendar) else { return .invalid }
                 let target = takePlace(tokens, from: 5, context: context)
-                let when = context.now.addingTimeInterval(seconds)
+                guard tokens.count == 4 || (word(tokens, 4) == "in" && target?.next == tokens.count) else { return .invalid }
                 let zone = target.flatMap { TimeZone(identifier: $0.place.timeZoneIdentifier) } ?? context.timeZone
                 let label = target?.place.label ?? "local time"
-                return .value(clockResult(when, zone: zone, context: context, contextLine: "Time in \(Int(amount)) \(unitWord) · \(label)"))
+                return .value(clockResult(when, zone: zone, context: context, contextLine: "Time in \(plain(amount)) \(unitWord) · \(label)"))
             }
             if word(tokens, 1) == "in", let place = takePlace(tokens, from: 2, context: context) {
+                guard place.next == tokens.count else { return .invalid }
                 return renderPlaceTime(place, at: context.now, context: context, prefix: "Time in")
             }
             return .hint("Try “time in Tokyo” or “5 pm Germany to IST”.")
@@ -192,30 +207,45 @@ public struct CalculatorEngine: Sendable {
         guard let target = takePlace(tokens, from: source.next + 1, context: context) else {
             return .incomplete
         }
+        guard target.next == tokens.count else { return .invalid }
         return convertClock(clock, from: source, to: target, context: context)
     }
 
-    private func dateQuery(_ tokens: [Tok], raw: String, context: CalculatorContext) -> CalculatorEvaluation? {
-        if tokens.count == 1, case .num(let value) = tokens[0],
-           raw.allSatisfy(\.isNumber), raw.count == 10,
-           value >= 1_000_000_000, value < 10_000_000_000 {
+    private func dateQuery(_ tokens: [Tok], context: CalculatorContext) -> CalculatorEvaluation? {
+        if let keyword = word(tokens, 0), keyword == "unix" || keyword == "timestamp" {
+            guard tokens.count > 1 else { return .incomplete }
+            let value: Double
+            if tokens.count == 2, case .num(let amount) = tokens[1] {
+                value = amount
+            } else if tokens.count == 3, case .num(let amount) = tokens[2],
+                      tokens[1] == .minus || tokens[1] == .plus {
+                value = tokens[1] == .minus ? -amount : amount
+            } else {
+                return .invalid
+            }
+            // Timestamp conversion needs an explicit keyword. A number still being
+            // typed must never turn into a date merely because it reaches ten digits.
+            guard value.isFinite, value >= -62_135_596_800, value < 253_402_300_800 else { return .invalid }
             let date = Date(timeIntervalSince1970: value)
+            guard isSupportedCalendarDate(date, calendar: context.calendar) else { return .invalid }
             let text = formatDate(date, context: context)
             return .value(CalculatorResult(
                 displayText: text,
                 copyText: text,
-                context: "Unix time \(raw)",
+                context: "Unix time \(plain(value))",
                 presentsInline: true
             ))
         }
         if let word = word(tokens, 0), word.hasPrefix("iso:"), let instant = parseISO(String(word.dropFirst(4)), context: context) {
+            guard tokens.count == 1 else { return .invalid }
             let text = word.contains("T") ? formatTime(instant, zone: context.timeZone, context: context) : formatDate(instant, context: context)
             let shown = word.contains("T") ? "\(formatDate(instant, context: context)), \(text)" : text
             return .value(CalculatorResult(displayText: shown, copyText: shown, context: String(word.dropFirst(4))))
         }
         if let weekdayName = (tokens.count == 1 ? word(tokens, 0) : (word(tokens, 0) == "this" ? word(tokens, 1) : nil)),
            let weekdayIndex = weekdays[weekdayName] {
-            let date = upcomingWeekday(weekdayIndex, from: context.now, calendar: context.calendar, includingToday: true)
+            guard tokens.count == (word(tokens, 0) == "this" ? 2 : 1) else { return .invalid }
+            guard let date = upcomingWeekday(weekdayIndex, from: context.now, calendar: context.calendar, includingToday: true) else { return .invalid }
             let text = formatDate(date, context: context)
             return .value(CalculatorResult(displayText: text, copyText: text, context: weekdayName.capitalized))
         }
@@ -223,9 +253,11 @@ public struct CalculatorEngine: Sendable {
         if case .num(let count) = token(tokens, 0),
            let unit = word(tokens, 1), unit == "workday" || unit == "workdays",
            word(tokens, 2) == "from", word(tokens, 3) == "today" {
-            let date = addingWorkdays(Int(count), to: context.now, calendar: context.calendar)
+            guard tokens.count == 4 else { return .invalid }
+            guard let days = Int(exactly: count),
+                  let date = addingWorkdays(days, to: context.now, calendar: context.calendar) else { return .invalid }
             let text = formatDate(date, context: context)
-            return .value(CalculatorResult(displayText: text, copyText: text, context: "\(Int(count)) workdays from today · weekends skipped"))
+            return .value(CalculatorResult(displayText: text, copyText: text, context: "\(days) workdays from today · weekends skipped"))
         }
         if tokens.count == 1, let word = word(tokens, 0), let offset = dayWord(word) {
             let date = context.calendar.date(byAdding: .day, value: offset, to: context.now) ?? context.now
@@ -233,22 +265,26 @@ public struct CalculatorEngine: Sendable {
             return .value(CalculatorResult(displayText: text, copyText: text, context: word.capitalized))
         }
         if word(tokens, 0) == "next", let weekday = word(tokens, 1), let weekdayIndex = weekdays[weekday] {
-            let date = nextWeekday(weekdayIndex, after: context.now, calendar: context.calendar, weeks: 1)
+            guard tokens.count == 2 else { return .invalid }
+            guard let date = nextWeekday(weekdayIndex, after: context.now, calendar: context.calendar, weeks: 1) else { return .invalid }
             let text = formatDate(date, context: context)
             return .value(CalculatorResult(displayText: text, copyText: text, context: "Next \(weekday.capitalized)"))
         }
         if let weekday = word(tokens, 0), let weekdayIndex = weekdays[weekday],
            word(tokens, 1) == "in", case .num(let count) = token(tokens, 2),
            let unit = word(tokens, 3), unit == "week" || unit == "weeks" {
-            let date = nextWeekday(weekdayIndex, after: context.now, calendar: context.calendar, weeks: Int(count))
+            guard tokens.count == 4 else { return .invalid }
+            guard let weeks = Int(exactly: count),
+                  let date = nextWeekday(weekdayIndex, after: context.now, calendar: context.calendar, weeks: weeks) else { return .invalid }
             let text = formatDate(date, context: context)
             return .value(CalculatorResult(
                 displayText: text,
                 copyText: text,
-                context: "\(weekday.capitalized) in \(Int(count)) weeks"
+                context: "\(weekday.capitalized) in \(weeks) weeks"
             ))
         }
         if word(tokens, 0) == "days", word(tokens, 1) == "until", let date = takeDate(tokens, from: 2, context: context) {
+            guard dateTokenCount(tokens, from: 2) == tokens.count else { return .invalid }
             let days = context.calendar.dateComponents([.day], from: context.calendar.startOfDay(for: context.now), to: context.calendar.startOfDay(for: date)).day ?? 0
             let text = "\(days)"
             return .value(CalculatorResult(displayText: text, copyText: text, context: "Days until \(formatDate(date, context: context))"))
@@ -257,6 +293,7 @@ public struct CalculatorEngine: Sendable {
            let start = takeDate(tokens, from: 2, context: context) {
             let andIndex = tokens.firstIndex { if case .word(let word) = $0 { return word == "and" }; return false }
             guard let andIndex, let end = takeDate(tokens, from: andIndex + 1, context: context) else { return .incomplete }
+            guard andIndex == dateTokenCount(tokens, from: 2), dateTokenCount(tokens, from: andIndex + 1) == tokens.count else { return .invalid }
             let days = context.calendar.dateComponents([.day], from: context.calendar.startOfDay(for: start), to: context.calendar.startOfDay(for: end)).day ?? 0
             let text = "\(abs(days))"
             return .value(CalculatorResult(displayText: text, copyText: text, context: "Days between \(formatDate(start, context: context)) and \(formatDate(end, context: context))"))
@@ -264,19 +301,26 @@ public struct CalculatorEngine: Sendable {
         if case .num(let count) = token(tokens, 0),
            let unit = word(tokens, 1), word(tokens, 2) == "from", word(tokens, 3) == "today",
            let component = dateComponent(unit) {
-            guard let date = context.calendar.date(byAdding: component, value: Int(count), to: context.now) else { return .invalid }
+            guard tokens.count == 4 else { return .invalid }
+            guard let amount = Int(exactly: count),
+                  let date = addingCalendarComponent(component, value: amount, to: context.now, calendar: context.calendar) else { return .invalid }
             let text = formatDate(date, context: context)
-            return .value(CalculatorResult(displayText: text, copyText: text, context: "\(Int(count)) \(unit) from today"))
+            return .value(CalculatorResult(displayText: text, copyText: text, context: "\(amount) \(unit) from today"))
         }
         if let start = takeDate(tokens, from: 0, context: context),
            token(tokens, dateTokenCount(tokens, from: 0)) == .plus,
            case .num(let count) = token(tokens, dateTokenCount(tokens, from: 0) + 1) {
             let unitIndex = dateTokenCount(tokens, from: 0) + 2
-            let unit = word(tokens, unitIndex) ?? "days"
-            guard let component = dateComponent(unit) ?? (unit == "day" || unit == "days" ? .day : nil),
-                  let date = context.calendar.date(byAdding: component, value: Int(count), to: start) else { return nil }
+            guard tokens.count == unitIndex || tokens.count == unitIndex + 1 else { return .invalid }
+            let unit: String
+            if tokens.count == unitIndex { unit = "days" }
+            else if let explicitUnit = word(tokens, unitIndex) { unit = explicitUnit }
+            else { return .invalid }
+            guard let component = dateComponent(unit) ?? (unit == "day" || unit == "days" ? .day : nil) else { return .invalid }
+            guard let amount = Int(exactly: count),
+                  let date = addingCalendarComponent(component, value: amount, to: start, calendar: context.calendar) else { return .invalid }
             let text = formatDate(date, context: context)
-            return .value(CalculatorResult(displayText: text, copyText: text, context: "\(formatDate(start, context: context)) + \(Int(count)) \(unit)"))
+            return .value(CalculatorResult(displayText: text, copyText: text, context: "\(formatDate(start, context: context)) + \(amount) \(unit)"))
         }
         return nil
     }
@@ -293,7 +337,9 @@ public struct CalculatorEngine: Sendable {
         guard let target, target != parsed.source else {
             return .hint("Convert \(parsed.source) to which currency?")
         }
-        guard let converted = rates.convert(Decimal(parsed.amount), from: parsed.source, to: target) else {
+        guard let amount = Decimal(string: String(parsed.amount), locale: Locale(identifier: "en_US_POSIX")),
+              !amount.isNaN else { return .invalid }
+        guard let converted = rates.convert(amount, from: parsed.source, to: target) else {
             return .unavailable("No rate for \(parsed.source) to \(target).")
         }
         let number = NSDecimalNumber(decimal: converted).doubleValue
@@ -328,23 +374,28 @@ public struct CalculatorEngine: Sendable {
         }
         if word(tokens, 0) == "add", case .num(let percent) = token(tokens, 1), token(tokens, 2) == .percent,
            word(tokens, 3) == "to", case .num(let base) = token(tokens, 4) {
+            guard tokens.count == 5 else { return .invalid }
             return percentValue(base * (1 + percent / 100), context: context, line: "Add \(plain(percent))% to \(format(base, context: context))")
         }
         if case .num(let percent) = token(tokens, 0), token(tokens, 1) == .percent, word(tokens, 2) == "off",
            case .num(let base) = token(tokens, 3) {
+            guard tokens.count == 4 else { return .invalid }
             return percentValue(base * (1 - percent / 100), context: context, line: "\(plain(percent))% off \(format(base, context: context))")
         }
         if case .num(let percent) = token(tokens, 0), token(tokens, 1) == .percent,
            (word(tokens, 2) == "tip" || word(tokens, 2) == "vat" || word(tokens, 2) == "gst"),
            word(tokens, 3) == "on", case .num(let base) = token(tokens, 4) {
+            guard tokens.count == 5 else { return .invalid }
             return percentValue(base * percent / 100, context: context, line: "\(plain(percent))% of \(format(base, context: context))")
         }
         if case .num(let part) = token(tokens, 0), word(tokens, 1) == "is", word(tokens, 2) == "what",
            token(tokens, 3) == .percent, word(tokens, 4) == "of", case .num(let whole) = token(tokens, 5), whole != 0 {
+            guard tokens.count == 6 else { return .invalid }
             return percentValue(part / whole * 100, context: context, line: "\(format(part, context: context)) is what % of \(format(whole, context: context))", suffix: "%")
         }
         if case .num(let base) = token(tokens, 0), token(tokens, 1) == .plus,
            let tax = taxWord(word(tokens, 2)), context.taxPercent > 0 {
+            guard tokens.count == 3 else { return .invalid }
             return percentValue(base * (1 + context.taxPercent / 100), context: context, line: "\(format(base, context: context)) + \(plain(context.taxPercent))% \(tax)")
         }
         if word(tokens, 0) == "add", token(tokens, 1) == .percent || (token(tokens, 2) == .percent) {
@@ -359,8 +410,11 @@ public struct CalculatorEngine: Sendable {
             if memory == "add" {
                 return percentValue(base * (1 + percent / 100), context: context, line: "\(format(base, context: context)) + \(plain(percent))%")
             }
-            let ofValue = format(percent / 100 * base, context: context)
-            let addValue = format(base * (1 + percent / 100), context: context)
+            let ofAmount = percent / 100 * base
+            let addAmount = base * (1 + percent / 100)
+            guard ofAmount.isFinite, addAmount.isFinite else { return .invalid }
+            let ofValue = format(ofAmount, context: context)
+            let addValue = format(addAmount, context: context)
             return .choices([
                 CalculatorResult(displayText: "\(plain(percent))% of \(plain(base)) = \(ofValue)", copyText: ofValue, patternKey: "percent-pair=of", presentsInline: false),
                 CalculatorResult(displayText: "\(plain(base)) + \(plain(percent))% = \(addValue)", copyText: addValue, patternKey: "percent-pair=add", presentsInline: false)
@@ -390,7 +444,7 @@ public struct CalculatorEngine: Sendable {
         }
         if let quantity = quantity(tokens) {
             if quantity.unit.dimension == "time" {
-                let text = timespan(quantity.value * quantity.unit.scale)
+                guard let text = timespan(quantity.value * quantity.unit.scale) else { return .invalid }
                 return .value(CalculatorResult(displayText: text, copyText: text, context: "\(format(quantity.value, context: context)) \(quantity.unit.symbol)"))
             }
             guard let alternate = CalculatorLexicon.alternateSymbol[quantity.unit.symbol],
@@ -407,9 +461,11 @@ public struct CalculatorEngine: Sendable {
               let unit = word(tokens, clock.next + 2),
               let seconds = durationSeconds(amount, unitWord: unit),
               let instant = clockInstant(clock, context: context) else { return nil }
+        guard tokens.count == clock.next + 3 else { return .invalid }
         let delta = operation == .minus ? -seconds : seconds
+        guard let shifted = addingCalendarTimeInterval(delta, to: instant, calendar: context.calendar) else { return .invalid }
         return .value(clockResult(
-            instant.addingTimeInterval(delta),
+            shifted,
             zone: context.timeZone,
             context: context,
             contextLine: "\(formatTime(instant, zone: context.timeZone, context: context)) \(operation == .plus ? "+" : "−") \(plain(amount)) \(unit)"
@@ -424,7 +480,8 @@ public struct CalculatorEngine: Sendable {
             body.removeLast(2)
         }
         let parts = body.split(separator: ":")
-        guard parts.count >= 2, let hourRaw = Int(parts[0]), let minute = Int(parts[1]) else { return nil }
+        guard parts.count >= 2, let hourRaw = Int(parts[0]), let minute = Int(parts[1]),
+              (0...23).contains(hourRaw), (0...59).contains(minute) else { return nil }
         var hour = hourRaw
         if let marker {
             if hour == 12 { hour = marker == "am" ? 0 : 12 }
@@ -444,6 +501,7 @@ public struct CalculatorEngine: Sendable {
     private func calendarBoundary(_ tokens: [Tok], context: CalculatorContext) -> CalculatorEvaluation? {
         let edge = word(tokens, 0)
         guard edge == "start" || edge == "end", word(tokens, 1) == "of" else { return nil }
+        guard tokens.count == 3 else { return .invalid }
         let calendar = context.calendar
         let now = context.now
         let year = calendar.component(.year, from: now)
@@ -460,7 +518,8 @@ public struct CalculatorEngine: Sendable {
         } else if word(tokens, 2) == "year" {
             date = calendar.date(from: DateComponents(year: year, month: edge == "start" ? 1 : 12, day: edge == "start" ? 1 : 31))
         } else if case .num(let explicit) = token(tokens, 2), explicit >= 1900, explicit < 10_000 {
-            date = calendar.date(from: DateComponents(year: Int(explicit), month: edge == "start" ? 1 : 12, day: edge == "start" ? 1 : 31))
+            guard let year = Int(exactly: explicit) else { return .invalid }
+            date = calendar.date(from: DateComponents(year: year, month: edge == "start" ? 1 : 12, day: edge == "start" ? 1 : 31))
         } else {
             return nil
         }
@@ -469,25 +528,36 @@ public struct CalculatorEngine: Sendable {
         return .value(CalculatorResult(displayText: text, copyText: text, context: "\(edge == "start" ? "Start" : "End") of \(word(tokens, 2) ?? "")".trimmingCharacters(in: .whitespaces)))
     }
 
-    private func upcomingWeekday(_ weekday: Int, from date: Date, calendar: Calendar, includingToday: Bool) -> Date {
-        var next = calendar.startOfDay(for: date)
-        if !includingToday {
-            next = calendar.date(byAdding: .day, value: 1, to: next) ?? next
-        }
-        while calendar.component(.weekday, from: next) != weekday {
-            next = calendar.date(byAdding: .day, value: 1, to: next) ?? next
-        }
-        return next
+    private func upcomingWeekday(_ weekday: Int, from date: Date, calendar: Calendar, includingToday: Bool) -> Date? {
+        let distance = (weekday - calendar.component(.weekday, from: date) + 7) % 7
+        let offset = !includingToday && distance == 0 ? 7 : distance
+        return addingCalendarComponent(.day, value: offset, to: calendar.startOfDay(for: date), calendar: calendar)
     }
 
-    private func addingWorkdays(_ count: Int, to date: Date, calendar: Calendar) -> Date {
+    private func addingWorkdays(_ count: Int, to date: Date, calendar: Calendar) -> Date? {
+        // A workday count cannot span more days than the supported Gregorian era.
+        guard count.magnitude <= 3_652_059 else { return nil }
         var cursor = calendar.startOfDay(for: date)
-        var remaining = count
         let step = count >= 0 ? 1 : -1
-        while remaining != 0 {
-            cursor = calendar.date(byAdding: .day, value: step, to: cursor) ?? cursor
+        var remaining = count.magnitude
+        // Reach a weekday before skipping weeks, preserving weekend-start behavior.
+        while remaining > 0, [1, 7].contains(calendar.component(.weekday, from: cursor)) {
+            guard let next = addingCalendarComponent(.day, value: step, to: cursor, calendar: calendar) else { return nil }
+            cursor = next
+            if ![1, 7].contains(calendar.component(.weekday, from: cursor)) { remaining -= 1 }
+        }
+        let weeks = Int(remaining / 5)
+        if weeks > 0 {
+            guard let next = addingCalendarComponent(.weekOfYear, value: weeks * step, to: cursor, calendar: calendar) else { return nil }
+            cursor = next
+            remaining %= 5
+        }
+        // Fewer than five weekdays remain, so this loop takes at most six days.
+        while remaining > 0 {
+            guard let next = addingCalendarComponent(.day, value: step, to: cursor, calendar: calendar) else { return nil }
+            cursor = next
             let weekday = calendar.component(.weekday, from: cursor)
-            if weekday != 1, weekday != 7 { remaining -= step }
+            if weekday != 1, weekday != 7 { remaining -= 1 }
         }
         return cursor
     }
@@ -496,10 +566,12 @@ public struct CalculatorEngine: Sendable {
         if text.contains("T") {
             let formatter = ISO8601DateFormatter()
             formatter.formatOptions = [.withInternetDateTime]
-            return formatter.date(from: text)
+            guard let date = formatter.date(from: text), isSupportedCalendarDate(date, calendar: context.calendar) else { return nil }
+            return date
         }
         let parts = text.split(separator: "-")
-        guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
+        guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
+              (1...9_999).contains(year), (1...12).contains(month), (1...31).contains(day) else { return nil }
         return context.calendar.date(from: DateComponents(year: year, month: month, day: day))
     }
 
@@ -511,7 +583,9 @@ public struct CalculatorEngine: Sendable {
             guard word(tokens, 5) == "for", case .num(let years) = token(tokens, 6) else {
                 return .hint("For how many years?")
             }
+            guard consumesFinanceTail(tokens, after: 6) else { return .invalid }
             let payment = mortgagePayment(principal: principal, annualPercent: rate, years: years)
+            guard payment.isFinite else { return .invalid }
             let shown = format(payment, context: context, maximumFractionDigits: 2)
             return .value(CalculatorResult(
                 displayText: shown,
@@ -521,12 +595,14 @@ public struct CalculatorEngine: Sendable {
         }
         if let invested = financeInvestment(tokens) {
             guard let years = invested.years else { return .hint("For how many years?") }
+            guard consumesFinanceTail(tokens, after: invested.yearIndex) else { return .invalid }
             let value = compound(
                 principal: invested.principal,
                 annualPercent: invested.rate,
                 years: years,
                 periods: periods
             )
+            guard value.isFinite else { return .invalid }
             let shown = format(value, context: context, maximumFractionDigits: 2)
             let cadence = periods == 12 ? "monthly" : periods == 4 ? "quarterly" : "annual"
             return .value(CalculatorResult(
@@ -538,20 +614,30 @@ public struct CalculatorEngine: Sendable {
         return nil
     }
 
-    private func financeInvestment(_ tokens: [Tok]) -> (principal: Double, rate: Double, years: Double?)? {
+    private func financeInvestment(_ tokens: [Tok]) -> (principal: Double, rate: Double, years: Double?, yearIndex: Int)? {
         if case .num(let percent) = token(tokens, 0), token(tokens, 1) == .percent, word(tokens, 2) == "of",
            case .num(let base) = token(tokens, 3), word(tokens, 4) == "invested", word(tokens, 5) == "at",
            case .num(let rate) = token(tokens, 6), token(tokens, 7) == .percent {
             let years = word(tokens, 8) == "for" ? number(tokens, 9) : nil
-            return (base * percent / 100, rate, years)
+            return (base * percent / 100, rate, years, 9)
         }
         if case .num(let principal) = token(tokens, 0), word(tokens, 1) == "at",
            case .num(let rate) = token(tokens, 2), token(tokens, 3) == .percent {
             let years = word(tokens, 4) == "for" ? number(tokens, 5) : nil
             guard word(tokens, 4) == "for" || word(tokens, 4) == "invested" || tokens.count == 4 else { return nil }
-            return (principal, rate, years)
+            return (principal, rate, years, 5)
         }
         return nil
+    }
+
+    private func consumesFinanceTail(_ tokens: [Tok], after yearIndex: Int) -> Bool {
+        var end = yearIndex + 1
+        if ["year", "years"].contains(word(tokens, end) ?? "") { end += 1 }
+        if word(tokens, end) == "compounded" {
+            guard ["annually", "annual", "yearly", "monthly", "month", "quarterly", "quarter", "daily", "day"].contains(word(tokens, end + 1) ?? "") else { return false }
+            end += 2
+        }
+        return end == tokens.count
     }
 
     private func compounding(in tokens: [Tok]) -> Double {
@@ -593,6 +679,7 @@ public struct CalculatorEngine: Sendable {
         guard let split = splitConversion(tokens), let target = designName(split.right),
               let inches = designInches(split.left, ppi: ppi, base: base, context: context),
               let result = designValue(inches, unit: target, ppi: ppi, base: base) else { return nil }
+        guard result.isFinite else { return .invalid }
         let shown = format(result, context: context)
         let note = target == "em" || target == "rem" ? "\(plain(base))px base" : "\(plain(ppi)) ppi"
         return .value(CalculatorResult(displayText: "\(shown) \(target)", copyText: shown, context: note))
@@ -654,8 +741,9 @@ public struct CalculatorEngine: Sendable {
     }
 
     private func integerText(_ value: Double, base: Int) -> String? {
-        guard abs(value.rounded() - value) < 0.000_001, abs(value) < Double(Int.max) else { return nil }
-        return String(Int(value.rounded()), radix: base).uppercased()
+        guard abs(value.rounded() - value) < 0.000_001,
+              let integer = Int(exactly: value.rounded()) else { return nil }
+        return String(integer, radix: base).uppercased()
     }
 
     private func localizeVolume(_ unit: CalculatorUnit, context: CalculatorContext) -> CalculatorUnit {
@@ -901,10 +989,10 @@ public struct CalculatorEngine: Sendable {
         ))
     }
 
-    private func timespan(_ seconds: Double) -> String {
-        let total = Int(seconds.rounded())
+    private func timespan(_ seconds: Double) -> String? {
+        guard let total = Int(exactly: seconds.rounded()) else { return nil }
         let sign = total < 0 ? "-" : ""
-        let absolute = abs(total)
+        let absolute = total.magnitude
         let hours = absolute / 3600
         let minutes = (absolute % 3600) / 60
         let secs = absolute % 60
@@ -933,11 +1021,11 @@ public struct CalculatorEngine: Sendable {
         if let word = word(tokens, index), word.contains(":"), !word.hasPrefix("iso:") {
             return clock(from: word, next: index + 1)
         }
-        guard case .num(let value) = token(tokens, index) else { return nil }
-        var hour = Int(value)
+        guard case .num(let value) = token(tokens, index), (0...23).contains(value),
+              let parsedHour = Int(exactly: value) else { return nil }
+        var hour = parsedHour
         var minute = 0
         var next = index + 1
-        if value != Double(hour) { return nil }
         if let word = word(tokens, next), word.contains(":"), let parsed = minutePair(word) {
             hour = parsed.hour
             minute = parsed.minute
@@ -961,6 +1049,7 @@ public struct CalculatorEngine: Sendable {
     }
 
     private func takePlace(_ tokens: [Tok], from index: Int, context: CalculatorContext) -> PlaceSpan? {
+        guard tokens.indices.contains(index) else { return nil }
         let words = (index..<min(index + 3, tokens.count)).compactMap { word(tokens, $0) }
         guard !words.isEmpty else { return nil }
         for length in stride(from: words.count, through: 1, by: -1) {
@@ -1031,7 +1120,7 @@ public struct CalculatorEngine: Sendable {
         guard let zone = TimeZone(identifier: place.place.timeZoneIdentifier) else { return .invalid }
         let delta = zone.secondsFromGMT(for: context.now) - context.timeZone.secondsFromGMT(for: context.now)
         let ahead = delta >= 0
-        let text = timespan(Double(abs(delta)))
+        guard let text = timespan(Double(abs(delta))) else { return .invalid }
         let relation = ahead ? "ahead of you" : "behind you"
         return .value(CalculatorResult(
             displayText: text,
@@ -1045,18 +1134,54 @@ public struct CalculatorEngine: Sendable {
         return CalculatorResult(displayText: time, copyText: time, context: contextLine)
     }
 
+    /// Dates are displayed as Gregorian civil years, with no era or expanded-year syntax.
+    private func isSupportedCalendarDate(_ date: Date, calendar: Calendar) -> Bool {
+        guard date.timeIntervalSinceReferenceDate.isFinite,
+              let start = calendar.date(from: DateComponents(year: 1, month: 1, day: 1)),
+              let end = calendar.date(from: DateComponents(year: 10_000, month: 1, day: 1)) else { return false }
+        return date >= start && date < end
+    }
+
+    private func addingCalendarTimeInterval(_ seconds: Double, to date: Date, calendar: Calendar) -> Date? {
+        guard seconds.isFinite else { return nil }
+        let result = date.addingTimeInterval(seconds)
+        return isSupportedCalendarDate(result, calendar: calendar) ? result : nil
+    }
+
+    private func addingCalendarComponent(
+        _ component: Calendar.Component, value: Int, to date: Date, calendar: Calendar
+    ) -> Date? {
+        // Maximum possible separation inside civil years 1...9999. Check before
+        // invoking Foundation so untrusted counts never enter huge calendar operations.
+        let limit: UInt
+        switch component {
+        case .year: limit = 9_998
+        case .month: limit = 119_987
+        case .weekOfYear: limit = 521_722
+        case .day: limit = 3_652_059
+        default: return nil
+        }
+        guard value.magnitude <= limit,
+              let result = calendar.date(byAdding: component, value: value, to: date),
+              isSupportedCalendarDate(result, calendar: calendar) else { return nil }
+        return result
+    }
+
     private func takeDate(_ tokens: [Tok], from index: Int, context: CalculatorContext) -> Date? {
         let calendar = context.calendar
         let year = calendar.component(.year, from: context.now)
         if let monthWord = word(tokens, index), let month = months[monthWord], case .num(let day) = token(tokens, index + 1) {
-            return calendar.date(from: DateComponents(year: year, month: month, day: Int(day)))
+            guard (1...31).contains(day), let day = Int(exactly: day) else { return nil }
+            return calendar.date(from: DateComponents(year: year, month: month, day: day))
         }
         if case .num(let day) = token(tokens, index), let monthWord = word(tokens, index + 1), let month = months[monthWord] {
+            guard (1...31).contains(day), let day = Int(exactly: day) else { return nil }
             var year = year
-            if case .num(let explicit) = token(tokens, index + 2), explicit >= 1900, explicit < 10_000 {
-                year = Int(explicit)
+            if case .num(let explicit) = token(tokens, index + 2) {
+                guard (1900..<10_000).contains(explicit), let explicitYear = Int(exactly: explicit) else { return nil }
+                year = explicitYear
             }
-            return calendar.date(from: DateComponents(year: year, month: month, day: Int(day)))
+            return calendar.date(from: DateComponents(year: year, month: month, day: day))
         }
         return nil
     }
@@ -1070,13 +1195,13 @@ public struct CalculatorEngine: Sendable {
         return index
     }
 
-    private func nextWeekday(_ weekday: Int, after date: Date, calendar: Calendar, weeks: Int) -> Date {
-        var next = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date)) ?? date
-        while calendar.component(.weekday, from: next) != weekday {
-            next = calendar.date(byAdding: .day, value: 1, to: next) ?? next
-        }
+    private func nextWeekday(_ weekday: Int, after date: Date, calendar: Calendar, weeks: Int) -> Date? {
+        guard (0...521_722).contains(weeks) else { return nil }
+        let offset = (weekday - calendar.component(.weekday, from: date) + 6) % 7 + 1
+        guard var next = addingCalendarComponent(.day, value: offset, to: calendar.startOfDay(for: date), calendar: calendar) else { return nil }
         if weeks > 1 {
-            next = calendar.date(byAdding: .weekOfYear, value: weeks - 1, to: next) ?? next
+            guard let shifted = addingCalendarComponent(.weekOfYear, value: weeks - 1, to: next, calendar: calendar) else { return nil }
+            next = shifted
         }
         return next
     }
@@ -1111,7 +1236,7 @@ public struct CalculatorEngine: Sendable {
                 return nil
             }
         }
-        guard let amount, let source = codes.first else { return nil }
+        guard let amount, let source = codes.first, codes.count <= 2 else { return nil }
         return CurrencyParse(amount: amount, source: source, target: codes.dropFirst().first)
     }
 
@@ -1129,6 +1254,7 @@ public struct CalculatorEngine: Sendable {
         line: String,
         suffix: String = ""
     ) -> CalculatorEvaluation {
+        guard value.isFinite else { return .invalid }
         let shown = format(value, context: context) + suffix
         return .value(CalculatorResult(displayText: shown, copyText: shown, context: line))
     }
@@ -1152,85 +1278,180 @@ public struct CalculatorEngine: Sendable {
         case plus, minus, mul, div, pow, percent, lparen, rparen, comma
     }
 
+    /// Keep decimal arithmetic beside the scientific approximation in the same parser.
+    /// A Double alone cannot retain small addends beside a large integer.
+    private struct ArithmeticValue {
+        var approximate: Double
+        var decimal: Decimal?
+
+        init(_ approximate: Double, decimal: Decimal? = nil) {
+            self.approximate = approximate
+            self.decimal = decimal
+        }
+
+        var negated: Self { Self(-approximate, decimal: decimal.map { -$0 }) }
+
+        var exactInteger: String? {
+            guard var decimal else { return nil }
+            var rounded = Decimal()
+            NSDecimalRound(&rounded, &decimal, 0, .plain)
+            guard decimal == rounded else { return nil }
+            if decimal.isZero { return "0" }
+            return NSDecimalString(&decimal, CalculatorEngine.decimalLocale)
+        }
+
+        func applying(_ operation: Tok, to other: Self) throws -> Self {
+            let approximation: Double
+            switch operation {
+            case .plus: approximation = approximate + other.approximate
+            case .minus: approximation = approximate - other.approximate
+            case .mul: approximation = approximate * other.approximate
+            case .div:
+                guard other.approximate != 0 else { throw ParseError.invalid }
+                approximation = approximate / other.approximate
+            default: throw ParseError.invalid
+            }
+            guard var left = decimal, var right = other.decimal else { return Self(approximation) }
+            var result = Decimal()
+            let error: Decimal.CalculationError
+            switch operation {
+            case .plus: error = NSDecimalAdd(&result, &left, &right, .plain)
+            case .minus: error = NSDecimalSubtract(&result, &left, &right, .plain)
+            case .mul: error = NSDecimalMultiply(&result, &left, &right, .plain)
+            case .div: error = NSDecimalDivide(&result, &left, &right, .plain)
+            default: throw ParseError.invalid
+            }
+            // Recurring division follows the configured display precision. Other
+            // arithmetic must not silently drop significant digits.
+            if error == .overflow || error == .underflow { return Self(approximation) }
+            guard error == .noError || (operation == .div && error == .lossOfPrecision) else {
+                throw ParseError.invalid
+            }
+            return Self(NSDecimalNumber(decimal: result).doubleValue, decimal: result)
+        }
+
+        func raised(to exponent: Self) throws -> Self {
+            let approximation = Foundation.pow(approximate, exponent.approximate)
+            if var base = decimal, let power = Int(exactly: exponent.approximate), (0...128).contains(power) {
+                var result = Decimal()
+                let error = NSDecimalPower(&result, &base, power, .plain)
+                if error == .noError { return Self(approximation, decimal: result) }
+                if error == .lossOfPrecision { throw ParseError.invalid }
+            }
+            return Self(approximation)
+        }
+    }
+
+    private static let decimalLocale = Locale(identifier: "en_US_POSIX")
+
+    private static func exactDecimal(_ text: String) -> Decimal? {
+        if let integer = Int64(text) { return Decimal(integer) }
+        if let exponent = text.firstIndex(where: { $0 == "e" || $0 == "E" }) {
+            // Count the mantissa's significant digits, not the exponent spelling.
+            guard let mantissa = exactDecimal(String(text[..<exponent])), !mantissa.isNaN else { return .nan }
+            let value = Decimal(string: text, locale: decimalLocale)
+            return value?.isNaN == false ? value : nil
+        }
+        // Decimal stores up to 38 significant digits. Reject truncated literals
+        // rather than manufacturing an exact-looking answer from rounded input.
+        var significantDigits = 0
+        var trailingZeros = 0
+        for byte in text.utf8 where byte != 46 {
+            if byte == 48 {
+                if significantDigits > 0 { trailingZeros += 1 }
+            } else {
+                significantDigits += trailingZeros + 1
+                trailingZeros = 0
+            }
+        }
+        guard significantDigits <= 38 else { return .nan }
+        let value = Decimal(string: text, locale: decimalLocale)
+        return value?.isNaN == false ? value : nil
+    }
+
     private struct Parser {
         var tokens: [Tok]
         var index = 0
         var context: CalculatorContext
+        var decimalLiterals: [Decimal?] = []
+        var literalIndex = 0
+        var nestingDepth = 0
 
-        mutating func parse() throws -> Double {
+        mutating func parse() throws -> ArithmeticValue {
             let value = try additive()
-            guard current == nil, value.isFinite else { throw ParseError.invalid }
+            guard current == nil, value.approximate.isFinite else { throw ParseError.invalid }
             return value
         }
 
         private var current: Tok? { index < tokens.count ? tokens[index] : nil }
         private mutating func advance() { index += 1 }
 
-        private mutating func additive() throws -> Double {
+        private mutating func additive() throws -> ArithmeticValue {
             var value = try multiplicative()
             while true {
                 switch current {
                 case .plus:
                     advance()
-                    value += try multiplicative()
+                    value = try value.applying(.plus, to: multiplicative())
                 case .minus:
                     advance()
-                    value -= try multiplicative()
+                    value = try value.applying(.minus, to: multiplicative())
                 default:
                     return value
                 }
             }
         }
 
-        private mutating func multiplicative() throws -> Double {
+        private mutating func multiplicative() throws -> ArithmeticValue {
             var value = try unary()
             while true {
                 switch current {
                 case .mul:
                     advance()
-                    value *= try unary()
+                    value = try value.applying(.mul, to: unary())
                 case .div:
                     advance()
                     let divisor = try unary()
-                    guard divisor != 0 else { throw ParseError.invalid }
-                    value /= divisor
+                    value = try value.applying(.div, to: divisor)
                 default:
-                    return value
+                    guard isImplicitOperand(current) else { return value }
+                    value = try value.applying(.mul, to: unary())
                 }
             }
         }
 
-        private mutating func unary() throws -> Double {
+        private mutating func unary() throws -> ArithmeticValue {
+            // Every recursive grammar path enters unary. Flat operations do not retain
+            // these frames, so long ordinary expressions keep their existing behavior.
+            guard nestingDepth < 128 else { throw ParseError.invalid }
+            nestingDepth += 1
+            defer { nestingDepth -= 1 }
             switch current {
             case .plus:
                 advance()
                 return try unary()
             case .minus:
                 advance()
-                return -(try unary())
+                return try unary().negated
             default:
                 return try exponent()
             }
         }
 
-        private mutating func exponent() throws -> Double {
+        private mutating func exponent() throws -> ArithmeticValue {
             var value = try postfix()
             if current == .pow {
                 advance()
-                value = Foundation.pow(value, try unary())
+                value = try value.raised(to: unary())
             }
             return value
         }
 
-        private mutating func postfix() throws -> Double {
+        private mutating func postfix() throws -> ArithmeticValue {
             var value = try primary()
             while current == .percent {
                 advance()
-                value /= 100
-            }
-            while current == .lparen || current == .num(0) || isImplicitOperand(current) {
-                if current == .num(0) { break }
-                value *= try primary()
+                value = try value.applying(.div, to: ArithmeticValue(100, decimal: 100))
             }
             return value
         }
@@ -1243,18 +1464,21 @@ public struct CalculatorEngine: Sendable {
             }
         }
 
-        private mutating func primary() throws -> Double {
+        private mutating func primary() throws -> ArithmeticValue {
             switch current {
             case .num(let value):
                 advance()
-                return value
+                let decimal = literalIndex < decimalLiterals.count ? decimalLiterals[literalIndex] : nil
+                literalIndex += 1
+                guard decimal?.isNaN != true else { throw ParseError.invalid }
+                return ArithmeticValue(value, decimal: decimal)
             case .word(let identifier):
                 advance()
-                if identifier == "pi" { return .pi }
-                if identifier == "e" { return M_E }
+                if identifier == "pi" { return ArithmeticValue(.pi) }
+                if identifier == "e" { return ArithmeticValue(M_E) }
                 if identifier == "ans" {
                     guard let lastAnswer = context.lastAnswer else { throw ParseError.invalid }
-                    return lastAnswer
+                    return ArithmeticValue(lastAnswer)
                 }
                 guard current == .lparen else { throw ParseError.invalid }
                 advance()
@@ -1265,11 +1489,12 @@ public struct CalculatorEngine: Sendable {
                     let second = try additive()
                     guard current == .rparen else { throw ParseError.invalid }
                     advance()
-                    return try apply(function: identifier, to: first, and: second)
+                    return ArithmeticValue(try apply(function: identifier, to: first.approximate, and: second.approximate))
                 }
                 guard current == .rparen else { throw ParseError.invalid }
                 advance()
-                return try apply(function: identifier, to: first, radians: radians)
+                if identifier == "abs" { return first.approximate < 0 ? first.negated : first }
+                return ArithmeticValue(try apply(function: identifier, to: first.approximate, radians: radians))
             case .lparen:
                 advance()
                 let value = try additive()
@@ -1361,26 +1586,29 @@ public struct CalculatorEngine: Sendable {
 
     private func evaluate(_ tokens: [Tok], context: CalculatorContext) -> Double? {
         var parser = Parser(tokens: tokens, context: context)
-        return try? parser.parse()
+        return try? parser.parse().approximate
     }
 
     private static func integerGCD(_ first: Double, _ second: Double) -> Double? {
-        guard abs(first.rounded() - first) < 0.000_001, abs(second.rounded() - second) < 0.000_001 else { return nil }
-        var a = Int(first.rounded())
-        var b = Int(second.rounded())
+        guard abs(first.rounded() - first) < 0.000_001, abs(second.rounded() - second) < 0.000_001,
+              let firstInteger = Int(exactly: first.rounded()),
+              let secondInteger = Int(exactly: second.rounded()) else { return nil }
+        var a = firstInteger.magnitude
+        var b = secondInteger.magnitude
         while b != 0 {
             let remainder = a % b
             a = b
             b = remainder
         }
-        return Double(abs(a))
+        return Double(a)
     }
 
     private func isConfident(_ query: String, tokens: [Tok]) -> Bool {
+        if query.range(of: #"[0-9][eE][+-]?[0-9]"#, options: .regularExpression) != nil { return true }
+        if tokens.contains(where: { [.plus, .mul, .div, .pow, .percent].contains($0) }) { return true }
         if query.range(of: #"[+*/×÷^%]"#, options: .regularExpression) != nil,
            query.rangeOfCharacter(from: .decimalDigits) != nil { return true }
         if query.range(of: #"[0-9)]\s*[+\-−*/×÷^%]\s*[0-9(]"#, options: .regularExpression) != nil { return true }
-        if tokens.contains(where: { [.plus, .mul, .div, .pow, .percent].contains($0) }) { return true }
         let functions = ["sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "log", "ln", "abs", "floor", "ceil", "round", "sind", "cosd", "tand", "gcd", "lcm", "mod"]
         if tokens.contains(where: { token in
             if case .word(let word) = token { return functions.contains(word) }
@@ -1410,7 +1638,7 @@ public struct CalculatorEngine: Sendable {
 
     // MARK: - Lexing
 
-    private func lex(_ query: String, locale: Locale) -> [Tok] {
+    private func lex(_ query: String, locale: Locale, decimalLiterals: inout [Decimal?]) -> [Tok] {
         let characters = Array(query)
         let decimal = Character(locale.decimalSeparator ?? ".")
         let grouping = Character(locale.groupingSeparator ?? ",")
@@ -1429,8 +1657,15 @@ public struct CalculatorEngine: Sendable {
                 continue
             }
             if character.isNumber || character == decimal {
-                guard let number = readNumber(characters, index: &index, decimal: decimal, grouping: grouping) else { return [] }
+                guard let number = readNumber(characters, index: &index, decimal: decimal, grouping: grouping) else { return [.num(.nan)] }
                 tokens.append(.num(number.value))
+                var exact = number.decimal
+                if let multiplier: Decimal = number.originalSuffix == "M" ? 1_000_000
+                    : number.originalSuffix == "B" ? 1_000_000_000
+                    : number.gluedSuffix == "k" && CalculatorLexicon.unit(named: "k") == nil ? 1_000 : nil, let decimal = exact {
+                    exact = decimal * multiplier
+                }
+                decimalLiterals.append(exact)
                 if number.gluedSuffix != nil, let suffix = number.gluedSuffix {
                     appendSuffix(suffix, original: number.originalSuffix, to: &tokens)
                 }
@@ -1472,6 +1707,7 @@ public struct CalculatorEngine: Sendable {
 
     private struct ScannedNumber {
         var value: Double
+        var decimal: Decimal?
         var gluedSuffix: String?
         var originalSuffix: String
     }
@@ -1487,14 +1723,14 @@ public struct CalculatorEngine: Sendable {
             let start = index
             while index < characters.count, characters[index].isHexDigit { index += 1 }
             guard let value = Int(String(characters[start..<index]), radix: 16) else { return nil }
-            return ScannedNumber(value: Double(value), gluedSuffix: nil, originalSuffix: "")
+            return ScannedNumber(value: Double(value), decimal: Decimal(value), gluedSuffix: nil, originalSuffix: "")
         }
         if characters[index] == "0", index + 1 < characters.count, characters[index + 1] == "b" || characters[index + 1] == "B" {
             index += 2
             let start = index
             while index < characters.count, characters[index] == "0" || characters[index] == "1" { index += 1 }
             guard start < index, let value = Int(String(characters[start..<index]), radix: 2) else { return nil }
-            return ScannedNumber(value: Double(value), gluedSuffix: nil, originalSuffix: "")
+            return ScannedNumber(value: Double(value), decimal: Decimal(value), gluedSuffix: nil, originalSuffix: "")
         }
         let start = index
         var text = ""
@@ -1521,14 +1757,37 @@ public struct CalculatorEngine: Sendable {
             }
             break
         }
-        guard let value = Double(text), start < index else { return nil }
+        guard let mantissa = Double(text), start < index else { return nil }
+        if index < characters.count, characters[index] == "e" || characters[index] == "E" {
+            var exponentEnd = index + 1
+            if exponentEnd < characters.count, characters[exponentEnd] == "+" || characters[exponentEnd] == "-" {
+                exponentEnd += 1
+            }
+            let digitsStart = exponentEnd
+            while exponentEnd < characters.count, characters[exponentEnd].isNumber { exponentEnd += 1 }
+            if exponentEnd > digitsStart {
+                text += String(characters[index..<exponentEnd])
+                index = exponentEnd
+                if index < characters.count {
+                    let next = characters[index]
+                    if next == decimal { return nil }
+                    if (next == "e" || next == "E"), index + 1 < characters.count,
+                       characters[index + 1].isNumber || characters[index + 1] == "+" || characters[index + 1] == "-" { return nil }
+                }
+                guard let value = Double(text), value.isFinite,
+                      mantissa == 0 || value != 0 else { return nil }
+            } else if digitsStart != index + 1 {
+                return nil
+            }
+        }
+        guard let value = Double(text), value.isFinite else { return nil }
         if index < characters.count, characters[index].isLetter {
             let suffixStart = index
             while index < characters.count, characters[index].isLetter { index += 1 }
             let original = String(characters[suffixStart..<index])
-            return ScannedNumber(value: value, gluedSuffix: original.lowercased(), originalSuffix: original)
+            return ScannedNumber(value: value, decimal: Self.exactDecimal(text), gluedSuffix: original.lowercased(), originalSuffix: original)
         }
-        return ScannedNumber(value: value, gluedSuffix: nil, originalSuffix: "")
+        return ScannedNumber(value: value, decimal: Self.exactDecimal(text), gluedSuffix: nil, originalSuffix: "")
     }
 
     private func appendSuffix(_ suffix: String, original: String, to tokens: inout [Tok]) {
@@ -1598,7 +1857,7 @@ public struct CalculatorEngine: Sendable {
     private func mightCalculate(_ raw: String) -> Bool {
         if raw.contains(where: \.isNumber) { return true }
         if raw.contains(where: { "$€£¥₹=(".contains($0) }) { return true }
-        let hints: Set<String> = ["time", "today", "tomorrow", "yesterday", "now", "date", "days", "next"]
+        let hints: Set<String> = ["time", "today", "tomorrow", "yesterday", "now", "date", "days", "next", "unix", "timestamp", "start", "end", "this"]
         let words = raw.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         return words.contains(where: { hints.contains($0) })
     }
@@ -1721,6 +1980,8 @@ private final class FormatterBox: @unchecked Sendable {
     static let shared = FormatterBox()
     private let lock = NSLock()
     private var storage: [Key: NumberFormatter] = [:]
+    private var integerDigits: [String: [String]] = [:]
+    private static let asciiDigits = (0...9).map(String.init)
 
     func string(
         _ value: Double,
@@ -1752,7 +2013,45 @@ private final class FormatterBox: @unchecked Sendable {
             storage[key] = formatter
             return formatter
         }()
-        return formatter.string(from: NSNumber(value: value)) ?? String(value)
+        let normalized = value == 0 ? 0.0 : value
+        return formatter.string(from: NSNumber(value: normalized)) ?? String(normalized)
+    }
+
+    func integerString(_ integer: String, locale: Locale, usesGroupingSeparator: Bool) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let key = Key(locale: locale.identifier, digits: 0, grouping: true, fraction: 0)
+        let formatter = storage[key] ?? {
+            let formatter = NumberFormatter()
+            formatter.locale = locale
+            formatter.numberStyle = .decimal
+            storage[key] = formatter
+            return formatter
+        }()
+        let localizedDigits = integerDigits[locale.identifier] ?? {
+            let digits = (0...9).map { value in
+                let text = formatter.string(from: NSNumber(value: value)) ?? String(value)
+                return String(text.dropFirst(formatter.positivePrefix.count).dropLast(formatter.positiveSuffix.count))
+            }
+            integerDigits[locale.identifier] = digits
+            return digits
+        }()
+        let negative = integer.hasPrefix("-")
+        var digits = integer.dropFirst(negative ? 1 : 0)
+        var groups: [String] = []
+        var width = max(1, formatter.groupingSize)
+        while usesGroupingSeparator && digits.count > width {
+            groups.append(String(digits.suffix(width)))
+            digits = digits.dropLast(width)
+            width = formatter.secondaryGroupingSize > 0 ? formatter.secondaryGroupingSize : width
+        }
+        groups.append(String(digits))
+        let grouped = groups.reversed().joined(separator: usesGroupingSeparator ? formatter.groupingSeparator : "")
+        let localized = localizedDigits == Self.asciiDigits ? grouped : grouped.map { character in
+            character.wholeNumberValue.map { localizedDigits[$0] } ?? String(character)
+        }.joined()
+        return (negative ? formatter.negativePrefix : formatter.positivePrefix) + localized
+            + (negative ? formatter.negativeSuffix : formatter.positiveSuffix)
     }
 
     private struct Key: Hashable {
