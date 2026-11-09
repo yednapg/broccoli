@@ -62,6 +62,7 @@ if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APP_PATH}/Con
   exit 1
 fi
 if [[ -d "${APP_PATH}/Contents/Frameworks/Sparkle.framework" ]]; then
+  cmp "${PROJECT_DIR}/Support/ThirdParty/Sparkle-LICENSE.txt" "${APP_PATH}/Contents/Resources/ThirdParty/Sparkle-LICENSE.txt"
   if [[ "${BROCCOLI_CHANNEL}" != ai ]]; then
     python3 - "${APP_PATH}/Contents/Info.plist" "${PROJECT_DIR}/Support/SparklePublicKey.txt" "${BROCCOLI_CHANNEL}" <<'PYTHON'
 import plistlib, sys
