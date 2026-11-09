@@ -10,21 +10,9 @@ enum LauncherSemanticInk {
         return (dark ? NSColor.white : NSColor.black).withAlphaComponent(secondaryOpacity)
     }
 
-    static let accentText = NSColor(name: "LauncherAccentText") { appearance in
-        var resolved = NSColor.white
-        appearance.performAsCurrentDrawingAppearance {
-            guard let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) else { return }
-            func linear(_ value: CGFloat) -> CGFloat {
-                value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-            }
-            let luminance = 0.2126 * linear(accent.redComponent)
-                + 0.7152 * linear(accent.greenComponent) + 0.0722 * linear(accent.blueComponent)
-            let whiteContrast = 1.05 / (luminance + 0.05)
-            let blackContrast = (luminance + 0.05) / 0.05
-            resolved = whiteContrast >= 4.5 || whiteContrast >= blackContrast ? .white : .black
-        }
-        return resolved
-    }
+    // Match native accent selections, including white text on the blue band.
+    // A custom contrast threshold incorrectly switched that selection to black.
+    static let accentText = NSColor.alternateSelectedControlTextColor
 }
 
 /// The query and a complete calculator answer share one line only when both fit.
