@@ -17,6 +17,8 @@ jobs:
     if: contains(fromJSON('["dev", "beta", "main"]'), github.ref_name)
     runs-on: xcode-27
     timeout-minutes: 180
+    outputs:
+      artifact_id: ${{ steps.evidence.outputs['artifact-id'] }}
     env:
       DEVELOPER_DIR: ${{ vars.BROCCOLI_XCODE_PATH || '/Applications/Xcode_27.app/Contents/Developer' }}
     steps:
@@ -49,6 +51,7 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: zsh scripts/ci/build-release.sh
       - name: Retain release and diagnostic evidence
+        id: evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -64,7 +67,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: release-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          merge-multiple: true
           path: release
       - name: Publish prerelease or prepare stable draft
         env:
