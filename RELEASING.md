@@ -181,7 +181,10 @@ need separately approved hosting; do not expose the source repository incidental
    variables → Actions. Base64 is transport encoding, not encryption. Never commit
    credentials or print them in logs.
 3. Confirm the runner's Xcode supports this package's Swift tools version (6.3).
-   The default is Xcode 26.6 on `macos-26`; override the Actions variable
+   The default is Xcode 27.0 on `xcode-27`, matching the locally verified toolchain;
+   Swift 6.3.3 in Xcode 26.6 crashes compiling the Settings callbacks. This runner
+   uses macOS 27; the app's verified deployment floor remains macOS 26.0. Override
+   the Actions variable
    `BROCCOLI_XCODE_PATH` with a supported Xcode Contents/Developer path if needed.
 4. Protect release branches so only trusted reviewed code can change workflows
    or use signing credentials. No secrets run on pull requests. Anyone able to
