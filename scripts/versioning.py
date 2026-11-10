@@ -24,7 +24,7 @@ def text(version):
 
 def promotion_source(message):
     final_paragraph = message.rstrip().split('\n\n')[-1]
-    trailer = re.search(r'^Broccoli-Promotion:\s*(dev|beta)\s*$', final_paragraph, re.MULTILINE)
+    trailer = re.search(r'^(?:Broccoli-Promotion|Broccoli-Sync):\s*(dev|beta|main)\s*$', final_paragraph, re.MULTILINE)
     if trailer:
         return trailer[1]
     patterns = [r'^chore(?:\([^)]*\))?: Merge ([\w./-]+)(?:\s|$)',
@@ -35,6 +35,16 @@ def promotion_source(message):
         if match:
             return match[1]
     return None
+
+
+def is_synchronization(branch, source, parent_count, message=''):
+    allowed = (branch, source) in {('dev', 'beta'), ('dev', 'main'), ('beta', 'main')}
+    marked = any(line.startswith('Broccoli-Sync:') for line in message.rstrip().split('\n\n')[-1].splitlines())
+    if marked and not allowed:
+        raise ValueError('Synchronization is limited to Main/Beta fixes flowing back into development')
+    if allowed and parent_count != 2:
+        raise ValueError('Synchronization requires a normal two-parent merge commit')
+    return allowed
 
 
 class History:
@@ -87,8 +97,11 @@ class History:
                     source = self.promotion_override[1]
                 if branch == 'main' and source == 'dev':
                     raise ValueError('Promote Dev through Beta before merging to Main')
+                is_sync = is_synchronization(branch, source, len(parents), message)
                 is_promotion = (branch, source) in [('beta', 'dev'), ('main', 'beta')]
-                if is_promotion:
+                if is_sync:
+                    pass
+                elif is_promotion:
                     if len(parents) != 2:
                         raise ValueError('Channel promotions require a merge commit; do not squash or rebase them')
                     candidate = self.resolve(parents[1], source)
