@@ -16,7 +16,7 @@ struct AboutSettingsPane: View {
                     .resizable().scaledToFit().frame(width: 72, height: 72)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(AppIdentity.displayName).font(.system(size: 24, weight: .semibold))
-                    Text("Version \(appVersion) (\(appBuild))").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("Version \(appVersion)").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, SettingsShellLayout.rowHorizontalPadding)
@@ -67,10 +67,6 @@ struct AboutSettingsPane: View {
 
     private var appVersion: String {
         AppIdentity.displayVersion(in: Bundle.main.infoDictionary ?? [:])
-    }
-
-    private var appBuild: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "Local"
     }
 
 }
