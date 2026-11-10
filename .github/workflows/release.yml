@@ -90,7 +90,7 @@ jobs:
             flags=(--draft --latest=false)
           fi
           cat > release/notes.md <<EOF
-          ${name} ${version} (${build})
+          ${name} ${version}
 
           Source: ${revision}
           Requires macOS 26 or later. Universal Apple silicon and Intel build.
@@ -101,5 +101,5 @@ jobs:
           gh release create "$tag" "release/$tag.zip" release/SHA256SUMS \
             release/metadata.json release/toolchain.txt release/notary-result.json release/candidate-appcast.xml \
             --repo yednapg/broccoli-releases --target main \
-            --title "$name $version ($build)" --notes-file release/notes.md \
+            --title "$name $version" --notes-file release/notes.md \
             "${flags[@]}"

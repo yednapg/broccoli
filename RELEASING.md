@@ -193,7 +193,9 @@ reads all published numbered Dev releases from the public downloads repository,
 then increments the highest patch in the current series. Drafts, feed releases,
 Beta/Stable releases, failed builds, and cancelled attempts do not consume a number.
 Release runs are serialized per branch. Read failures stop the release rather than
-silently restarting the counter. Build numbers remain independent and may skip.
+silently restarting the counter. Dev internal build numbers also count published
+Dev releases, starting at 1; failed attempts do not consume a build number.
+Other channels retain their existing workflow build numbers.
 The existing major-cycle action starts the new Dev series at `1.0.0-dev`.
 Branch-history versions remain development previews; signed Dev downloads use
 the publication number consistently in the app, tag, release metadata, and feed.
@@ -225,8 +227,9 @@ disposable GitHub-hosted Mac. Human visual/input, fresh-install/upgrade, clipboa
 persistence and Intel runtime acceptance remain separate and are disclosed in the
 generated notes. A passing pipeline does not establish these checks.
 
-Versions come from the committed version policy and Git history. Build numbers use `github.run_number`,
-shared across channels. Before activation, ensure it exceeds any distributed
+Beta/Stable versions come from committed policy and Git history; their build
+numbers use `github.run_number`. Dev uses its published-release counter for
+both the version patch and internal build number. Before activation, ensure it exceeds any distributed
 build number. Keep workflow numbering history stable. Tags are unique, such as
 `v0.0.1-dev-build42`; an existing release is never overwritten. Rerunning an
 already-published build fails; a new manual workflow run receives a new number.

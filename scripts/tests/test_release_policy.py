@@ -45,6 +45,20 @@ class ReleasePolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'lower'):
             next_version(releases,'0.0.1')
 
+    def test_dev_internal_builds_count_published_releases(self):
+        next_identity=lambda releases: policy.next_dev_release_identity(releases,'0.0.101','0.0.200')
+        self.assertEqual(next_identity([]),('0.0.101','1'))
+        releases=[{'tag_name':'v0.0.101-dev-build1','draft':False,'prerelease':True}]
+        self.assertEqual(next_identity(releases),('0.0.102','2'))
+        self.assertEqual(next_identity(releases),('0.0.102','2'))
+        releases += [
+            {'tag_name':'updates-dev','draft':False,'prerelease':True},
+            {'tag_name':'v0.1.0-beta-build88','draft':False,'prerelease':True},
+            {'tag_name':'v0.0.102-dev-build99','draft':True,'prerelease':True}]
+        self.assertEqual(next_identity(releases),('0.0.102','2'))
+        releases.append({'tag_name':'v0.0.102-dev-build2','draft':False,'prerelease':True})
+        self.assertEqual(next_identity(releases),('0.0.103','3'))
+
     def test_dev_counter_ignores_drafts_feeds_and_other_channels(self):
         releases=[
             {'tag_name':'updates-dev','draft':False,'prerelease':True},

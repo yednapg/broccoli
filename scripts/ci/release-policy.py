@@ -40,14 +40,21 @@ def next_dev_release_version(releases, first_version, source_version):
     return '.'.join(map(str, start))
 
 
-def published_dev_version(root, source_version):
+def next_dev_release_identity(releases, first_version, source_version):
+    version = next_dev_release_version(releases, first_version, source_version)
+    builds = [int(match[1]) for release in releases if not release.get('draft')
+              if (match := re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-dev-build([1-9][0-9]*)', release['tag_name']))]
+    return version, str(max(builds, default=0) + 1)
+
+
+def published_dev_identity(root, source_version):
     policy = json.loads((root / 'Support/DevReleasePolicy.json').read_text())
     if policy.get('schema') != 1:
         raise ValueError('Unsupported Dev release policy')
     pages = json.loads(subprocess.check_output([
         'gh', 'api', '--paginate', '--slurp',
         'repos/yednapg/broccoli-releases/releases?per_page=100'], text=True))
-    return next_dev_release_version([release for page in pages for release in page],
+    return next_dev_release_identity([release for page in pages for release in page],
                                     policy['first_version'], source_version)
 
 def release_metadata(branch, revision, build, info):
@@ -80,6 +87,7 @@ if __name__ == "__main__":
     with Path(args.info).open("rb") as stream:
         info = plistlib.load(stream)
     info["CFBundleShortVersionString"] = resolve_version(Path.cwd(), args.branch, args.revision)["version"]
+    build = args.build
     if args.branch == 'dev':
-        info['CFBundleShortVersionString'] = published_dev_version(Path.cwd(), info['CFBundleShortVersionString'])
-    print(json.dumps(release_metadata(args.branch, args.revision, args.build, info), indent=2))
+        info['CFBundleShortVersionString'], build = published_dev_identity(Path.cwd(), info['CFBundleShortVersionString'])
+    print(json.dumps(release_metadata(args.branch, args.revision, build, info), indent=2))
