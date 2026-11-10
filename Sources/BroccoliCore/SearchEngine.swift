@@ -2,7 +2,11 @@ import Foundation
 
 public struct SearchEngine: Sendable {
     private struct Candidate {
-        let result: RankedResult
+        // Keep the ranking window small without copying a SearchEntry and all its
+        // strings/arrays for every matching row. Materialize only the final results.
+        let entryIndex: Int
+        let kind: SearchKind
+        let score: Int
         let localizedSortRank: Int
         /// False when only the entry's hidden keywords matched the query.
         var matchesTitle = true
@@ -26,6 +30,8 @@ public struct SearchEngine: Sendable {
     ) -> [RankedResult] {
         guard limit > 0, !isCancelled() else { return [] }
         let normalizedQuery = SearchNormalizer.normalize(query)
+        let queryLength = normalizedQuery.count
+        let isNumericQuery = normalizedQuery.allSatisfy(\.isNumber)
         let compactQuery = normalizedQuery.filter { $0.isLetter || $0.isNumber }
         var seenTokens: Set<String> = []
         let allQueryTokens = normalizedQuery.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
@@ -42,17 +48,18 @@ public struct SearchEngine: Sendable {
                 guard let record = usage[entry.id] else { continue }
                 insert(
                     Candidate(
-                        result: RankedResult(
-                            entry: entry,
-                            score: usageBoost(record, now: now, enabled: preferences.adaptiveRankingEnabled)
-                        ),
+                        entryIndex: index,
+                        kind: entry.kind,
+                        score: usageBoost(record, now: now, enabled: preferences.adaptiveRankingEnabled),
                         localizedSortRank: snapshot.localizedSortRanks[index]
                     ),
                     into: &best,
                     limit: limit
                 )
             }
-            return isCancelled() ? [] : Self.groupedByKind(best.map(\.result))
+            return isCancelled() ? [] : Self.groupedByKind(best.map {
+                RankedResult(entry: snapshot.entries[$0.entryIndex], score: $0.score)
+            })
         }
 
         let bundleNameMatches = Self.applicationsNamed(byBundleQuery: normalizedQuery, snapshot: snapshot)
@@ -61,14 +68,24 @@ public struct SearchEngine: Sendable {
             var intersection: Set<Int>?
             for token in queryTokens {
                 guard !isCancelled() else { return [] }
+                // Every index is already a candidate for this token. Intersecting
+                // a freshly allocated full-catalog set cannot narrow the search.
+                if snapshot.highPrefixIndex[token]?.count == snapshot.entries.count { continue }
                 let next = candidates(for: token, snapshot: snapshot)
                 if intersection == nil { intersection = next }
                 else { intersection?.formIntersection(next) }
                 if intersection?.isEmpty == true { break }
             }
-            guard let intersection, !intersection.isEmpty || !bundleNameMatches.isEmpty else { return [] }
-            candidateIndices = intersection.union(bundleNameMatches)
-        } else if normalizedQuery.count >= 3 {
+            if let intersection {
+                guard !intersection.isEmpty || !bundleNameMatches.isEmpty else { return [] }
+                candidateIndices = intersection
+            } else {
+                candidateIndices = snapshot.entries.indices
+            }
+        } else if queryLength >= 3,
+                  snapshot.highPrefixIndex[normalizedQuery]?.count == snapshot.entries.count {
+            candidateIndices = snapshot.entries.indices
+        } else if queryLength >= 3 {
             var candidates: Set<Int> = []
             if let high = snapshot.highPrefixIndex[normalizedQuery] {
                 candidates.formUnion(high)
@@ -135,7 +152,7 @@ public struct SearchEngine: Sendable {
         // choose leads: every previously selected match ranks ahead of unselected ones,
         // ordered by how often and how recently it was chosen. Longer queries keep match
         // class ahead of usage.
-        let selectionLeads = normalizedQuery.count == 1
+        let selectionLeads = queryLength == 1
         var settings: [Candidate] = []
         var candidateOffset = 0
         for index in candidateIndices {
@@ -148,6 +165,8 @@ public struct SearchEngine: Sendable {
                 compactQuery: compactQuery,
                 queryTokens: queryTokens,
                 isMultiTokenQuery: isMultiTokenQuery,
+                isNumericQuery: isNumericQuery,
+                isSingleCharacterQuery: selectionLeads,
                 entry: entry,
                 terms: snapshot.matchTerms[index],
                 spellsBundleName: bundleNameMatches.contains(index)
@@ -160,10 +179,9 @@ public struct SearchEngine: Sendable {
                 ? Self.singleCharacterSelectionPriority
                 : 0
             let candidate = Candidate(
-                result: RankedResult(
-                    entry: entry,
-                    score: match.score + runningBonus + adaptive + selectionPriority
-                ),
+                entryIndex: index,
+                kind: entry.kind,
+                score: match.score + runningBonus + adaptive + selectionPriority,
                 localizedSortRank: snapshot.localizedSortRanks[index],
                 matchesTitle: match.matchesTitle
             )
@@ -182,12 +200,14 @@ public struct SearchEngine: Sendable {
         // Keywords are a fallback for entries whose names do not match. Once an entry of a
         // kind matches by name, that kind's keyword-only matches are unrelated noise, such
         // as the Appearance topic indexed under “wallpaper tint” for the query “wallpaper”.
-        let kindsMatchedByTitle = Set(best.lazy.filter(\.matchesTitle).map(\.result.entry.kind))
+        let kindsMatchedByTitle = Set(best.lazy.filter(\.matchesTitle).map(\.kind))
         let relevant = best.filter {
-            $0.matchesTitle || !kindsMatchedByTitle.contains($0.result.entry.kind)
+            $0.matchesTitle || !kindsMatchedByTitle.contains($0.kind)
         }
         guard !isCancelled() else { return [] }
-        return Self.groupedByKind(relevant.map(\.result))
+        return Self.groupedByKind(relevant.map {
+            RankedResult(entry: snapshot.entries[$0.entryIndex], score: $0.score)
+        })
     }
 
     /// Keeps each kind together, in the order of its best result, so the list does not
@@ -208,6 +228,8 @@ public struct SearchEngine: Sendable {
         compactQuery: String,
         queryTokens: [String],
         isMultiTokenQuery: Bool,
+        isNumericQuery: Bool,
+        isSingleCharacterQuery: Bool,
         entry: SearchEntry,
         terms: SearchMatchTerms,
         spellsBundleName: Bool
@@ -222,7 +244,7 @@ public struct SearchEngine: Sendable {
         // request for every catalog item containing that digit. Keep genuinely numeric app
         // names (for example, 1Password) searchable through the direct-prefix checks above,
         // but do not surface incidental matches such as the System Settings term “802.1X”.
-        if query.allSatisfy(\.isNumber) { return nil }
+        if isNumericQuery { return nil }
         if isMultiTokenQuery {
             let keywordTokens = terms.keywordTokens
             var score = 400
@@ -258,7 +280,7 @@ public struct SearchEngine: Sendable {
         if entry.acronym.hasPrefix(query) { return titleMatch(600) }
         // A single character is the start of a word. Letters buried inside
         // words (“emoji” for j) and metadata keywords would otherwise flood the list.
-        if query.count == 1 { return nil }
+        if isSingleCharacterQuery { return nil }
         // Application names match inside the word, so “code” finds Xcode.
         // A Settings title does not: the query has to start one of its words.
         if entry.kind != .systemSetting, entry.normalizedTitle.contains(query) { return titleMatch(450) }
@@ -375,9 +397,9 @@ public struct SearchEngine: Sendable {
     }
 
     private func resultOrder(_ lhs: Candidate, _ rhs: Candidate) -> Bool {
-        if lhs.result.score != rhs.result.score { return lhs.result.score > rhs.result.score }
-        let lhsPriority = kindTieBreakPriority(lhs.result.entry.kind)
-        let rhsPriority = kindTieBreakPriority(rhs.result.entry.kind)
+        if lhs.score != rhs.score { return lhs.score > rhs.score }
+        let lhsPriority = kindTieBreakPriority(lhs.kind)
+        let rhsPriority = kindTieBreakPriority(rhs.kind)
         if lhsPriority != rhsPriority { return lhsPriority < rhsPriority }
         return lhs.localizedSortRank < rhs.localizedSortRank
     }
