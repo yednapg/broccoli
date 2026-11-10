@@ -35,8 +35,8 @@ ownership throughout development.
 | Branch | Role | Intended app | Icon | Release cadence |
 | --- | --- | --- | --- | --- |
 | `main` | Approved stable product | Broccoli | Green | As needed |
-| `beta` | Weekly testing candidate | Broccoli Beta | Purple | Weekly, after checks pass |
-| `dev` | Daily development candidate | Broccoli Dev | Yellow | Daily, after checks pass |
+| `beta` | Testing candidate | Broccoli Beta | Purple | Product promotions, after checks pass |
+| `dev` | Development candidate | Broccoli Dev | Yellow | Product pushes, after checks pass |
 | `ai` | Experimental AI and Ask development | Broccoli AI | Yellow | No scheduled release |
 
 - The promotion direction is `ai` features into `dev` when ready, then
@@ -73,10 +73,26 @@ or update installed apps; rebuild the destination channel after approved promoti
 | Dev | `dev` | `dev.gauravpandey.broccoli.dev` | `/Applications/Broccoli Dev.app` |
 | AI | `ai` | `dev.gauravpandey.broccoli.ai` | `/Applications/Broccoli AI.app` |
 
-- Publishing is paused at the owner’s request. Keep release and feed workflows
-  disabled; do not create releases, drafts, or tags without new explicit approval.
+- The owner authorizes automatic Dev/Beta prereleases and channel-feed updates
+  after full release gates pass. Main builds may prepare Stable drafts only;
+  publishing Stable remains a separate explicit owner decision. AI never publishes.
+- Beta and Main accept PR merge commits only, including for administrators. Both
+  `version` and `application-checks` must pass before promotion. No direct pushes,
+  force pushes, or branch deletion; do not bypass these protections.
+- Backport actual Beta/Main fixes through reviewed PRs when Dev lacks them. Do not
+  create routine reverse merges just to tidy ahead/behind counters. Main → Beta,
+  Beta → Dev, and Main → Dev merge commits are synchronization: no version bump
+  and no automatic release solely from synchronization. Normal Git/GitHub merge
+  subjects identify the source; custom subjects may use `Broccoli-Sync: main|beta`.
+- Automatic publishing requires product changes outside synchronization merges.
+  Documentation, tests, and repository tooling alone do not publish. Manual
+  release dispatch is an explicit release request. Version/check workflows alone
+  never publish. Standing CI publication approval does not authorize agent merges.
+- Published Dev numbering counts successful publications: first `0.0.101-dev`,
+  next `0.0.102-dev`, with internal builds 1, 2, and so on. Commit counts do not
+  increment published Dev versions. Keep tags/ZIP names free of internal builds.
 - Dev/Beta/Main versions start at `0.0.1` and are derived at build time by
-  `scripts/versioning.py`. Ordinary commits increment patch; Dev → Beta merge
+  `scripts/versioning.py`. Ordinary non-sync commits increment preview patch; Dev → Beta merge
   commits increment Beta minor and reset patch; Beta → Main preserves Beta's
   version. A new major starts through the explicit major-version action on Dev;
   its first promotion preserves `.0.0`. Use normal merge commits, never squash or

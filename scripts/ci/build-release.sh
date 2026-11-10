@@ -36,7 +36,7 @@ security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
 
 export BROCCOLI_CHANNEL="$(python3 -c 'import json; print(json.load(open("release/metadata.json"))["channel"])')"
 export BROCCOLI_VERSION="$(python3 -c 'import json; print(json.load(open("release/metadata.json"))["version"])')"
-export BROCCOLI_BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
+export BROCCOLI_BUILD_NUMBER="$(python3 -c 'import json; print(json.load(open("release/metadata.json"))["build"])')"
 export BROCCOLI_PROVISIONING_PROFILE="${RELEASE_PRIVATE_DIR}/app.provisionprofile"
 export VERIFY_UNIVERSAL=1
 # The runner owns its desktop; run the full suite there, not on the development Mac.
