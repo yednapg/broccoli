@@ -22,16 +22,35 @@ final class SearchCancellationTests: XCTestCase {
         for mask in 0..<8 {
             let preferences = SearchPreferences(applicationsEnabled: mask & 1 != 0,
                 settingsEnabled: mask & 2 != 0, actionsEnabled: mask & 4 != 0)
-            for query in ["application", "application item", "application application"] {
+            for query in ["application", "application item", "application application",
+                          "application 11", "11 application", "application item 11",
+                          "application missing", "missing application", "application item 9.ap"] {
                 let results = engine.search(query: query, snapshot: snapshot, usage: usage,
                     preferences: preferences, now: now)
                 XCTAssertEqual(results, engine.search(query: query, snapshot: general, usage: usage,
                     preferences: preferences, now: now), "\(query), source mask \(mask)")
                 XCTAssertTrue(results.allSatisfy { preferences.includes($0.entry) })
                 XCTAssertLessThanOrEqual(results.filter { $0.entry.kind == .systemSetting }.count, 3)
-                if preferences.actionsEnabled { XCTAssertEqual(results.first?.entry.id, "entry:11") }
+                if preferences.actionsEnabled && !query.contains("missing") && !query.hasSuffix(".ap") {
+                    XCTAssertEqual(results.first?.entry.id, "entry:11")
+                }
+                if query.contains("missing") { XCTAssertTrue(results.isEmpty) }
+                if query.hasSuffix(".ap") && preferences.applicationsEnabled {
+                    XCTAssertEqual(results.first?.entry.id, "entry:9")
+                    XCTAssertEqual(results.first?.score, 1_020)
+                }
             }
         }
+    }
+
+    func testCompleteAcronymIndexStillRequiresActualMultiwordMatches() {
+        let snapshot = SearchSnapshot(entries: [
+            SearchEntry(id: "code", kind: .application, title: "Visual Studio Code", target: .none),
+            SearchEntry(id: "cat", kind: .application, title: "Very Small Cat", target: .none)
+        ])
+        XCTAssertEqual(snapshot.highPrefixIndex["vsc"]?.count, snapshot.entries.count)
+        let results = SearchEngine().search(query: "vsc vsc", snapshot: snapshot, usage: [:])
+        XCTAssertTrue(results.isEmpty, "An acronym candidate must not bypass multiword scoring")
     }
 
     func testRepeatedTokensKeepMatchesWithoutInflatingScores() {

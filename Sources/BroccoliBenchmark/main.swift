@@ -1,6 +1,8 @@
 import BroccoliCore
 import Foundation
 
+var performanceGateFailed = false
+
 let entries = (0..<10_000).map { index in
     SearchEntry(
         id: "benchmark:\(index)",
@@ -61,7 +63,7 @@ for query in queries {
 }
 if p95 > 10 {
     fputs("Performance gate failed: p95 exceeds 10 ms\n", stderr)
-    exit(1)
+    performanceGateFailed = true
 }
 
 // Broad intersections and duplicate tokens used to dominate typing latency even
@@ -86,7 +88,7 @@ for (name, query, ceiling) in adversarialQueries {
     print(String(format: "%@: median %.3f ms, p95 %.3f ms", name, values[values.count / 2], queryP95))
     if queryP95 > ceiling {
         fputs("Performance gate failed: \(name) p95 exceeds \(ceiling) ms\n", stderr)
-        exit(1)
+        performanceGateFailed = true
     }
 }
 
@@ -112,7 +114,7 @@ print(String(format: "Calculator: median %.3f ms, p95 %.3f ms",
              calculatorDurations[calculatorDurations.count / 2], calculatorP95))
 if calculatorP95 > 2 {
     fputs("Performance gate failed: calculator p95 exceeds 2 ms\n", stderr)
-    exit(1)
+    performanceGateFailed = true
 }
 
 let clipboardPreviews = (0..<1_000).map { "Clipboard item \($0) with reusable local text" }
@@ -138,5 +140,8 @@ let clipboardP95 = clipboardDurations[
 print(String(format: "Clipboard filter (1,000 items): p95 %.3f ms", clipboardP95))
 if clipboardP95 > 5 {
     fputs("Performance gate failed: clipboard filter p95 exceeds 5 ms\n", stderr)
-    exit(1)
+    performanceGateFailed = true
 }
+
+// Report every path before failing, so one slow query cannot hide other regressions.
+if performanceGateFailed { exit(1) }
