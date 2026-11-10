@@ -35,6 +35,13 @@ class EligibilityTests(unittest.TestCase):
         self.product_commit(); self.commit('docs: Clarify product')
         self.assertTrue(self.decision(before=before))
 
+    def test_change_followed_by_revert_does_not_publish_unchanged_product(self):
+        self.git('switch','dev'); before=self.git('rev-parse','HEAD')
+        self.product_commit()
+        (self.root/'Sources/product').unlink()
+        self.commit('fix(search): Revert product change')
+        self.assertFalse(self.decision(before=before))
+
     def test_back_sync_with_a_real_fix_does_not_publish(self):
         self.product_commit('fix(search): Apply stable fix')
         self.git('switch','beta'); beta=self.git('rev-parse','HEAD')

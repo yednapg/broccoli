@@ -31,6 +31,8 @@ def release_decision(root, branch, revision='HEAD', before=None, event='push'):
         if check.returncode == 1:
             return {'release': False, 'reason': 'History replacement is not a release request.'}
         check.check_returncode()
+        if not git('diff', '--name-only', before, revision, '--', *PRODUCT_PATHS):
+            return {'release': False, 'reason': 'The resulting product files are unchanged.'}
         commits = git('rev-list', '--first-parent', '--reverse', f'{before}..{revision}').splitlines()
     for commit in commits:
         parents = git('show', '-s', '--format=%P', commit).split()
