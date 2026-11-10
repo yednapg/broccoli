@@ -14,7 +14,7 @@ def appcast(metadata, signature, size):
         raise ValueError("Unsupported update channel")
     tag = metadata["tag"]
     display_version = metadata["version"] + (f"-{channel}" if channel != "public" else "")
-    if metadata.get("display_version") != display_version or tag != f'v{display_version}-build{metadata["build"]}':
+    if metadata.get("display_version") != display_version or tag != f'v{display_version}':
         raise ValueError("Release identity mismatch")
     root = ET.Element("rss", version="2.0")
     feed = ET.SubElement(root, "channel")

@@ -94,6 +94,20 @@ Later Dev → Beta promotions produce `0.2.0-beta`, `0.3.0-beta`, and so on.
 Each channel has its own history; a Beta promotion does not silently change Dev's
 history or version. Normal subsequent commits on that channel increase its patch.
 
+Beta and Main require successful `version` and `application-checks` statuses from
+GitHub Actions. The application check runs the full native suite, benchmarks and
+universal ad hoc verification on a disposable hosted Mac without signing secrets.
+Checks exercise the PR merge result. Branch protection does not force a reverse
+merge just to update ancestry; check the latest tested merge result before promotion.
+
+Backport missing fixes through PRs rather than synchronizing every promotion.
+Main → Beta, Beta → Dev, and Main → Dev merges are recognized as synchronization.
+They preserve the destination's version and do not publish automatically, even
+when they bring an actual fix. A later normal product change or explicit manual
+release can ship the fix. For a custom merge subject, use `Broccoli-Sync: main`
+or `Broccoli-Sync: beta` as a final commit trailer. Forward promotions cannot
+claim synchronization, and a single-parent commit cannot impersonate a sync merge.
+
 Use **Create a merge commit** for promotion PRs; squash and rebase are disabled
 in GitHub to preserve the source relationship. Local promotions should use
 `git merge --no-ff` with the repository's `chore: Merge dev` / `chore: Merge beta`
@@ -113,7 +127,7 @@ For the yearly major cycle: GitHub **Actions → Start next major version → Ru
 workflow**, enter the next first number (for example `1`), and run it. This writes
 one version-policy commit to **Dev only**. Repeating that same target is a no-op;
 skipping major numbers is rejected. It does not merge application code, create
-releases/tags, or enable the paused publishing workflows. The action's GitHub token
+releases/tags, or dispatch the release workflow. The action's GitHub token
 push does not trigger another workflow run; its own version tests validate the change.
 
 `Support/Info.plist` remains a numeric `0.0.1` template. Builds resolve the committed
@@ -184,15 +198,37 @@ Public, Beta and Dev have separate feeds and distinct bundle IDs. AI has no
 release job or updater configuration. Public users never receive Beta or Dev
 through the public feed. Unpackaged command-line and test builds stay offline.
 
+## Published Dev version numbers
+
+Dev publication numbers count published releases, not commits. The first is
+`0.0.101-dev`, honoring the first 101 iterations; the next is `0.0.102-dev`.
+`Support/DevReleasePolicy.json` sets the first publication number. Release CI
+reads all published numbered Dev releases from the public downloads repository,
+then increments the highest patch in the current series. Drafts, feed releases,
+Beta/Stable releases, failed builds, and cancelled attempts do not consume a number.
+Release runs are serialized per branch. Read failures stop the release rather than
+silently restarting the counter. Dev internal build numbers also count published
+Dev releases, starting at 1; failed attempts do not consume a build number.
+Other channels retain their existing workflow build numbers.
+The existing major-cycle action starts the new Dev series at `1.0.0-dev`.
+Branch-history versions remain development previews; signed Dev downloads use
+the publication number consistently in the app, tag, release metadata, and feed.
+Beta and Main retain the existing promotion version rules.
+
 ## Automated release setup
 
-Publishing is currently paused at the owner’s request. Keep the Release channels
-and public feed workflows disabled, with no releases, drafts or tags created
-unless the owner explicitly authorizes publishing again. Version checks and the
-manual major-version action are separate and may run without publishing.
+The owner authorizes automatic Dev/Beta prereleases and their update feeds after
+all release gates pass. Main may prepare Stable drafts, but only the owner may
+authorize final Stable publication. AI is excluded. The release and public-feed
+workflows are enabled; version checks and the major action never publish directly.
 
-When explicitly enabled, `.github/workflows/release.yml` runs for pushes to `dev`, `beta`, and `main`,
-including merges. It can also be run manually on those branches. AI is excluded.
+`.github/workflows/release.yml` evaluates pushes to `dev`, `beta`, and `main`.
+It publishes only when the push contains product changes (`Sources`, `Support`,
+`Package.swift`, or `Package.resolved`) outside synchronization merges. Documentation,
+tests, and tooling-only pushes skip packaging and publication. A manual dispatch
+is an explicit release request and may intentionally build an unchanged candidate.
+History replacement is not an automatic release request. No release is triggered
+retroactively when workflows are enabled.
 The user requested automatic publication through Beta and automatic preparation
 of Stable. The workflow never merges/promotes branches.
 
@@ -210,10 +246,13 @@ disposable GitHub-hosted Mac. Human visual/input, fresh-install/upgrade, clipboa
 persistence and Intel runtime acceptance remain separate and are disclosed in the
 generated notes. A passing pipeline does not establish these checks.
 
-Versions come from the committed version policy and Git history. Build numbers use `github.run_number`,
-shared across channels. Before activation, ensure it exceeds any distributed
+Beta/Stable versions come from committed policy and Git history; their build
+numbers use `github.run_number`. Dev uses its published-release counter for
+both the version patch and internal build number. Tags and ZIP names contain
+only the displayed version; internal build numbers remain in metadata and the
+Sparkle feed. Before activation, ensure it exceeds any distributed
 build number. Keep workflow numbering history stable. Tags are unique, such as
-`v0.0.1-dev-build42`; an existing release is never overwritten. Rerunning an
+`v0.0.101-dev`; an existing release is never overwritten. Rerunning an
 already-published build fails; a new manual workflow run receives a new number.
 
 Prereleases never become the latest stable release. For Main, review the draft's

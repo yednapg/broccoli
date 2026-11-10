@@ -93,6 +93,39 @@ class VersionTests(unittest.TestCase):
         self.promote('dev','beta')
         self.assertEqual(self.version('beta'),'1.1.0')
 
+    def test_fix_synchronization_preserves_versions_and_fixes(self):
+        self.git('switch','dev'); self.commit('feat(search): Add change')
+        self.promote('dev','beta'); self.promote('beta','main')
+        self.commit('fix(search): Apply stable fix',name='hotfix')
+        self.git('switch','beta'); beta=self.version('beta')
+        self.git('merge','--no-ff','main','-m','chore: Merge main')
+        self.assertEqual(self.version('beta'),beta)
+        self.assertTrue((self.root/'hotfix').exists())
+        self.git('switch','dev'); dev=self.version('dev')
+        self.git('merge','--no-ff','beta','-m','chore: Merge beta')
+        self.assertEqual(self.version('dev'),dev)
+        self.assertTrue((self.root/'hotfix').exists())
+        self.commit('feat(search): Continue normal development')
+        self.assertEqual(self.version('dev'),'0.0.3')
+        self.promote('dev','beta')
+        self.assertEqual(self.version('beta'),'0.2.0')
+
+    def test_explicit_sync_marker_is_neutral_only_on_back_merges(self):
+        self.git('switch','main'); self.commit('fix(search): Apply stable fix',name='hotfix')
+        self.git('switch','beta')
+        self.git('merge','--no-ff','main','-m','chore: Bring in stable fix\n\nBroccoli-Sync: main')
+        self.assertEqual(self.version('beta'),'0.0.1')
+        self.git('switch','dev'); self.commit('feat(search): Add feature')
+        self.git('switch','beta')
+        self.git('merge','--no-ff','dev','-m','chore: Merge dev\n\nBroccoli-Sync: dev')
+        with self.assertRaisesRegex(ValueError,'Synchronization is limited'):
+            self.version('beta')
+
+    def test_single_commit_cannot_claim_to_be_synchronization(self):
+        self.git('switch','dev'); self.commit('chore: Merge beta')
+        with self.assertRaisesRegex(ValueError,'two-parent'):
+            self.version('dev')
+
     def test_major_action_cannot_modify_beta_or_stable(self):
         for branch in ['main','beta']:
             self.git('switch',branch)

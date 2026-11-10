@@ -14,8 +14,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Test commit and promotion rules
-        run: python3 -B scripts/tests/test_versioning.py
+      - name: Test commit, synchronization and release rules
+        run: |
+          python3 -B scripts/tests/test_versioning.py
+          python3 -B scripts/tests/test_release_eligibility.py
+          python3 -B scripts/tests/test_release_policy.py
+          python3 -B scripts/tests/test_appcast.py
       - name: Show computed version
         env:
           VERSION_BRANCH: ${{ github.base_ref || github.ref_name }}
