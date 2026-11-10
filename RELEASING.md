@@ -184,6 +184,21 @@ Public, Beta and Dev have separate feeds and distinct bundle IDs. AI has no
 release job or updater configuration. Public users never receive Beta or Dev
 through the public feed. Unpackaged command-line and test builds stay offline.
 
+## Published Dev version numbers
+
+Dev publication numbers count published releases, not commits. The first is
+`0.0.101-dev`, honoring the first 101 iterations; the next is `0.0.102-dev`.
+`Support/DevReleasePolicy.json` sets the first publication number. Release CI
+reads all published numbered Dev releases from the public downloads repository,
+then increments the highest patch in the current series. Drafts, feed releases,
+Beta/Stable releases, failed builds, and cancelled attempts do not consume a number.
+Release runs are serialized per branch. Read failures stop the release rather than
+silently restarting the counter. Build numbers remain independent and may skip.
+The existing major-cycle action starts the new Dev series at `1.0.0-dev`.
+Branch-history versions remain development previews; signed Dev downloads use
+the publication number consistently in the app, tag, release metadata, and feed.
+Beta and Main retain the existing promotion version rules.
+
 ## Automated release setup
 
 Publishing is currently paused at the owner’s request. Keep the Release channels

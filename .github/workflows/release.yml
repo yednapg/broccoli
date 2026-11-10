@@ -28,6 +28,8 @@ jobs:
           fetch-depth: 0
       - name: Record source and channel
         shell: zsh {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir release

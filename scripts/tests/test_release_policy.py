@@ -29,6 +29,35 @@ class ReleasePolicyTests(unittest.TestCase):
             self.assertEqual(result["version"], "0.1.0")
             self.assertEqual(result["tag"], f"v{expected}-build42")
 
+    def test_dev_versions_count_publications_not_commits(self):
+        next_version = lambda releases, source='0.0.999': policy.next_dev_release_version(releases,'0.0.101',source)
+        self.assertEqual(next_version([]),'0.0.101')
+        self.assertEqual(next_version([],'0.0.1'),'0.0.101')
+        releases=[{'tag_name':'v0.0.101-dev-build42','draft':False,'prerelease':True}]
+        self.assertEqual(next_version(releases),'0.0.102')
+        # Repeated failed or cancelled attempts have not published anything new.
+        self.assertEqual(next_version(releases),'0.0.102')
+        releases.append({'tag_name':'v0.0.102-dev-build44','draft':False,'prerelease':True})
+        self.assertEqual(next_version(releases),'0.0.103')
+        self.assertEqual(next_version(releases,'1.0.999'),'1.0.0')
+        releases.append({'tag_name':'v1.0.0-dev-build45','draft':False,'prerelease':True})
+        self.assertEqual(next_version(releases,'1.0.999'),'1.0.1')
+        with self.assertRaisesRegex(ValueError,'lower'):
+            next_version(releases,'0.0.1')
+
+    def test_dev_counter_ignores_drafts_feeds_and_other_channels(self):
+        releases=[
+            {'tag_name':'updates-dev','draft':False,'prerelease':True},
+            {'tag_name':'v0.2.0-beta-build9','draft':False,'prerelease':True},
+            {'tag_name':'v1.0.0-build10','draft':False,'prerelease':False},
+            {'tag_name':'v0.0.999-dev-build11','draft':True,'prerelease':True}]
+        self.assertEqual(policy.next_dev_release_version(releases,'0.0.101','0.0.42'),'0.0.101')
+        for release in [
+            {'tag_name':'vgarbage-dev-build8','draft':False,'prerelease':True},
+            {'tag_name':'v0.0.101-dev-build8','draft':False,'prerelease':False}]:
+            with self.assertRaises(ValueError):
+                policy.next_dev_release_version([release],'0.0.101','0.0.42')
+
     def test_ai_and_untrusted_branches_cannot_release(self):
         for branch in ("ai", "feature/test", "refs/heads/main", "", "MAIN"):
             with self.subTest(branch=branch), self.assertRaises(ValueError):

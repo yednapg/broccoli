@@ -5,11 +5,50 @@ import json
 import plistlib
 import re
 import sys
+import subprocess
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from versioning import resolve_version
 
+
+
+def next_dev_release_version(releases, first_version, source_version):
+    parse = lambda v: tuple(map(int, v.split('.')))
+    if not all(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', v) for v in (first_version, source_version)):
+        raise ValueError('Dev versions must have three numeric components')
+    first, source = parse(first_version), parse(source_version)
+    start = (source[0], 0, 0) if source[0] > first[0] else first
+    published = []
+    for release in releases:
+        if release.get('draft'):
+            continue
+        tag = release['tag_name']
+        match = re.fullmatch(r'v([0-9]+\.[0-9]+\.[0-9]+)-dev-build[1-9][0-9]*', tag)
+        if match:
+            if not release.get('prerelease'):
+                raise ValueError('Dev release must be a prerelease')
+            published.append(parse(match[1]))
+        elif '-dev-build' in tag:
+            raise ValueError('Malformed published Dev version')
+    if published:
+        previous = max(published)
+        if previous[:2] > start[:2]:
+            raise ValueError('Refusing to lower the published Dev version series')
+        if previous[:2] == start[:2]:
+            start = max(start, (previous[0], previous[1], previous[2] + 1))
+    return '.'.join(map(str, start))
+
+
+def published_dev_version(root, source_version):
+    policy = json.loads((root / 'Support/DevReleasePolicy.json').read_text())
+    if policy.get('schema') != 1:
+        raise ValueError('Unsupported Dev release policy')
+    pages = json.loads(subprocess.check_output([
+        'gh', 'api', '--paginate', '--slurp',
+        'repos/yednapg/broccoli-releases/releases?per_page=100'], text=True))
+    return next_dev_release_version([release for page in pages for release in page],
+                                    policy['first_version'], source_version)
 
 def release_metadata(branch, revision, build, info):
     channels = {"main": ("public", "Broccoli"), "beta": ("beta", "Broccoli Beta"),
@@ -41,4 +80,6 @@ if __name__ == "__main__":
     with Path(args.info).open("rb") as stream:
         info = plistlib.load(stream)
     info["CFBundleShortVersionString"] = resolve_version(Path.cwd(), args.branch, args.revision)["version"]
+    if args.branch == 'dev':
+        info['CFBundleShortVersionString'] = published_dev_version(Path.cwd(), info['CFBundleShortVersionString'])
     print(json.dumps(release_metadata(args.branch, args.revision, args.build, info), indent=2))
