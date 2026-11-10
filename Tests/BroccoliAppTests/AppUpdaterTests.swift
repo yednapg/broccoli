@@ -11,11 +11,11 @@ final class AppUpdaterTests: XCTestCase {
          "SUFeedURL": "https://github.com/yednapg/broccoli-releases/releases/download/updates-\(channel)/appcast.xml"]
     }
 
-    func testConsecutiveDevBuildsHaveDistinctUpdateLabels() {
+    func testUpdateLabelsKeepBuildNumbersInternal() {
         let formatter = AppUpdateVersionDisplay(displayVersion: "0.1.0-dev")
         let versions = formatter.labels(update: "0.1.0-dev", updateBuild: "14", installedBuild: "13")
-        XCTAssertEqual(versions.update, "0.1.0-dev (14)")
-        XCTAssertEqual(versions.installed, "0.1.0-dev (13)")
+        XCTAssertEqual(versions.update, "0.1.0-dev")
+        XCTAssertEqual(versions.installed, "0.1.0-dev")
         let next = formatter.labels(update: "0.2.0-dev", updateBuild: "15", installedBuild: "13")
         XCTAssertEqual(next.update, "0.2.0-dev")
         XCTAssertEqual(next.installed, "0.1.0-dev")

@@ -14,6 +14,7 @@ from versioning import resolve_version
 
 
 def next_dev_release_version(releases, first_version, source_version):
+    # Schema-1 compatibility only. Schema 2 uses release_versions.candidate_identity.
     parse = lambda v: tuple(map(int, v.split('.')))
     if not all(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', v) for v in (first_version, source_version)):
         raise ValueError('Dev versions must have three numeric components')
@@ -102,6 +103,14 @@ if __name__ == "__main__":
     parser.add_argument("build")
     parser.add_argument("--info", default="Support/Info.plist")
     args = parser.parse_args()
+    policy = json.loads(Path('Support/VersionPolicy.json').read_text())
+    if policy.get('schema') == 2:
+        from release_versions import candidate_identity
+        identity = candidate_identity(Path.cwd(), args.branch, args.revision, policy)
+        metadata = release_metadata(args.branch, args.revision, identity['build'],
+                                    {'CFBundleShortVersionString': identity['version']})
+        print(json.dumps({**metadata, **identity}, indent=2))
+        sys.exit(0)
     with Path(args.info).open("rb") as stream:
         info = plistlib.load(stream)
     info["CFBundleShortVersionString"] = resolve_version(Path.cwd(), args.branch, args.revision)["version"]

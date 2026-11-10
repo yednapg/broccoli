@@ -19,9 +19,11 @@ jobs:
           python3 -B scripts/tests/test_versioning.py
           python3 -B scripts/tests/test_release_eligibility.py
           python3 -B scripts/tests/test_release_policy.py
+          python3 -B scripts/tests/test_release_versions.py
           python3 -B scripts/tests/test_appcast.py
       - name: Show computed version
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION_BRANCH: ${{ github.base_ref || github.ref_name }}
           VERSION_SOURCE: ${{ github.head_ref }}
         shell: bash

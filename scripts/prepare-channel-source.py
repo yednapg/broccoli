@@ -51,7 +51,9 @@ def prepare(ref, destination):
     overlays = [
         "scripts/release-channel.sh", "scripts/select-xcode.sh", "scripts/build-app.sh",
         "scripts/install-local.sh", "scripts/verify.sh", "scripts/verify-signing.sh",
-        "scripts/signing-profile.py", "scripts/versioning.py", "scripts/tests/test_versioning.py", "scripts/tests/test_release_channel.py",
+        "scripts/signing-profile.py", "scripts/versioning.py", "scripts/release_versions.py",
+        "scripts/tests/test_versioning.py", "scripts/tests/test_release_versions.py",
+        "scripts/tests/test_release_channel.py",
         "scripts/tests/test_signing_profile.py", "Sources/BroccoliApp/AppIdentity.swift",
         "Support/SparklePublicKey.txt", "Support/ThirdParty/Sparkle-LICENSE.txt",
         "Tests/BroccoliAppTests/AppDistributionTests.swift",

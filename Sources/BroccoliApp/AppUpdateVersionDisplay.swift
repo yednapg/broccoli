@@ -22,10 +22,7 @@ final class AppUpdateVersionDisplay: NSObject, SUVersionDisplay, SPUStandardUser
     }
 
     func labels(update: String, updateBuild: String, installedBuild: String) -> (update: String, installed: String) {
-        // Distinguish consecutive automated builds of the same displayed version.
-        if update == displayVersion {
-            return ("\(update) (\(updateBuild))", "\(displayVersion) (\(installedBuild))")
-        }
+        // Build numbers remain available to Sparkle's comparison and diagnostics.
         return (update, displayVersion)
     }
 

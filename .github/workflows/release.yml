@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       release: ${{ steps.policy.outputs.release }}
+      metadata: ${{ steps.identity.outputs.metadata }}
+      published: ${{ steps.identity.outputs.published }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -38,9 +40,24 @@ jobs:
             --before "$RELEASE_BEFORE" --event "$RELEASE_EVENT" \
             --github-output "$GITHUB_OUTPUT" | tee eligibility.json
           cat eligibility.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Resolve immutable candidate identity
+        id: identity
+        if: steps.policy.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/ci/release-policy.py "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" > metadata.json
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          metadata = json.load(open('metadata.json'))
+          print('metadata=' + json.dumps(metadata, separators=(',', ':')))
+          print('published=' + str(metadata.get('already_published', False)).lower())
+          PY
   build:
     needs: eligibility
-    if: needs.eligibility.outputs.release == 'true'
+    if: needs.eligibility.outputs.release == 'true' && needs.eligibility.outputs.published != 'true'
     runs-on: xcode-27
     timeout-minutes: 180
     outputs:
@@ -55,11 +72,17 @@ jobs:
       - name: Record source and channel
         shell: zsh {0}
         env:
-          GH_TOKEN: ${{ github.token }}
+          RELEASE_METADATA: ${{ needs.eligibility.outputs.metadata }}
         run: |
           set -euo pipefail
           mkdir release
-          python3 scripts/ci/release-policy.py "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" > release/metadata.json
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          metadata = json.loads(os.environ['RELEASE_METADATA'])
+          assert metadata['revision'] == os.environ['GITHUB_SHA']
+          Path('release/metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
+          PY
           xcodebuild -version > release/toolchain.txt
           xcrun swift --version >> release/toolchain.txt
       - name: Check release policy

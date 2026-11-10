@@ -88,16 +88,27 @@ or update installed apps; rebuild the destination channel after approved promoti
   Documentation, tests, and repository tooling alone do not publish. Manual
   release dispatch is an explicit release request. Version/check workflows alone
   never publish. Standing CI publication approval does not authorize agent merges.
-- Published Dev numbering counts successful publications: first `0.0.101-dev`,
-  next `0.0.102-dev`, with internal builds 1, 2, and so on. Commit counts do not
-  increment published Dev versions. Keep tags/ZIP names free of internal builds.
-- Dev/Beta/Main versions start at `0.0.1` and are derived at build time by
-  `scripts/versioning.py`. Ordinary non-sync commits increment preview patch; Dev → Beta merge
-  commits increment Beta minor and reset patch; Beta → Main preserves Beta's
-  version. A new major starts through the explicit major-version action on Dev;
-  its first promotion preserves `.0.0`. Use normal merge commits, never squash or
-  rebase channel promotions. Version calculation and version checks must not
-  create releases/tags or enable publishing. AI keeps its existing version path.
+- Candidate numbering uses `Support/VersionPolicy.json` schema 2 and verified
+  published release metadata. Dev begins from `0.0.101-dev` (internal build 1);
+  each new successful Dev publication advances patch once. Failed attempts do not.
+- Promotions preserve the selected published candidate: `0.0.102-dev` →
+  `0.0.102-beta` → `0.0.102`. Require matching upstream product contents and ancestry;
+  integrate Beta-only fixes through Dev before publishing a new candidate.
+- Actual Stable publication completes its major/minor cycle. The first new Dev
+  publication afterward increments minor and resets patch. Drafts, repeated old-cycle
+  maintenance publications, and synchronization do not repeatedly advance cycles.
+  Only schema-2 Stable metadata closes a cycle; historical releases stay unchanged.
+- Major generations align with major macOS releases and are explicitly started
+  through the Dev-only major action. No date or numeric rollover chooses a major.
+  Its first candidate is `.0.0`, preserved through Beta and Main.
+- Keep `-dev` and `-beta` visible. Internal builds increase separately per channel
+  for Sparkle and diagnostics, without appearing in About or update version labels.
+  Tags/ZIPs contain no build suffix. Do not reset an existing channel's build counter.
+- Local schema-2 previews read the publication ledger through `gh`; use
+  `BROCCOLI_RELEASE_INDEX` with a frozen release/metadata index for offline checks.
+  Historical schema-1 revisions keep their old preview calculation. Version
+  resolution is read-only and must fail closed on unavailable or invalid metadata.
+  AI keeps its existing version path. See `RELEASING.md` for the migration rules.
 - Public remains green, beta purple, and Dev and AI share yellow artwork.
 - Every channel has separate preferences, Application Support data, caches,
   clipboard keys and storage, permissions, and signing/provisioning identity.

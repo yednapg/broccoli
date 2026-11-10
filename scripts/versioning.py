@@ -160,6 +160,24 @@ def resolve_version(root, branch, revision='HEAD', promotion_override=None):
         if history.git('rev-parse', '--is-shallow-repository') == 'true':
             raise ValueError('Automatic versions require full Git history; fetch with depth 0')
         sha = history.git('rev-parse', '--verify', revision + '^{commit}')
+        policy_path = root / POLICY
+        try:
+            raw_policy = (policy_path.read_text() if revision == 'HEAD' and policy_path.exists()
+                          else history.git('show', f'{sha}:{POLICY}'))
+            publication_policy = json.loads(raw_policy)
+        except subprocess.CalledProcessError:
+            publication_policy = {}
+        if publication_policy.get('schema') == 2:
+            from release_versions import candidate_identity
+            if promotion_override:
+                source = promotion_override[1]
+                parents = history.git('show', '-s', '--format=%P', sha).split()
+                if branch == 'main' and source == 'dev':
+                    raise ValueError('Promote Dev through Beta before merging to Main')
+                if source in ('dev', 'beta', 'main'):
+                    is_synchronization(branch, source, len(parents))
+            identity = candidate_identity(root, branch, revision, publication_policy, preview=True)
+            return {**identity, 'channel': channel}
         committed = subprocess.run(['git', '-C', str(root), 'cat-file', '-e', f'{sha}:{POLICY}'],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
         if not committed:

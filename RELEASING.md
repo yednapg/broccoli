@@ -18,8 +18,8 @@ Without `BROCCOLI_CHANNEL`, packaging maps `main` to public, `beta` to beta, `ai
 to AI, and all other branches to Dev. Detached and non-Git sources default to Dev.
 Explicit selectors override this mapping. The installed identity is fixed: merging
 approved changes into a destination branch changes its next build's branding,
-not any already-installed application. Once the release workflow is activated,
-pushes (including merges) to Dev and Beta publish prereleases; Main prepares a draft.
+not any already-installed application. Eligible product pushes and forward promotions
+to Dev and Beta publish prereleases; Main prepares a draft after its release gates.
 No merge installs an app on the development Mac.
 
 ## Build and local verification
@@ -74,75 +74,90 @@ Window shortcuts, drag snapping, automatic tiling and clipboard capture start
 off in a fresh installation. Use one app for desktop window automation at a
 time, since all apps act on the same windows when those features are enabled.
 
-## A long beta period
+## Candidate versions and macOS-aligned generations
 
-Keep distributing beta revisions for as long as needed. Automatic versioning starts
-at **0.0.1** when `Support/VersionPolicy.json` is first committed on each channel.
-Older history is not retroactively numbered. The policy is independent of publishing;
-version checks and the manual major action do not create releases or tags.
+A published Dev candidate keeps one numeric version through Beta and Stable:
+`0.0.102-dev` → `0.0.102-beta` → `0.0.102`. Promotion does not bump any number.
+The channel suffix remains visible. Internal build numbers are retained for Sparkle
+and diagnostics, but are not appended in About or update-dialog version labels.
+Tags and ZIPs contain only the displayed version, never the internal build number.
 
-| Event | Version behavior |
+`Support/VersionPolicy.json` schema 2 enables publication-based numbering:
+
+| Event | Result |
 | --- | --- |
-| Ordinary commit | Increase the last number; each new commit in an ordinary feature merge counts once |
-| Dev → Beta merge | Increase Beta's middle number and reset its last number to zero |
-| Beta → Main merge | Keep the exact Beta version; the promotion merge adds no patch |
-| Start next major version | Reset Dev to the requested next major with `.0.0` |
-| First promotion of that new major | Carry `1.0.0` through Beta and Main |
+| New successful Dev publication | Increment the last number once |
+| Dev → Beta | Preserve the selected published Dev candidate's number |
+| Beta → Main | Preserve the selected published Beta candidate's number |
+| Main draft prepared | No new development cycle |
+| Stable actually published | Complete that major/minor cycle |
+| First new Dev publication after completion | Increment minor, reset patch to zero |
+| Explicit next-major action | Start the requested next generation at `.0.0` |
+| Synchronization, docs, tests, or tooling-only push | No automatic publication |
 
-For example, Dev `0.0.7-dev` promotes to Beta `0.1.0-beta`, then Stable `0.1.0`.
-Later Dev → Beta promotions produce `0.2.0-beta`, `0.3.0-beta`, and so on.
-Each channel has its own history; a Beta promotion does not silently change Dev's
-history or version. Normal subsequent commits on that channel increase its patch.
+For example, Dev `0.0.105` can reach Stable as `0.0.105`; the next Dev publication
+is `0.1.0-dev`, then `0.1.1-dev`. Stable `0.1.4` opens the next Dev cycle at
+`0.2.0-dev`. Each major/minor cycle closes only once. Publishing another maintenance
+release from an older cycle cannot reset or repeatedly advance newer development.
+There is no time-based rollover and no rollover at 10, 100, or 999.
 
-Beta and Main require successful `version` and `application-checks` statuses from
-GitHub Actions. The application check runs the full native suite, benchmarks and
-universal ad hoc verification on a disposable hosted Mac without signing secrets.
-Checks exercise the PR merge result. Branch protection does not force a reverse
-merge just to update ancestry; check the latest tested merge result before promotion.
+The first number is a deliberate product decision aligned with a major macOS
+release and Broccoli's readiness for that generation. Use GitHub **Actions → Start
+next major version**, entering the next number, such as `1`. This updates Dev's
+policy only; it neither publishes nor promotes. Repeating the current major is a
+no-op; skipping major numbers or lowering the major is rejected. A new generation
+starts at `1.0.0-dev` and retains `1.0.0` through its first Beta and Stable promotion.
+This policy does not automatically change the macOS deployment floor.
 
-Backport missing fixes through PRs rather than synchronizing every promotion.
-Main → Beta, Beta → Dev, and Main → Dev merges are recognized as synchronization.
-They preserve the destination's version and do not publish automatically, even
-when they bring an actual fix. A later normal product change or explicit manual
-release can ship the fix. For a custom merge subject, use `Broccoli-Sync: main`
-or `Broccoli-Sync: beta` as a final commit trailer. Forward promotions cannot
-claim synchronization, and a single-parent commit cannot impersonate a sync merge.
+### Source of truth and promotion safety
 
-Use **Create a merge commit** for promotion PRs; squash and rebase are disabled
-in GitHub to preserve the source relationship. Local promotions should use
-`git merge --no-ff` with the repository's `chore: Merge dev` / `chore: Merge beta`
-subjects. Default Git and GitHub merge messages are also understood. If a custom
-subject omits the source, add `Broccoli-Promotion: dev` or `Broccoli-Promotion: beta`
-as a commit trailer. Unrecognized promotion merges fail closed. Do not rewrite
-long-lived branch history: amendments and rebases replace history rather than
-adding ordinary commits. Stable hotfixes must be integrated before a promotion
-that would otherwise lower Stable's version.
+Numbered, non-draft releases and their `metadata.json` in
+`yednapg/broccoli-releases` are the publication ledger. The resolver reads all pages
+and verifies each release's tag, channel, version, source revision, and internal
+build. Network or metadata errors stop resolution; they never silently restart a
+counter. A successful Stable publication closes a cycle only when its metadata
+contains `numbering_schema: 2`. Existing schema-1 releases retain their old meaning.
 
-To see the current version, run `python3 -B scripts/versioning.py`. It only reads
-Git; it does not edit, commit, tag, push, build, or publish. Versions change in the
-app on its next build. Full Git history is required. Version checks run in GitHub
-without any signing credentials or publication permissions.
+Promotion selects a published ancestor from the upstream channel whose product
+files (`Sources`, `Support`, `Package.swift`, and `Package.resolved`) exactly match
+the destination. Metadata retains the original Dev `candidate_revision`, the
+upstream release tag, and a product fingerprint across merge commits. An unpublished
+Beta-only fix cannot borrow the previous Dev candidate's number: integrate and
+publish it on Dev, then promote the new candidate. Main requires a published Beta
+candidate. A candidate cannot replace an existing destination release or lower
+that channel's published version. Use normal merge commits, never squash or rebase.
 
-For the yearly major cycle: GitHub **Actions → Start next major version → Run
-workflow**, enter the next first number (for example `1`), and run it. This writes
-one version-policy commit to **Dev only**. Repeating that same target is a no-op;
-skipping major numbers is rejected. It does not merge application code, create
-releases/tags, or dispatch the release workflow. The action's GitHub token
-push does not trigger another workflow run; its own version tests validate the change.
+CI resolves release identity once before building and passes that exact metadata
+to signing and publishing. An already-published source revision is skipped on a
+new run; rerunning publication never allocates a second candidate for that revision.
+A failed unpublished attempt consumes neither a Dev version nor a build number.
+Dev/Beta/Main have separate increasing internal build counters, continuing above
+any existing published builds. Stable remains a draft until explicit owner approval.
 
-`Support/Info.plist` remains a numeric `0.0.1` template. Builds resolve the committed
-version and write it to Apple's numeric `CFBundleShortVersionString`, then add
-`-dev` / `-beta` only to `BroccoliDisplayVersion` and release display metadata.
-`BROCCOLI_VERSION` remains an explicit build override for isolated verification.
-Build numbers are separate and continue to increase in release CI for Sparkle.
-Snapshots record the resolved version and source revision so exports build the
-same version without Git. About declares no Broccoli license; dependency notices
-remain bundled with their dependencies.
+Local previews use the same resolver with read-only GitHub access (`gh` must be
+available and authenticated). Documentation and synchronization previews preserve
+a matching published identity. For repeatable or offline verification, set
+`BROCCOLI_RELEASE_INDEX` to a JSON array of GitHub release objects, each with its
+`metadata.json` stored under `metadata`. A frozen index is a snapshot, not evidence
+of the latest live publication state. The resolver never writes refs, tags, or
+releases. Exported branch snapshots retain their resolved version without needing
+network access. Older schema-1 revisions keep their historical calculation.
+`BROCCOLI_VERSION` remains an explicit numeric override for isolated build checks;
+it does not select or publish a real candidate.
 
-Keep the last approved public release available while development continues
-in beta. Publishing a new beta should not change the public download. Promote
-a tested revision by building the public variant from that same revision,
-then independently verifying and distributing its public bundle.
+### Migration and release gates
+
+The initial schema-2 baseline is `0.0.101`; the existing published
+`0.0.101-dev`, internal build `1`, remains untouched. The next newly published Dev
+candidate is `0.0.102-dev`, internal build `2`. Historical Stable releases do not
+retrospectively close a schema-2 cycle. Do not delete or rename existing releases.
+
+Beta and Main require successful `version` and `application-checks` checks.
+The full native suite, performance gates, and universal verification run on the
+hosted Mac. Visual/input, isolated upgrade, macOS 26, and Intel runtime acceptance
+remain separate gates. Main → Beta and Beta → Dev synchronization alone neither
+publishes nor closes a cycle. Version checks and major-version actions never
+publish. Existing Stable downloads remain available during testing.
 
 ## Beta readiness review
 
@@ -198,22 +213,14 @@ Public, Beta and Dev have separate feeds and distinct bundle IDs. AI has no
 release job or updater configuration. Public users never receive Beta or Dev
 through the public feed. Unpackaged command-line and test builds stay offline.
 
-## Published Dev version numbers
+## Published versions and internal builds
 
-Dev publication numbers count published releases, not commits. The first is
-`0.0.101-dev`, honoring the first 101 iterations; the next is `0.0.102-dev`.
-`Support/DevReleasePolicy.json` sets the first publication number. Release CI
-reads all published numbered Dev releases from the public downloads repository,
-then increments the highest patch in the current series. Drafts, feed releases,
-Beta/Stable releases, failed builds, and cancelled attempts do not consume a number.
-Release runs are serialized per branch. Read failures stop the release rather than
-silently restarting the counter. Dev internal build numbers also count published
-Dev releases, starting at 1; failed attempts do not consume a build number.
-Other channels retain their existing workflow build numbers.
-The existing major-cycle action starts the new Dev series at `1.0.0-dev`.
-Branch-history versions remain development previews; signed Dev downloads use
-the publication number consistently in the app, tag, release metadata, and feed.
-Beta and Main retain the existing promotion version rules.
+All three product channels use the candidate policy above. The public downloads
+repository retains channel-specific tags such as `v0.0.102-dev`,
+`v0.0.102-beta`, and `v0.0.102`. Update feeds remain separate. Internal builds
+are positive integers that increase independently within each channel, never
+resetting on a minor or major transition. They are stored in `CFBundleVersion`,
+release metadata, and Sparkle's machine-readable version, not version suffixes.
 
 ## Automated release setup
 
@@ -246,14 +253,14 @@ disposable GitHub-hosted Mac. Human visual/input, fresh-install/upgrade, clipboa
 persistence and Intel runtime acceptance remain separate and are disclosed in the
 generated notes. A passing pipeline does not establish these checks.
 
-Beta/Stable versions come from committed policy and Git history; their build
-numbers use `github.run_number`. Dev uses its published-release counter for
-both the version patch and internal build number. Tags and ZIP names contain
-only the displayed version; internal build numbers remain in metadata and the
-Sparkle feed. Before activation, ensure it exceeds any distributed
-build number. Keep workflow numbering history stable. Tags are unique, such as
-`v0.0.101-dev`; an existing release is never overwritten. Rerunning an
-already-published build fails; a new manual workflow run receives a new number.
+Versions come from the committed generation policy and verified publication ledger.
+Every channel derives its next internal build from its own published metadata.
+Tags and ZIP names contain only the displayed version; internal build numbers
+remain in metadata and the Sparkle feed. Before activation, ensure the next build
+exceeds any distributed build number. Tags are unique, such as `v0.0.101-dev`;
+an existing release is never overwritten. An already-published source revision
+is skipped rather than republished.
+A manual run for a new Dev revision may publish a new candidate.
 
 Prereleases never become the latest stable release. For Main, review the draft's
 revision/evidence, complete acceptance, then use GitHub Releases' Publish button
