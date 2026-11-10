@@ -229,9 +229,11 @@ generated notes. A passing pipeline does not establish these checks.
 
 Beta/Stable versions come from committed policy and Git history; their build
 numbers use `github.run_number`. Dev uses its published-release counter for
-both the version patch and internal build number. Before activation, ensure it exceeds any distributed
+both the version patch and internal build number. Tags and ZIP names contain
+only the displayed version; internal build numbers remain in metadata and the
+Sparkle feed. Before activation, ensure it exceeds any distributed
 build number. Keep workflow numbering history stable. Tags are unique, such as
-`v0.0.1-dev-build42`; an existing release is never overwritten. Rerunning an
+`v0.0.101-dev`; an existing release is never overwritten. Rerunning an
 already-published build fails; a new manual workflow run receives a new number.
 
 Prereleases never become the latest stable release. For Main, review the draft's

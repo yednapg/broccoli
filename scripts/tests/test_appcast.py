@@ -13,7 +13,7 @@ class AppcastTests(unittest.TestCase):
         for channel in ("public", "beta", "dev"):
             display = "1.2.3" + (f"-{channel}" if channel != "public" else "")
             meta = dict(channel=channel, version="1.2.3", display_version=display, build="42", app_name="Broccoli",
-                        tag=f"v{display}-build42")
+                        tag=f"v{display}")
             root = ET.fromstring(module.appcast(meta, "signature", 100))
             self.assertEqual(root.findtext(f"channel/item/{{{module.SPARKLE}}}version"), "42")
             self.assertEqual(root.findtext(f"channel/item/{{{module.SPARKLE}}}shortVersionString"), display)

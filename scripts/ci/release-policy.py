@@ -24,12 +24,12 @@ def next_dev_release_version(releases, first_version, source_version):
         if release.get('draft'):
             continue
         tag = release['tag_name']
-        match = re.fullmatch(r'v([0-9]+\.[0-9]+\.[0-9]+)-dev-build[1-9][0-9]*', tag)
+        match = re.fullmatch(r'v([0-9]+\.[0-9]+\.[0-9]+)-dev(?:-build[1-9][0-9]*)?', tag)
         if match:
             if not release.get('prerelease'):
                 raise ValueError('Dev release must be a prerelease')
             published.append(parse(match[1]))
-        elif '-dev-build' in tag:
+        elif '-dev-build' in tag or (tag.startswith('v') and tag.endswith('-dev')):
             raise ValueError('Malformed published Dev version')
     if published:
         previous = max(published)
@@ -42,8 +42,16 @@ def next_dev_release_version(releases, first_version, source_version):
 
 def next_dev_release_identity(releases, first_version, source_version):
     version = next_dev_release_version(releases, first_version, source_version)
-    builds = [int(match[1]) for release in releases if not release.get('draft')
-              if (match := re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-dev-build([1-9][0-9]*)', release['tag_name']))]
+    builds = []
+    for release in releases:
+        if release.get('draft'):
+            continue
+        match = re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-dev(?:-build([1-9][0-9]*))?', release['tag_name'])
+        if match:
+            build = match[1] or str(release.get('broccoli_build', ''))
+            if not re.fullmatch(r'[1-9][0-9]*', build):
+                raise ValueError('Published Dev release is missing its internal build metadata')
+            builds.append(int(build))
     return version, str(max(builds, default=0) + 1)
 
 
@@ -54,8 +62,18 @@ def published_dev_identity(root, source_version):
     pages = json.loads(subprocess.check_output([
         'gh', 'api', '--paginate', '--slurp',
         'repos/yednapg/broccoli-releases/releases?per_page=100'], text=True))
-    return next_dev_release_identity([release for page in pages for release in page],
-                                    policy['first_version'], source_version)
+    releases = [release for page in pages for release in page]
+    for release in releases:
+        match = re.fullmatch(r'v([0-9]+\.[0-9]+\.[0-9]+)-dev', release['tag_name'])
+        if match and not release.get('draft'):
+            metadata = json.loads(subprocess.check_output([
+                'gh', 'release', 'download', release['tag_name'], '--repo',
+                'yednapg/broccoli-releases', '--pattern', 'metadata.json', '--output', '-'], text=True))
+            if (metadata.get('tag') != release['tag_name'] or metadata.get('channel') != 'dev'
+                    or metadata.get('version') != match[1]):
+                raise ValueError('Published Dev metadata does not match its release')
+            release['broccoli_build'] = metadata['build']
+    return next_dev_release_identity(releases, policy['first_version'], source_version)
 
 def release_metadata(branch, revision, build, info):
     channels = {"main": ("public", "Broccoli"), "beta": ("beta", "Broccoli Beta"),
@@ -73,7 +91,7 @@ def release_metadata(branch, revision, build, info):
     display_version = version + (f"-{channel}" if channel != "public" else "")
     return dict(branch=branch, channel=channel, app_name=name, revision=revision,
                 version=version, display_version=display_version, build=str(build),
-                tag=f"v{display_version}-build{build}",
+                tag=f"v{display_version}",
                 draft=branch == "main")
 
 

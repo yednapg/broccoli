@@ -27,7 +27,7 @@ class ReleasePolicyTests(unittest.TestCase):
             expected = "0.1.0" + (f"-{channel}" if channel != "public" else "")
             self.assertEqual(result["display_version"], expected)
             self.assertEqual(result["version"], "0.1.0")
-            self.assertEqual(result["tag"], f"v{expected}-build42")
+            self.assertEqual(result["tag"], f"v{expected}")
 
     def test_dev_versions_count_publications_not_commits(self):
         next_version = lambda releases, source='0.0.999': policy.next_dev_release_version(releases,'0.0.101',source)
@@ -58,6 +58,13 @@ class ReleasePolicyTests(unittest.TestCase):
         self.assertEqual(next_identity(releases),('0.0.102','2'))
         releases.append({'tag_name':'v0.0.102-dev-build2','draft':False,'prerelease':True})
         self.assertEqual(next_identity(releases),('0.0.103','3'))
+
+    def test_clean_dev_tags_keep_internal_builds_in_metadata(self):
+        releases=[{'tag_name':'v0.0.101-dev','draft':False,'prerelease':True,'broccoli_build':'1'}]
+        self.assertEqual(policy.next_dev_release_identity(releases,'0.0.101','0.0.400'),('0.0.102','2'))
+        releases[0].pop('broccoli_build')
+        with self.assertRaisesRegex(ValueError,'missing'):
+            policy.next_dev_release_identity(releases,'0.0.101','0.0.400')
 
     def test_dev_counter_ignores_drafts_feeds_and_other_channels(self):
         releases=[
