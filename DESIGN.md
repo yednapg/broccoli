@@ -99,7 +99,7 @@ Each pane has a clear job:
 - Files owns explicit file search, its scope, and excluded locations. Existing installs keep Home and mounted volumes; “Only these folders” searches exclusively inside folders chosen with the native folder picker. An empty or unavailable selection must never widen the scope. Missing folder access appears as a selectable recovery result that opens the picker and retries the current query after it closes. A genuine empty file search shows “No files found” inline beside the query, without opening a status-only result area. Search-folder choices and their authorization are saved locally; queries and opened result paths are not.
 - Calculator owns on-device calculations and formatting preferences. Currency rates are a dated snapshot downloaded in the background; the amount being converted never leaves the Mac.
 - Clipboard owns encrypted history, retention, capture types, and ignored applications.
-- Window Management owns its enablement, shortcuts, and Accessibility status.
+- Window Management owns its enablement and shortcuts. Show an inline message only when permission, registration, or a pause needs attention.
 - Actions owns the searchable built-in commands.
 - Permissions owns access status, Automation, and diagnostics.
 - About owns identity, channel version, update controls, the GitHub support link, diagnostics, and copyright.
@@ -181,7 +181,7 @@ or recovering folder access preserves the explicitly selected search scope. Rout
 checks and keyboard instructions do not occupy Settings rows. Selected clipboard and
 calculator rows show Return to copy; the clipboard command and file rows show Return
 to open, with numeric shortcuts on other rows. Window shortcut defaults can be restored
-from a bottom-of-pane reset action, with confirmation, preserving all other settings.
+from the bottom-right of Window Management, with confirmation, preserving all other settings.
 
 Settings search follows System Settings: keep the native sidebar search field, replace
 sidebar pane rows with matching settings while a query is present, and keep the current

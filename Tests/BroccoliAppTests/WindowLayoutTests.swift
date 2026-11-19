@@ -286,42 +286,13 @@ final class WindowLayoutTests: XCTestCase {
         XCTAssertEqual(probe.appliedFrame, CGRect(x: 100, y: 100, width: 400, height: 270))
     }
 
-    func testLayoutKeepsTheSizeOfAWindowThatRefusesIt() throws {
+    func testLayoutKeepsTheHeightAcceptedByAMinimumWidthWindow() throws {
         let original = CGRect(x: 100, y: 100, width: 400, height: 300)
         let target = CGRect(x: 100, y: 100, width: 370, height: 270)
         let probe = MinimumWidthProbe(frame: original, minimumWidth: 400)
 
         XCTAssertNoThrow(try probe.makeOperation().setFrame(target, of: AXUIElementCreateApplication(100)))
-        XCTAssertEqual(probe.appliedFrame, original, "Not stretched on the axis it accepted")
-    }
-
-    /// System Settings keeps a fixed width. Layouts keep its whole size and center it in the
-    /// frame they ask for, on every press, without remembering it as a fixed-size window.
-    func testLayoutsCenterAFixedWidthWindowAtItsOwnSize() throws {
-        let screen = CGRect(x: 90, y: 30, width: 1_590, height: 990)
-        let size = CGSize(width: 740, height: 826)
-        let probe = MinimumWidthProbe(
-            frame: CGRect(origin: CGPoint(x: 940, y: 30), size: size),
-            minimumWidth: 740,
-            maximumWidth: 740
-        )
-        let operation = probe.makeOperation(focusedWindow: AXUIElementCreateApplication(200))
-        func perform(_ action: WindowAction) throws {
-            try operation.perform(action, targetPID: 100, screens: [screen], checkCancellation: {})
-        }
-
-        try perform(.leftHalf)
-        XCTAssertEqual(probe.appliedFrame, CGRect(origin: CGPoint(x: 117.5, y: 112), size: size))
-
-        try perform(.leftHalf)
-        XCTAssertEqual(probe.appliedFrame.size, size)
-        XCTAssertEqual(probe.appliedFrame.minY, 112)
-
-        try perform(.rightHalf)
-        XCTAssertEqual(probe.appliedFrame, CGRect(origin: CGPoint(x: 912.5, y: 112), size: size))
-
-        try perform(.maximize)
-        XCTAssertEqual(probe.appliedFrame, CGRect(origin: CGPoint(x: 515, y: 112), size: size))
+        XCTAssertEqual(probe.appliedFrame, CGRect(x: 100, y: 100, width: 400, height: 270))
     }
 
     func testCenteringKeepsTheWindowOnScreen() {

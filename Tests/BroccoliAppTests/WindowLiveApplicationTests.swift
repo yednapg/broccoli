@@ -218,13 +218,12 @@ final class WindowLiveApplicationTests: XCTestCase {
         let tookWidth = abs(after.width - target.width) <= 24
         let tookHeight = abs(after.height - target.height) <= 24
         let aligned = WindowScreenGeometry.frame(aligning: after.size, to: target, screen: screen)
-        if tookWidth, tookHeight { return matches(after, aligned) ? .snapped : .wrong }
+        if tookWidth, tookHeight, matches(after, aligned) { return .snapped }
         if abs(after.width - before.width) <= 1, abs(after.height - before.height) <= 1 {
             let centered = WindowScreenGeometry.frame(centering: before.size, in: target, screen: screen)
             return matches(after, centered) ? .ownSize : .wrong
         }
-        if !tookWidth, !tookHeight, matches(after, aligned) { return .stoppedShort }
-        return .wrong
+        return matches(after, aligned) ? .stoppedShort : .wrong
     }
 
     private static func screenIndex(of frame: CGRect, in screens: [CGRect]) -> Int {

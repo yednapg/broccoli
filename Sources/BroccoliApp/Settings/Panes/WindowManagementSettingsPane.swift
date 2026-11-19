@@ -11,7 +11,7 @@ struct WindowManagementSettingsPane: View {
     let onCaptureWorkspace: (String) async -> String?
     var macOSTilingState: () -> Bool = { MacOSWindowTiling.tilesDraggedWindows }
 
-    @State private var windowShortcutStatus = ""
+    @State private var windowShortcutError: String?
     @State private var accessibilityTrusted = AccessibilityPermissionChecker.isTrusted
     @State private var macOSTilesDraggedWindows = MacOSWindowTiling.tilesDraggedWindows
     @State private var tilingPrompt: MacOSTilingPrompt?
@@ -37,20 +37,18 @@ struct WindowManagementSettingsPane: View {
     var body: some View {
         windows
             .onAppear {
-                if windowShortcutStatus.isEmpty {
-                    windowShortcutStatus = runtimeStatus.windowShortcutRegistrationError ?? "Shortcuts ready"
-                }
+                windowShortcutError = runtimeStatus.windowShortcutRegistrationError
                 accessibilityTrusted = AccessibilityPermissionChecker.isTrusted
                 macOSTilesDraggedWindows = MacOSWindowTiling.tilesDraggedWindows
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 accessibilityTrusted = AccessibilityPermissionChecker.isTrusted
                 macOSTilesDraggedWindows = MacOSWindowTiling.tilesDraggedWindows
-                windowShortcutStatus = runtimeStatus.windowShortcutRegistrationError ?? "Shortcuts ready"
+                windowShortcutError = runtimeStatus.windowShortcutRegistrationError
                 if macOSTilesDraggedWindows { tilingRestorationFailed = false }
             }
             .onChange(of: runtimeStatus.windowShortcutRegistrationError) { _, error in
-                windowShortcutStatus = error ?? "Shortcuts ready"
+                windowShortcutError = error
             }
             .alert(
                 tilingPrompt == .turnBackOn ? "Turn macOS Window Tiling Back On?" : "Turn Off macOS Window Tiling?",
@@ -75,7 +73,7 @@ struct WindowManagementSettingsPane: View {
             }
             .alert("Reset Shortcuts to Defaults?", isPresented: $confirmsShortcutReset) {
                 Button("Reset Shortcuts") {
-                    windowShortcutStatus = onResetWindowShortcutsToDefaults() ?? "Shortcuts ready"
+                    windowShortcutError = onResetWindowShortcutsToDefaults()
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -98,41 +96,8 @@ struct WindowManagementSettingsPane: View {
 
     private var windows: some View {
         Group {
-            NativeSettingsCard("Permission") {
-                NativeSettingsRow(
-                    symbol: "accessibility",
-                    title: "Window Control",
-                    subtitle: accessibilityTrusted
-                        ? "Broccoli can move and resize the focused window"
-                        : "macOS is not granting window control to this build"
-                ) {
-                    Group {
-                        if accessibilityTrusted {
-                            SettingsStatusAccessory(
-                                title: "Active",
-                                color: .green,
-                                showsIndicator: true
-                            )
-                        } else {
-                            Button("Review Settings…") {
-                                AccessibilityPermissionChecker.request()
-                                AccessibilityPermissionChecker.openSettings()
-                            }
-                        }
-                    }
-                }
-            }
-            SettingsFootnote(
-                symbol: "gearshape",
-                text: "macOS manages this permission in \(WindowManagementPermissionPresentation.settingsName)."
-            )
-
             NativeSettingsCard("Global Shortcuts") {
-                NativeSettingsRow(
-                    symbol: "command",
-                    title: "Enable Window Shortcuts",
-                    subtitle: "Use window shortcuts from any application"
-                ) {
+                NativeSettingsRow(title: "Enable Window Shortcuts") {
                     Toggle("", isOn: Binding(
                         get: { preferences.windowManagement.shortcutsEnabled },
                         set: applyWindowShortcutsEnabled
@@ -143,17 +108,7 @@ struct WindowManagementSettingsPane: View {
                         isOn: preferences.windowManagement.shortcutsEnabled
                     )
                 }
-                NativeSettingsRow(
-                    symbol: windowShortcutReadiness.symbol,
-                    title: "Shortcut Status",
-                    subtitle: windowShortcutReadiness.subtitle
-                ) {
-                    SettingsStatusAccessory(
-                        title: windowShortcutReadiness.title,
-                        color: windowShortcutReadiness.color,
-                        showsIndicator: true
-                    )
-                }
+                shortcutIssue
             }
 
             sizesCard
@@ -194,13 +149,38 @@ struct WindowManagementSettingsPane: View {
                 symbol: "magnifyingglass",
                 text: "Every layout is also available by name in Broccoli search, even when global window shortcuts are off."
             )
-            Button("Reset Shortcuts to Defaults…") { confirmsShortcutReset = true }
-                .disabled(!preferences.windowManagement.hasModifiedShortcuts)
-                .id("Reset Shortcuts to Defaults")
+            shortcutResetButton
         }
     }
 
     // MARK: - Cards
+
+    private var shortcutResetButton: some View {
+        Button("Reset Shortcuts…") { confirmsShortcutReset = true }
+            .buttonStyle(.borderless)
+            .disabled(!preferences.windowManagement.hasModifiedShortcuts)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .id("Reset Shortcuts…")
+    }
+
+    @ViewBuilder
+    private var shortcutIssue: some View {
+        switch windowShortcutReadiness {
+        case .permissionRequired:
+            NativeSettingsRow(title: "Window Control Access Needed") {
+                Button("Review Settings…") {
+                    AccessibilityPermissionChecker.request()
+                    AccessibilityPermissionChecker.openSettings()
+                }
+            }
+        case .registrationFailed(let message):
+            NativeSettingsRow(title: "Shortcut Unavailable", subtitle: message)
+        case .paused(let message):
+            NativeSettingsRow(title: "Shortcuts Paused", subtitle: message)
+        case .disabled, .ready:
+            EmptyView()
+        }
+    }
 
     private var sizesCard: some View {
         NativeSettingsCard("Sizes") {
@@ -430,13 +410,13 @@ struct WindowManagementSettingsPane: View {
     }
 
     private var windowShortcutReadiness: WindowShortcutReadiness {
-        WindowShortcutReadiness.resolve(
-            enabled: preferences.windowManagement.shortcutsEnabled,
+        let settings = preferences.windowManagement
+        return WindowShortcutReadiness.resolve(
+            enabled: settings.shortcutsEnabled,
             accessibilityTrusted: accessibilityTrusted,
-            registrationError: windowShortcutStatus == "Shortcuts ready"
-                ? nil
-                : windowShortcutStatus,
-            pauseReason: runtimeStatus.windowShortcutPauseReason
+            registrationError: windowShortcutError,
+            pauseReason: runtimeStatus.windowShortcutPauseReason,
+            otherWindowFeaturesEnabled: settings.dragToSnapEnabled || settings.automaticTilingEnabled
         )
     }
 
@@ -490,7 +470,7 @@ struct WindowManagementSettingsPane: View {
     }
 
     func applyWindowShortcutsEnabled(_ enabled: Bool) {
-        windowShortcutStatus = onWindowShortcutsEnabledChanged(enabled) ?? "Shortcuts ready"
+        windowShortcutError = onWindowShortcutsEnabledChanged(enabled)
     }
 
     private func changeDragToSnap(_ enabled: Bool) {
@@ -545,22 +525,11 @@ struct WindowManagementSettingsPane: View {
     ) -> Bool {
         switch onWindowShortcutChanged(target, configuration) {
         case .applied(let registrationError):
-            windowShortcutStatus = registrationError ?? "Shortcuts ready"
+            windowShortcutError = registrationError
             return true
         case .rejected(let message):
-            windowShortcutStatus = message
+            windowShortcutError = message
             return false
-        }
-    }
-}
-
-private extension WindowShortcutReadiness {
-    var color: Color {
-        switch self {
-        case .ready: .green
-        case .disabled: .secondary
-        case .permissionRequired, .paused: .orange
-        case .registrationFailed: .red
         }
     }
 }
