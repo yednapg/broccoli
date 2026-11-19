@@ -108,6 +108,13 @@ Do not move a control to another pane as cleanup. New controls should join the p
 
 General presents one Global Shortcut row; clicking the displayed shortcut or focusing it and pressing Space or Return starts recording, and live registration status is that row’s subtitle. Idle key presses cannot change a shortcut; Escape cancels recording and Tab moves focus. Shortcut troubleshooting is an error-only path. The Calculator Supported card keeps capabilities and the example in one padded child. Capability symbols share the leading edge of one column, so every title in a column starts on the same line. Grouped Settings surfaces clip to the 12-point rounded rect. The Clipboard History toggle shows its current status directly, without an additional off banner. Secure-storage recovery appears in that same row only when history is paused or unavailable, with a short explanation and a noninteractive Try Again action; never request a Keychain password. Provisioned builds retain encrypted history through the data protection Keychain. Ad hoc development builds keep encrypted history only in memory until the app exits, and the row states that lifetime; do not add a separate Unlock card. Power actions describe a second return in sentence case beside each command, without repeating the warning below the Power card. Permissions does not include a Local Data summary or learned-usage clearing controls. About shows identity, the channel version, update controls, diagnostics, and the copyright line. The support link is titled GitHub and opens the public downloads repository. It has no Your Data card or license link. Permission and service summaries distinguish a saved enabled preference from actual ready, locked, unavailable, or denied state. Login and Automation status refresh after returning from System Settings. Currency settings show the rate provider date and update outcome; enabling downloads takes effect immediately, and background refresh and retries remain bounded during long sessions and after wake.
 
+On the first manual open of an installed copy, General can offer Spotlight Shortcut Setup
+beside the Global Shortcut row. The callout briefly emphasizes that row without starting
+the recorder or moving focus. Reduce Motion shows the callout immediately. Let users
+reassign Spotlight in Keyboard Shortcuts and confirm Command-Space in Broccoli after they
+return. Save the assignment only when registration succeeds. Keep the setup available in
+General and keep login and background launches quiet.
+
 ## Interaction and motion
 
 Everything important should work without a pointer. Keep normal macOS focus behavior and normal Return and Escape semantics. Hover may help, but it cannot be the only way to discover or use something.

@@ -3,6 +3,8 @@ import ServiceManagement
 import SwiftUI
 
 struct GeneralSettingsPane: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.settingsSearchTarget) private var searchTarget
     let destination: SettingsDestination
     @ObservedObject var preferences: AppPreferences
     let initialShortcutError: String?
@@ -11,6 +13,9 @@ struct GeneralSettingsPane: View {
     let onNavigate: (SettingsDestination) -> Void
 
     @State private var shortcutStatus = ""
+    @State private var commandSpaceOwner: String?
+    @State private var spotlightShortcutError: String?
+    @State private var emphasizesGlobalShortcut = false
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var launchAtLoginMessage = ""
     @State private var launchAtLoginMessageStyle: LaunchAtLoginMessageStyle = .none
@@ -35,6 +40,9 @@ struct GeneralSettingsPane: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshLaunchAtLoginStatus()
             shortcutStatus = runtimeStatus.shortcutRegistrationError ?? GeneralShortcutPresentation.registeredStatus
+            if runtimeStatus.showsSpotlightShortcutSetup {
+                refreshSpotlightShortcut()
+            }
         }
         .onChange(of: runtimeStatus.shortcutRegistrationError) { _, error in
             shortcutStatus = error ?? GeneralShortcutPresentation.registeredStatus
@@ -65,8 +73,29 @@ struct GeneralSettingsPane: View {
                     .accessibilityLabel("Global Shortcut")
                     .accessibilityValue(preferences.hotKey.displayName)
                 }
+                .background(Color.accentColor.opacity(emphasizesGlobalShortcut && !reduceMotion ? 0.16 : 0))
+                if runtimeStatus.showsSpotlightShortcutSetup {
+                    spotlightShortcutSetup
+                } else {
+                    Button {
+                        runtimeStatus.showsSpotlightShortcutSetup = true
+                    } label: {
+                        Text(GeneralShortcutPresentation.spotlightSetupTitle + "…")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.horizontal, SettingsShellLayout.rowHorizontalPadding)
+                    .padding(.vertical, SettingsShellLayout.rowVerticalPadding)
+                    .background {
+                        if searchTarget == GeneralShortcutPresentation.spotlightSetupTitle {
+                            Color.accentColor.opacity(0.12)
+                        }
+                    }
+                    .id(GeneralShortcutPresentation.spotlightSetupTitle)
+                }
             }
-            if GeneralShortcutPresentation.showsTroubleshooting(status: shortcutStatus) {
+            if !runtimeStatus.showsSpotlightShortcutSetup,
+               GeneralShortcutPresentation.showsTroubleshooting(status: shortcutStatus) {
                 SettingsInfoBanner(
                     symbol: "exclamationmark.triangle.fill",
                     message: GeneralShortcutPresentation.troubleshootingMessage,
@@ -75,6 +104,70 @@ struct GeneralSettingsPane: View {
                     action: { onNavigate(.shortcutTroubleshooting) }
                 )
             }
+        }
+    }
+
+    private var spotlightShortcutSetup: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Use ⌘Space for Broccoli")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            if let spotlightShortcutError {
+                Label(spotlightShortcutError, systemImage: "exclamationmark.circle")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(GeneralShortcutPresentation.spotlightInstructions(owner: commandSpaceOwner))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button("Not Now") { runtimeStatus.showsSpotlightShortcutSetup = false }
+                Spacer()
+                if commandSpaceOwner != nil {
+                    Button("Check Again", action: refreshSpotlightShortcut)
+                    Button("Open Keyboard Shortcuts…", action: openKeyboardShortcuts)
+                } else {
+                    Button("Use ⌘Space", action: useCommandSpace)
+                        .accessibilityLabel("Use Command-Space for Broccoli")
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, SettingsShellLayout.rowHorizontalPadding)
+        .padding(.vertical, SettingsShellLayout.rowVerticalPadding)
+        .id(GeneralShortcutPresentation.spotlightSetupTitle)
+        .onAppear {
+            preferences.markSpotlightShortcutSetupPresented()
+            spotlightShortcutError = nil
+            refreshSpotlightShortcut()
+        }
+        .task {
+            guard !reduceMotion else { return }
+            withAnimation(.easeIn(duration: 0.12)) { emphasizesGlobalShortcut = true }
+            do { try await Task.sleep(for: .milliseconds(120)) }
+            catch { return }
+            withAnimation(.easeOut(duration: 0.35)) { emphasizesGlobalShortcut = false }
+        }
+        .onDisappear { emphasizesGlobalShortcut = false }
+    }
+
+    private func refreshSpotlightShortcut() {
+        let owner = MacOSReservedShortcuts.current.owner(of: .commandSpace)
+        if owner != commandSpaceOwner {
+            spotlightShortcutError = nil
+            commandSpaceOwner = owner
+        }
+    }
+
+    private func useCommandSpace() {
+        spotlightShortcutError = nil
+        refreshSpotlightShortcut()
+        guard commandSpaceOwner == nil else { return }
+        if applyShortcutChange(.commandSpace, onFailure: { spotlightShortcutError = $0 }) {
+            runtimeStatus.showsSpotlightShortcutSetup = false
         }
     }
 
@@ -129,8 +222,12 @@ struct GeneralSettingsPane: View {
     }
 
     private func applyShortcutChange(_ value: HotKeyConfiguration) -> Bool {
+        applyShortcutChange(value) { shortcutStatus = $0 }
+    }
+
+    private func applyShortcutChange(_ value: HotKeyConfiguration, onFailure: (String) -> Void) -> Bool {
         if let error = onShortcutChanged(value) {
-            shortcutStatus = error
+            onFailure(error)
             return false
         }
         preferences.hotKey = value
@@ -178,8 +275,8 @@ struct GeneralSettingsPane: View {
                 .buttonStyle(.plain)
                 NativeSettingsRow(
                     symbol: "2.circle",
-                    title: "Turn Off the System Search Shortcut",
-                    subtitle: "If you use Command-Space for Broccoli, turn off the matching Spotlight shortcut."
+                    title: "Change the Spotlight Shortcut",
+                    subtitle: "Set Show Spotlight search to ⌥Space or another available shortcut to free ⌘Space for Broccoli."
                 )
                 NativeSettingsRow(
                     symbol: "3.circle",
@@ -189,7 +286,7 @@ struct GeneralSettingsPane: View {
             }
             SettingsFootnote(
                 symbol: "hand.raised",
-                text: "Changing this setting only opens System Settings; Broccoli never edits macOS shortcuts automatically."
+                text: "Make Spotlight shortcut changes in System Settings."
             )
         }
     }
@@ -246,6 +343,7 @@ struct GeneralSettingsPane: View {
 
 enum GeneralShortcutPresentation {
     static let registeredStatus = "Shortcut registered"
+    static let spotlightSetupTitle = "Spotlight Shortcut Setup"
     static let troubleshootingMessage = "Resolve a system search conflict or recover this shortcut."
     static let troubleshootingActionTitle = "Troubleshoot…"
 
@@ -258,5 +356,16 @@ enum GeneralShortcutPresentation {
 
     static func showsTroubleshooting(status: String) -> Bool {
         !status.isEmpty && status != registeredStatus
+    }
+
+    static func spotlightInstructions(owner: String?) -> String {
+        switch owner {
+        case .some("System Search"):
+            "In Keyboard Shortcuts → Spotlight, change Show Spotlight search to ⌥Space. If ⌥Space is in use, choose another shortcut. Then return here."
+        case .some(let owner):
+            "macOS uses ⌘Space for \(owner). Choose a different shortcut for it in Keyboard Shortcuts, then return here."
+        case nil:
+            "⌘Space is available. You can keep Spotlight on another shortcut."
+        }
     }
 }

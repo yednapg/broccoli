@@ -100,8 +100,7 @@ struct HotKeyConfiguration: Codable, Equatable, Sendable {
     }
 }
 
-/// Keyboard shortcuts macOS keeps for itself, such as screenshots and system search. A window
-/// shortcut on one of them would either never reach Broccoli or take the shortcut from macOS.
+/// Keyboard shortcuts macOS keeps for itself, such as screenshots and system search.
 struct MacOSReservedShortcuts: Equatable, Sendable {
     struct Entry: Equatable, Sendable {
         let configuration: HotKeyConfiguration
@@ -128,7 +127,7 @@ struct MacOSReservedShortcuts: Equatable, Sendable {
         var symbolic = Dictionary(uniqueKeysWithValues: defaultSymbolicHotKeys.map { ($0.identifier, $0) })
         for (key, value) in symbolicHotKeys ?? [:] {
             guard let identifier = Int(key), let settings = value as? [String: Any] else { continue }
-            let enabled = (settings["enabled"] as? NSNumber)?.boolValue ?? false
+            guard let enabled = (settings["enabled"] as? NSNumber)?.boolValue else { continue }
             let parameters = ((settings["value"] as? [String: Any])?["parameters"] as? [NSNumber])?.map(\.intValue)
             guard enabled else {
                 symbolic[identifier] = nil
@@ -203,6 +202,8 @@ final class GlobalHotKey {
     enum RegistrationError: LocalizedError {
         case unavailable(OSStatus)
         case handlerUnavailable(OSStatus)
+        case systemCommandSpace(String)
+        case commandSpaceInUse
 
         var errorDescription: String? {
             switch self {
@@ -210,6 +211,10 @@ final class GlobalHotKey {
                 "The shortcut is already in use or unavailable (\(status))."
             case .handlerUnavailable(let status):
                 "Broccoli could not prepare the global shortcut handler (\(status))."
+            case .systemCommandSpace(let owner):
+                "macOS uses Command-Space for \(owner)."
+            case .commandSpaceInUse:
+                "Command-Space is still in use. Check Spotlight and any other launcher, then try again."
             }
         }
     }
@@ -249,10 +254,23 @@ final class GlobalHotKey {
         try register(
             configuration,
             for: "launcher",
-            deliveryTiming: .immediate
+            deliveryTiming: .immediate,
+            options: Self.launcherRegistrationOptions(for: configuration, reserved: MacOSReservedShortcuts.current)
         ) { [weak self] in
             self?.onPressed?()
         }
+    }
+
+    static func launcherRegistrationOptions(
+        for configuration: HotKeyConfiguration,
+        reserved: @autoclosure () -> MacOSReservedShortcuts
+    ) throws -> OptionBits {
+        guard configuration == .commandSpace else { return OptionBits(kEventHotKeyNoOptions) }
+        if let owner = reserved().owner(of: configuration) {
+            throw RegistrationError.systemCommandSpace(owner)
+        }
+        // Carbon's default permits multiple apps to receive the same shortcut.
+        return OptionBits(kEventHotKeyExclusive)
     }
 
     func register(
@@ -275,6 +293,7 @@ final class GlobalHotKey {
         for bindingID: String,
         deliveryTiming: GlobalHotKeyActionDelivery.Timing,
         repeatsWhileHeld: Bool = false,
+        options: OptionBits = OptionBits(kEventHotKeyNoOptions),
         action: @escaping @MainActor () -> Void
     ) throws {
         // A registered Carbon hot key is useful only when its application-level event handler
@@ -305,10 +324,13 @@ final class GlobalHotKey {
             configuration.modifiers,
             identifier,
             GetApplicationEventTarget(),
-            0,
+            options,
             &reference
         )
         guard status == noErr, let reference else {
+            if options == OptionBits(kEventHotKeyExclusive), status == eventHotKeyExistsErr {
+                throw RegistrationError.commandSpaceInUse
+            }
             throw RegistrationError.unavailable(status)
         }
         // Keep the known-good shortcut alive until the replacement has registered. A conflict

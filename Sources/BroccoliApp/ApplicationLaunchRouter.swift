@@ -20,6 +20,21 @@ enum ApplicationLaunchRouter {
         return launchedAsLoginItem ? .none : .settings
     }
 
+    static func isInstalled(
+        bundleURL: URL,
+        applicationsDirectories: [URL] = FileManager.default.urls(
+            for: .applicationDirectory,
+            in: [.localDomainMask, .userDomainMask]
+        )
+    ) -> Bool {
+        guard bundleURL.isFileURL, bundleURL.pathExtension.lowercased() == "app" else { return false }
+        let bundlePath = bundleURL.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        return applicationsDirectories.contains { directory in
+            let directoryPath = directory.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+            return bundlePath.count > directoryPath.count && bundlePath.starts(with: directoryPath)
+        }
+    }
+
     /// macOS marks a login-item launch on the open event. Login launches carry the marker as
     /// the value of `keyAEPropData`; the SDK header also describes it as its own parameter.
     static func launchedAsLoginItem(_ event: NSAppleEventDescriptor?) -> Bool {

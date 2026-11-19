@@ -218,16 +218,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         systemSettingsCatalogService.start()
         configureClipboardIfNeeded()
 
+        let launchedAsLoginItem = ApplicationLaunchRouter.launchedAsLoginItem(
+            NSAppleEventManager.shared().currentAppleEvent
+        )
         switch ApplicationLaunchRouter.presentation(
             arguments: ProcessInfo.processInfo.arguments,
-            launchedAsLoginItem: ApplicationLaunchRouter.launchedAsLoginItem(
-                NSAppleEventManager.shared().currentAppleEvent
-            )
+            launchedAsLoginItem: launchedAsLoginItem
         ) {
         case .launcher:
             DispatchQueue.main.async { [weak self] in self?.coordinator.togglePanel() }
         case .settings:
-            DispatchQueue.main.async { [weak self] in self?.showPreferences() }
+            DispatchQueue.main.async { [weak self] in
+                if launchedAsLoginItem {
+                    self?.showPreferences()
+                } else {
+                    self?.showPreferencesFromManualOpen()
+                }
+            }
         case .none:
             break
         }
@@ -236,7 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// Opening Broccoli again, from Finder, system search, Launchpad, or its own result, shows
     /// Settings. Returning false keeps SwiftUI from revealing the suppressed launcher scene.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showPreferences()
+        showPreferencesFromManualOpen()
         return false
     }
 
@@ -288,6 +295,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
+    private func showPreferencesFromManualOpen() {
+        if settingsContext != nil, preferences.shouldOfferSpotlightShortcutSetup,
+           !settingsRuntimeStatus.showsSpotlightShortcutSetup,
+           ApplicationLaunchRouter.isInstalled(bundleURL: Bundle.main.bundleURL) {
+            settingsRuntimeStatus.showsSpotlightShortcutSetup = true
+            showPreferences(section: .general)
+        } else {
+            showPreferences()
+        }
+    }
+
     private func showPreferences(section: PreferencesSection? = nil) {
         LauncherPreviewWallpaperProvider.shared.preload()
         rememberExternalApplication(NSWorkspace.shared.frontmostApplication)
@@ -311,6 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     private func settingsWindowDidClose() {
         settingsContext?.previewRenderer.endSettingsSession()
+        settingsRuntimeStatus.showsSpotlightShortcutSetup = false
         settingsWindow = nil
         if let settingsWindowCloseObserver {
             NotificationCenter.default.removeObserver(settingsWindowCloseObserver)
