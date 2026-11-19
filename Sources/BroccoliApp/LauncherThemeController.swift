@@ -495,6 +495,10 @@ enum LauncherMotionMetrics {
     /// The reference interface's collapse began 50 ms after its field cleared; a growth began 33 ms after
     /// a keystroke. Liquid Glass grows on the next main-loop turn, so a shrink waits 50 ms.
     static let liquidGlassShrinkDelay: TimeInterval = 0.05
+    /// Main search gives files this long to contribute before offering the web fallback.
+    static let mainSearchFileWait: TimeInterval = 0.30
+    /// A quick file batch can join the catalog before a shorter list is displayed.
+    static let mainSearchShrinkWait: Duration = .milliseconds(120)
 
     /// The reference interface's expand and collapse fit one spring (least squares over both, 9.7-pixel
     /// RMS on a 819-pixel travel): ζ 0.82, ω 22 rad/s. The bottom edge passes its target at
@@ -532,6 +536,25 @@ enum LauncherMotionMetrics {
     }
 }
 
+/// Ordinary results fit their current rows immediately when the list gets shorter.
+enum LauncherResultResizePolicy: Equatable {
+    case standard
+    case ordinarySearch
+}
+
+struct LauncherPendingResize: Equatable {
+    let height: CGFloat
+    private let requestedAt: TimeInterval
+    let startsAt: TimeInterval
+
+    init(height: CGFloat, delay: TimeInterval, now: TimeInterval, previous: Self?) {
+        self.height = height
+        // Repeated requests for the same size share their original deadline.
+        requestedAt = previous.flatMap { $0.height == height ? $0.requestedAt : nil } ?? now
+        startsAt = requestedAt + delay
+    }
+}
+
 /// Search retains more matches than the Appearance viewport can show at once.
 /// `visibleResultCount` (3...10) is how many complete rows fit on screen; this cap is
 /// the bounded result set those rows can scroll through.
@@ -544,6 +567,9 @@ enum LauncherSearchLimits {
 
 @MainActor
 struct LauncherThemeDescriptor {
+    static let minimumShortcutWidth: CGFloat = 38
+    static let minimumTitleWidthBesideFileHint: CGFloat = 24
+
     enum Surface: Equatable {
         case opaque
         case ultraThick
@@ -573,7 +599,7 @@ struct LauncherThemeDescriptor {
     let selectedTextColor: NSColor
     let selectedShortcutTextColor: NSColor
     let hasShadow: Bool
-    let showsSubtitles: Bool
+    let subtitleKinds: Set<LauncherSubtitleKind>
     let showsShortcuts: Bool
     let originX: CGFloat
     let originY: CGFloat
@@ -1056,7 +1082,7 @@ final class LauncherThemeController {
                 selectedTextColor: LauncherSemanticInk.accentText,
                 selectedShortcutTextColor: LauncherSemanticInk.accentText,
                 hasShadow: true,
-                showsSubtitles: preferences.showsSubtitles,
+                subtitleKinds: preferences.subtitleKinds,
                 showsShortcuts: preferences.showsShortcuts,
                 originX: CGFloat(preferences.originX),
                 originY: CGFloat(preferences.originY),
@@ -1097,7 +1123,7 @@ final class LauncherThemeController {
                 // The glass brings no shadow of its own. The native window shadow, tracing
                 // the capsule, draws the contact line and the rim at the capsule's ends.
                 hasShadow: true,
-                showsSubtitles: preferences.showsSubtitles,
+                subtitleKinds: preferences.subtitleKinds,
                 showsShortcuts: preferences.showsShortcuts,
                 originX: CGFloat(preferences.originX),
                 originY: CGFloat(preferences.originY),

@@ -411,7 +411,7 @@ public struct SearchEngine: Sendable {
         case .application: 0
         case .systemSetting: 1
         case .action: 2
-        case .file, .calculator, .clipboard, .webSearch, .status: 3
+        case .file, .calculator, .clipboard, .webSearch, .status, .appContent: 3
         }
     }
 }

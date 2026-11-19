@@ -277,7 +277,7 @@ final class LauncherPreviewRendererTests: XCTestCase {
         XCTAssertNotEqual(normal, contrast)
 
         preferences.visibleResultCount = 10
-        preferences.showsSubtitles = false
+        preferences.subtitleKinds = []
         preferences.showsShortcuts = false
         XCTAssertEqual(
             normal,

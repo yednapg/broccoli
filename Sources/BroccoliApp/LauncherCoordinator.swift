@@ -3,7 +3,7 @@ import BroccoliCore
 import Foundation
 import OSLog
 
-private final class SearchCancellationToken: @unchecked Sendable {
+final class SearchCancellationToken: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
 
@@ -74,6 +74,45 @@ enum LauncherNoMatchPresentation: Equatable, Sendable {
     case webSearch(query: String, engine: WebSearchEngine)
     /// A number is still being typed, so neither “No results” nor a web search is offered.
     case stillTyping
+}
+
+/// Holds the source results for one ordinary query while file metadata arrives.
+struct LauncherMainSearchMatches {
+    static let fileLimit = 20
+    static let clipboardLimit = 10
+
+    let catalog: [RankedResult]
+    let noMatch: LauncherNoMatchPresentation
+    var awaitingFiles: Bool
+    var allowsFallback = false
+    var files: [RankedResult] = []
+    var clipboard: [RankedResult] = []
+    var hasLocalMatches: Bool { !catalog.isEmpty || !clipboard.isEmpty }
+
+    mutating func finishFiles(_ outcome: FileSearchOutcome, finished: Bool = true) {
+        guard awaitingFiles else { return }
+        files = outcome.items.prefix(Self.fileLimit).enumerated().map { index, item in
+            RankedResult(entry: item.searchEntry, score: 1_000 - index)
+        }
+        awaitingFiles = !finished
+    }
+
+    var results: [RankedResult] {
+        let clipboard = clipboard.prefix(Self.clipboardLimit)
+        let fileSlots = files.count
+        let catalogLimit = LauncherSearchLimits.resultSetCap - fileSlots - clipboard.count
+        if !catalog.isEmpty, files.isEmpty, clipboard.isEmpty {
+            return catalog.count <= catalogLimit ? catalog : Array(catalog.prefix(catalogLimit))
+        }
+        if !files.isEmpty || !clipboard.isEmpty {
+            return Array(catalog.prefix(catalogLimit)) + files + clipboard
+        }
+        return LauncherMainSearchResultComposer.compose(
+            catalogResults: [], calculatorEvaluation: .notExpression,
+            hasVisibleQuery: !awaitingFiles || allowsFallback, noMatch: noMatch,
+            limit: LauncherSearchLimits.resultSetCap
+        )
+    }
 }
 
 /// Resolves the main launcher's mutually exclusive search states. A calculator expression is
@@ -293,6 +332,10 @@ final class LauncherCoordinator {
     private var currencyRates: CurrencyRateSnapshot?
     private var lastCalculatorAnswer: Double?
     private var interpretationTask: Task<Void, Never>?
+    private var mainSearchMatches: LauncherMainSearchMatches?
+    private var mainSearchFallbackTask: Task<Void, Never>?
+    private var mainSearchShrinkTask: Task<Void, Never>?
+    private var deferredSearchStartedAt: ContinuousClock.Instant?
     /// The main search's complete result set, before the category filter narrows it.
     private var displayedResults: [RankedResult] = []
     private var categoryFilter = LauncherCategoryFilter()
@@ -303,6 +346,15 @@ final class LauncherCoordinator {
     private var selectionColorQuery: String?
     /// An arrow during an in-flight query must not leave that query's first row accented.
     private var resetAccentWhenResultsArrive = false
+    private var appSearchTask: Task<Void, Never>?
+    private var appSearchTimeoutTask: Task<Void, Never>?
+    private var mailResultsPending = false
+    private var appSearchDisplayedItems: [AppSearchItem] = []
+    private var retainedMailProvider: (scope: AppSearchScope, provider: ScriptAppSearchProvider)?
+    private var appSearchProvider: (any AppSearchProvider)?
+    private var appSearchParentQuery = ""
+    private var appSearchParentSelection: String?
+    private var restoredAppSelection: String?
     private var searchCancellationToken: SearchCancellationToken?
     private var snapshotBuildGeneration = 0
     private var snapshotBuildTask: Task<Void, Never>?
@@ -348,9 +400,22 @@ final class LauncherCoordinator {
         appliedSearchConfiguration = SearchConfiguration(preferences: preferences)
         appliedClipboardPreferences = preferences.clipboard
         panel.onQueryChanged = { [weak self] query in self?.search(query) }
+        panel.onEnterAppSearch = { [weak self] scope in self?.enterAppSearch(scope) }
         panel.onExecute = { [weak self] result in self?.execute(result) }
+        panel.onPrepareResultInteraction = { [weak self] in self?.flushDeferredMainSearch() }
+        panel.onChangeFileTypes = { [weak self] usesAllTypes in self?.changeFileTypes(usesAllTypes) }
         panel.onDidHide = { [weak self] in
             guard let self else { return }
+            self.cancelSearchWork()
+            if case .appSearch = self.modeController.mode {
+                self.panel.discardAppSearchContent()
+                self.modeController.reset()
+                self.releaseAppSearchProvider()
+                self.appSearchProvider = nil
+                self.appSearchDisplayedItems = []
+                self.appSearchParentQuery = ""
+                self.appSearchParentSelection = nil
+            }
             self.cancelConfirmation()
             guard !self.defersSuppressedWindowRestoration else { return }
             let returnsToExternalApp = self.previousApplication.map {
@@ -480,6 +545,19 @@ final class LauncherCoordinator {
             shouldRefreshVisibleSearch = true
         }
 
+        if preferences.disabledAppSearchProviders.contains("mail"), let retained = retainedMailProvider {
+            retainedMailProvider = nil
+            Task { await retained.provider.invalidate() }
+        }
+        if case .appSearch(let scope, _) = modeController.mode {
+            releaseAppSearchProvider()
+            if scope.providerID == "mail" { appSearchProvider = mailProvider(for: scope) }
+            if scope.providerID == "notes" { appSearchProvider = ScriptAppSearchProvider(scope: scope) }
+            if ["contacts", "calendar", "reminders"].contains(scope.providerID) {
+                appSearchProvider = NativeAppSearchProvider(scope: scope, calendarYears: preferences.calendarSearchYears)
+            }
+            shouldRefreshVisibleSearch = true
+        }
         if shouldRefreshVisibleSearch, panel.isVisible { search(panel.query) }
     }
 
@@ -487,7 +565,6 @@ final class LauncherCoordinator {
         guard appliedAppearance != appearance else { return }
         appliedAppearance = appearance
         panel.applyAppearance(appearance)
-        if panel.isVisible { search(panel.query) }
     }
 
     func refreshAppearanceForSystemChange() {
@@ -523,6 +600,7 @@ final class LauncherCoordinator {
         clipboardMonitor = monitor
         attachClipboardMonitor(monitor)
         monitor?.update(preferences: preferences.clipboard)
+        if panel.isVisible { search(panel.query) }
     }
 
     func clearUsage() {
@@ -583,6 +661,19 @@ final class LauncherCoordinator {
         }
     }
 
+    private func cancelSearchWork() {
+        mailResultsPending = false
+        appSearchTask?.cancel()
+        appSearchTimeoutTask?.cancel()
+        searchCancellationToken?.cancel()
+        interpretationTask?.cancel()
+        mainSearchFallbackTask?.cancel()
+        clearDeferredMainSearch()
+        mainSearchMatches = nil
+        fileSearchService.cancel()
+        queryGeneration += 1
+    }
+
     private func search(_ query: String) {
         cancelConfirmation()
         if query != selectionColorQuery {
@@ -590,13 +681,16 @@ final class LauncherCoordinator {
             resetAccentWhenResultsArrive = true
             clearUserDirectedSelection()
         }
-        searchCancellationToken?.cancel()
+        cancelSearchWork()
         let cancellationToken = SearchCancellationToken()
         searchCancellationToken = cancellationToken
-        queryGeneration += 1
         let generation = queryGeneration
 
         switch modeController.mode {
+        case .appSearch(let scope, _):
+            _ = modeController.update(query: query, fileSearchEnabled: preferences.fileSearch.enabled)
+            searchApp(scope, query: query, generation: generation)
+            return
         case .clipboard:
             _ = modeController.update(query: query, fileSearchEnabled: preferences.fileSearch.enabled)
             searchClipboard(query)
@@ -633,7 +727,6 @@ final class LauncherCoordinator {
         }
         let state = signposter.beginInterval("QueryToResults")
         let start = ContinuousClock.now
-        interpretationTask?.cancel()
         searchQueue.async { [weak self, searchEngine, calculatorEngine] in
             guard !cancellationToken.isCancelled else {
                 Task { @MainActor [weak self] in
@@ -658,30 +751,135 @@ final class LauncherCoordinator {
             } else {
                 []
             }
-            let results = LauncherMainSearchResultComposer.compose(
-                catalogResults: catalogResults,
-                calculatorEvaluation: calculatorEvaluation,
-                hasVisibleQuery: hasVisibleQuery,
-                noMatch: noMatch,
-                limit: resultLimit
-            )
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.signposter.endInterval("QueryToResults", state)
                 guard !cancellationToken.isCancelled,
                       generation == self.queryGeneration else { return }
-                let resolved = ActionRegistry.resolvingSystemAppearance(in: results, isDarkMode: self.systemIsDarkMode)
-                self.displayedResults = resolved
-                self.rememberCalculatorAnswer(in: resolved)
-                self.clearAccentForArrivingResults(resolved)
-                self.presentMainResults(query: query, preservingSelection: true)
+                let catalog = ActionRegistry.resolvingSystemAppearance(
+                    in: catalogResults, isDarkMode: self.systemIsDarkMode
+                )
+                if hasVisibleQuery, calculatorEvaluation == .notExpression {
+                    self.startMainSearchMatches(catalog: catalog, noMatch: noMatch, query: query,
+                                                generation: generation, startedAt: start)
+                } else {
+                    let results = LauncherMainSearchResultComposer.compose(
+                        catalogResults: catalog, calculatorEvaluation: calculatorEvaluation,
+                        hasVisibleQuery: hasVisibleQuery, noMatch: noMatch, limit: resultLimit
+                    )
+                    self.publishMainResults(results, query: query)
+                    self.recordDuration(from: start, metric: .queryToResults)
+                }
                 self.scheduleInterpretation(query: query, generation: generation, evaluation: calculatorEvaluation)
-                self.recordDuration(from: start, metric: .queryToResults)
             }
         }
     }
 
+    private func startMainSearchMatches(
+        catalog: [RankedResult],
+        noMatch: LauncherNoMatchPresentation,
+        query: String,
+        generation: Int,
+        startedAt: ContinuousClock.Instant
+    ) {
+        let filePreferences = preferences.fileSearch
+        let searchesFiles = preferences.appearance.includesFilesInMainSearch && filePreferences.enabled
+        let matches = LauncherMainSearchMatches(
+            catalog: catalog, noMatch: noMatch, awaitingFiles: searchesFiles, clipboard: mainClipboardResults(query)
+        )
+        mainSearchMatches = matches
+        if searchesFiles, categoryFilter.active == nil, panel.mainResultsWouldShrink(matches.results) {
+            deferredSearchStartedAt = startedAt
+            mainSearchShrinkTask = Task { [weak self] in
+                do {
+                    try await Task.sleep(
+                        until: startedAt.advanced(by: LauncherMotionMetrics.mainSearchShrinkWait),
+                        clock: .continuous
+                    )
+                } catch {
+                    return
+                }
+                guard let self, generation == self.queryGeneration else { return }
+                self.flushDeferredMainSearch()
+            }
+        } else {
+            publishMainResults(matches.results, query: query, resizePolicy: .ordinarySearch)
+            recordDuration(from: startedAt, metric: .queryToResults)
+        }
+        guard searchesFiles else { return }
+
+        mainSearchFallbackTask = Task { [weak self] in
+            do {
+                try await Task.sleep(
+                    until: startedAt.advanced(by: .seconds(LauncherMotionMetrics.mainSearchFileWait)),
+                    clock: .continuous
+                )
+            } catch {
+                return
+            }
+            guard let self, generation == self.queryGeneration, var matches = self.mainSearchMatches else { return }
+            guard !matches.awaitingFiles else { return }
+            matches.allowsFallback = true
+            self.updateMainSearchMatches(matches, query: query)
+        }
+        fileSearchService.configure(filePreferences)
+        fileSearchService.searchUpdates(query: query, generation: generation,
+                                        limit: LauncherMainSearchMatches.fileLimit,
+                                        kind: .ordinary) { [weak self] generation, outcome, finished in
+            guard let self, generation == self.queryGeneration,
+                  self.preferences.appearance.includesFilesInMainSearch,
+                  self.preferences.fileSearch == filePreferences,
+                  var matches = self.mainSearchMatches, matches.awaitingFiles else { return }
+            self.mainSearchFallbackTask?.cancel()
+            matches.finishFiles(outcome, finished: finished)
+            self.updateMainSearchMatches(matches, query: query)
+        }
+    }
+
+    private func updateMainSearchMatches(_ matches: LauncherMainSearchMatches, query: String) {
+        mainSearchMatches = matches
+        if let startedAt = deferredSearchStartedAt {
+            guard !matches.awaitingFiles || !matches.files.isEmpty else { return }
+            clearDeferredMainSearch()
+            publishMainResults(matches.results, query: query, resizePolicy: .ordinarySearch)
+            recordDuration(from: startedAt, metric: .queryToResults)
+            return
+        }
+        let results = matches.results
+        if results != displayedResults {
+            publishMainResults(results, query: query, resizePolicy: .ordinarySearch)
+        }
+    }
+
+    private func clearDeferredMainSearch() {
+        mainSearchShrinkTask?.cancel()
+        mainSearchShrinkTask = nil
+        deferredSearchStartedAt = nil
+    }
+
+    private func flushDeferredMainSearch() {
+        guard let startedAt = deferredSearchStartedAt, let matches = mainSearchMatches else { return }
+        clearDeferredMainSearch()
+        // Publish local results after the short resize wait, but keep the metadata
+        // query alive so indexed matches can join the same query when ready.
+        mainSearchMatches = matches
+        publishMainResults(matches.results, query: panel.query, resizePolicy: .ordinarySearch)
+        recordDuration(from: startedAt, metric: .queryToResults)
+    }
+
+    private func publishMainResults(
+        _ results: [RankedResult], query: String, resizePolicy: LauncherResultResizePolicy = .standard
+    ) {
+        displayedResults = results
+        rememberCalculatorAnswer(in: results)
+        clearAccentForArrivingResults(results)
+        presentMainResults(query: query, preservingSelection: true, resizePolicy: resizePolicy)
+    }
+
     private func execute(_ result: RankedResult) {
+        // Rows from the preceding query can remain visible during the Mail lookup.
+        guard !mailResultsPending else { return }
+        if recoverAppSearch(result) { return }
         if recoverFileSearchAccess(result) { return }
         let dispatchState = signposter.beginInterval("ReturnToDispatch")
         let dispatchStart = ContinuousClock.now
@@ -735,14 +933,36 @@ final class LauncherCoordinator {
                 onOpenPreferences?(.clipboard)
                 break
             }
+            cancelSearchWork()
             modeController.enterClipboard()
             categoryFilter.reset()
             panel.setMode(modeController.mode)
             clearUserDirectedSelection()
             searchClipboard("")
         case .clipboardItem(let id):
+            guard modeController.mode != .main || preferences.appearance.includesClipboardInMainSearch else { break }
             clipboardMonitor?.restore(id: id) { [weak self] succeeded in
                 if succeeded { self?.panel.dismiss() }
+            }
+        case .appContent(let providerID, let itemID):
+            guard case .appSearch(let scope, _) = modeController.mode,
+                  scope.providerID == providerID, let provider = appSearchProvider else { break }
+            appSearchTask?.cancel()
+            let generation = queryGeneration
+            appSearchTask = Task { [weak self] in
+                do {
+                    try await provider.open(itemID)
+                    guard let self, !Task.isCancelled, generation == self.queryGeneration else { return }
+                    self.dismissForExternalDispatch()
+                    self.finishExternalDispatchAfterActivation()
+                } catch {
+                    guard let self, !Task.isCancelled, generation == self.queryGeneration else { return }
+                    if error as? AppSearchError == .permissionDenied {
+                        self.showAppSearchStatus("Allow access in System Settings…", action: "permissions")
+                    } else {
+                        self.showAppSearchStatus("Could not open this item", detail: "The item may have moved. Search again to refresh the results.")
+                    }
+                }
             }
         case .none:
             break
@@ -1037,6 +1257,14 @@ final class LauncherCoordinator {
         switch modeController.mode {
         case .main:
             panel.dismiss()
+        case .appSearch:
+            cancelSearchWork()
+            releaseAppSearchProvider()
+            appSearchProvider = nil
+            _ = modeController.exitSubmode()
+            panel.setMode(.main, initialQuery: appSearchParentQuery)
+            restoredAppSelection = appSearchParentSelection
+            search(appSearchParentQuery)
         case .fileSearch, .clipboard:
             fileSearchService.cancel()
             _ = modeController.exitSubmode()
@@ -1056,12 +1284,14 @@ final class LauncherCoordinator {
     }
 
     private func toggleCategory(_ category: LauncherResultCategory) {
+        flushDeferredMainSearch()
         guard modeController.mode == .main, categoryFilter.toggle(category) else { return }
         clearUserDirectedSelection()
         presentMainResults(query: panel.query, preservingSelection: false)
     }
 
     private func cycleCategory(forward: Bool) {
+        flushDeferredMainSearch()
         guard modeController.mode == .main, categoryFilter.cycle(forward: forward) else { return }
         clearUserDirectedSelection()
         presentMainResults(query: panel.query, preservingSelection: false)
@@ -1088,16 +1318,25 @@ final class LauncherCoordinator {
     /// query shows the five fixed chips, and a chip with no rows keeps the filter over an
     /// empty list. Clearing the query, or leaving the main search, drops the filter. It is
     /// never persisted. A changed filter starts the selection on the first visible row.
-    private func presentMainResults(query: String, preservingSelection: Bool) {
+    private func presentMainResults(
+        query: String, preservingSelection: Bool, resizePolicy: LauncherResultResizePolicy = .standard
+    ) {
         let narrows = panel.showsCategoryChips
             && modeController.mode == .main
             && LauncherSearchFieldAccessoryPolicy.hasVisibleQuery(query)
-        categoryFilter.update(availableIn: narrows ? displayedResults : [])
+        if query != appSearchParentQuery || userDirectedSelection { restoredAppSelection = nil }
+        categoryFilter.update(availableIn: narrows ? displayedResults : [],
+                              awaitingResults: narrows && mainSearchMatches?.awaitingFiles == true)
         panel.apply(
             categoryFilter.filtered(displayedResults),
             preservingSelection: preservingSelection,
-            categoryChips: categoryFilter.chips
+            categoryChips: categoryFilter.chips,
+            preservedSelectionID: restoredAppSelection,
+            resizePolicy: categoryFilter.active == nil ? resizePolicy : .standard
         )
+        if let restoredAppSelection, displayedResults.contains(where: { $0.entry.id == restoredAppSelection }) {
+            self.restoredAppSelection = nil
+        }
     }
 
     private func reveal(_ result: RankedResult) {
@@ -1109,11 +1348,239 @@ final class LauncherCoordinator {
         }
     }
 
+    private func mailProvider(for scope: AppSearchScope) -> ScriptAppSearchProvider {
+        if let retained = retainedMailProvider, retained.scope == scope { return retained.provider }
+        if let old = retainedMailProvider { Task { await old.provider.invalidate() } }
+        let provider = ScriptAppSearchProvider(scope: scope)
+        if !preferences.disabledAppSearchProviders.contains("mail") { retainedMailProvider = (scope, provider) }
+        return provider
+    }
+
+    private func releaseAppSearchProvider() {
+        guard let provider = appSearchProvider else { return }
+        if let mail = provider as? ScriptAppSearchProvider, let retained = retainedMailProvider,
+           mail === retained.provider { return }
+        Task { await provider.invalidate() }
+    }
+
+    private func enterAppSearch(_ scope: AppSearchScope) {
+        guard modeController.mode == .main else { return }
+        appSearchParentQuery = panel.query
+        appSearchParentSelection = panel.selectedResultID
+        cancelSearchWork()
+        categoryFilter.reset()
+        modeController.enterApp(scope)
+        switch scope.providerID {
+        case "mail": appSearchProvider = mailProvider(for: scope)
+        case "notes": appSearchProvider = ScriptAppSearchProvider(scope: scope)
+        case "contacts", "calendar", "reminders":
+            appSearchProvider = NativeAppSearchProvider(scope: scope, calendarYears: preferences.calendarSearchYears)
+        default: appSearchProvider = nil
+        }
+        panel.setMode(modeController.mode)
+        search("")
+    }
+
+    private func showAppSearchStatus(_ title: String, detail: String = "", action: String? = nil) {
+        panel.apply([RankedResult(entry: SearchEntry(
+            id: "app-search-status", kind: action == nil ? .status : .action, title: title, subtitle: detail,
+            target: action.map { .action(id: "app-search:" + $0) } ?? .none
+        ), score: 0)])
+    }
+
+    nonisolated static func shouldPresentMailBatch(_ batch: AppSearchBatch, after presentedItems: [AppSearchItem]?) -> Bool {
+        if batch.items.isEmpty && !batch.isComplete { return false }
+        return presentedItems != batch.items
+    }
+
+    private func searchApp(_ scope: AppSearchScope, query: String, generation: Int) {
+        appSearchDisplayedItems = []
+        guard !preferences.disabledAppSearchProviders.contains(scope.providerID) else {
+            showAppSearchStatus("Search is disabled", action: "enable")
+            return
+        }
+        if scope.providerID == "files" {
+            guard preferences.fileSearch.enabled else {
+                showAppSearchStatus("File Search is off", action: "files-settings")
+                return
+            }
+            fileSearchService.configure(preferences.fileSearch)
+            fileSearchService.search(query: query, generation: generation, limit: 50) { [weak self] generation, outcome in
+                guard let self, generation == self.queryGeneration else { return }
+                self.panel.apply(FileSearchPresentation.results(for: outcome, query: query, limit: 50), preservingSelection: true)
+            }
+            if query.isEmpty { panel.apply([]) }
+            return
+        }
+        if scope.providerID == "settings" {
+            guard preferences.settingsEnabled else {
+                showAppSearchStatus("System Settings search is off", action: "search-settings")
+                return
+            }
+            let settings = SearchSnapshot(entries: snapshot.entries.filter { $0.kind == .systemSetting })
+            let results = query.isEmpty ? [] : SearchEngine().search(query: query, snapshot: settings, usage: [:])
+            panel.apply(Array(results.prefix(50)), preservingSelection: true)
+            if !query.isEmpty && results.isEmpty { showAppSearchStatus("No results") }
+            return
+        }
+        guard let provider = appSearchProvider else { showAppSearchStatus("Search is unavailable"); return }
+        let isMail = scope.providerID == "mail"
+        let hasQuery = LauncherSearchFieldAccessoryPolicy.hasVisibleQuery(query)
+        let keepsRowsWhileSearching = isMail && hasQuery
+        mailResultsPending = keepsRowsWhileSearching
+        if !keepsRowsWhileSearching { panel.apply([]) }
+        appSearchTask = Task { [weak self] in
+            let progress: Task<Void, Never>? = keepsRowsWhileSearching ? Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                guard let self, generation == self.queryGeneration, self.mailResultsPending else { return }
+                self.showAppSearchStatus("Searching Mail…")
+            } : nil
+            defer { progress?.cancel() }
+            let state = await provider.availability()
+            guard let self, !Task.isCancelled, generation == self.queryGeneration else { return }
+            if state != .ready { self.mailResultsPending = false }
+            switch state {
+            case .ready: break
+            case .accessRequired: self.showAppSearchStatus("Enable \(scope.title) search…", action: "authorize"); return
+            case .startRequired: self.showAppSearchStatus("Start \(scope.title) to enable search…", action: "start"); return
+            case .denied: self.showAppSearchStatus("Allow access in System Settings…", action: "permissions"); return
+            case .missing: self.showAppSearchStatus("Application is unavailable"); return
+            case .disabled: self.showAppSearchStatus("Search is disabled", action: "enable"); return
+            case .unavailable(let message):
+                self.showAppSearchStatus(message, detail: "Press Return to retry the access check.", action: "retry")
+                return
+            }
+            guard hasQuery else { return }
+            do {
+                if scope.providerID != "mail" { try await Task.sleep(for: .milliseconds(150)) }
+                guard generation == self.queryGeneration else { return }
+                let detail = scope.providerID == "calendar"
+                    ? "Searching \(self.preferences.calendarSearchYears) year(s) before and after today" : ""
+                if !isMail { self.showAppSearchStatus("Searching \(scope.title)…", detail: detail) }
+                self.appSearchTimeoutTask = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                    guard let self, generation == self.queryGeneration else { return }
+                    self.mailResultsPending = false
+                    self.appSearchTask?.cancel()
+                    self.presentAppSearchItems(self.appSearchDisplayedItems, scope: scope,
+                                               status: "Search timed out — results are incomplete")
+                }
+                let stream = await provider.searchUpdates(query, limit: 50)
+                var lastBatch: AppSearchBatch?
+                var presentedMailItems: [AppSearchItem]?
+                for try await batch in stream {
+                    guard !Task.isCancelled, generation == self.queryGeneration else { return }
+                    lastBatch = batch
+                    if isMail {
+                        guard Self.shouldPresentMailBatch(batch, after: presentedMailItems) else { continue }
+                        progress?.cancel()
+                        self.mailResultsPending = false
+                        presentedMailItems = batch.items
+                        self.presentAppSearchItems(batch.items, scope: scope,
+                            status: batch.items.isEmpty ? "No results" : nil)
+                    } else {
+                        self.presentAppSearchItems(batch.items, scope: scope,
+                            status: batch.isComplete ? nil : "Searching…")
+                    }
+                    self.appSearchDisplayedItems = batch.items
+                }
+                guard !Task.isCancelled, generation == self.queryGeneration else { return }
+                self.mailResultsPending = false
+                self.appSearchTimeoutTask?.cancel()
+                if let lastBatch, !lastBatch.isComplete {
+                    self.presentAppSearchItems(lastBatch.items, scope: scope, status: "Results are incomplete — search again to refresh")
+                } else if !isMail, self.appSearchDisplayedItems.isEmpty {
+                    self.showAppSearchStatus(scope.providerID == "calendar" ? "No events in the configured date range" : "No results", detail: detail)
+                }
+
+            } catch {
+                guard !Task.isCancelled, generation == self.queryGeneration else { return }
+                self.mailResultsPending = false
+                self.appSearchTimeoutTask?.cancel()
+                if error as? AppSearchError == .permissionDenied {
+                    self.showAppSearchStatus("Allow access in System Settings…", action: "permissions")
+                } else {
+                    self.presentAppSearchItems(self.appSearchDisplayedItems, scope: scope,
+                                               status: "Search is unavailable — results may be incomplete")
+                }
+            }
+        }
+    }
+
+    nonisolated static func appSearchResults(_ items: [AppSearchItem], scope: AppSearchScope,
+                                             status: String?) -> [RankedResult] {
+        var results = items.enumerated().map { RankedResult(entry: $0.element.entry(in: scope), score: 1_000 - $0.offset) }
+        if let status {
+            results.append(RankedResult(entry: SearchEntry(id: "app-search-progress", kind: .status,
+                title: status, target: .none), score: 0))
+        }
+        return results
+    }
+
+    private func presentAppSearchItems(_ items: [AppSearchItem], scope: AppSearchScope, status: String? = nil) {
+        panel.apply(Self.appSearchResults(items, scope: scope, status: status), preservingSelection: true,
+                    resizePolicy: scope.providerID == "mail" ? .ordinarySearch : .standard)
+    }
+
+    private func recoverAppSearch(_ result: RankedResult) -> Bool {
+        guard case .appSearch(let scope, _) = modeController.mode,
+              case .action(let id) = result.entry.target else { return false }
+        // File recovery uses the existing dedicated Files implementation.
+        if id.hasPrefix("files.") || id == FileSearchPresentation.chooseFoldersAction
+            || id.hasPrefix(FileSearchPresentation.authorizePrefix) {
+            _ = modeController.exitSubmode()
+            _ = modeController.update(query: "f " + panel.query, fileSearchEnabled: true)
+            panel.setMode(modeController.mode, initialQuery: panel.query)
+            return recoverFileSearchAccess(result)
+        }
+        guard id.hasPrefix("app-search:") else { return false }
+        switch String(id.dropFirst("app-search:".count)) {
+        case "retry":
+            search(panel.query)
+        case "enable":
+            preferences.disabledAppSearchProviders.remove(scope.providerID)
+            search(panel.query)
+        case "authorize":
+            guard let provider = appSearchProvider else { return true }
+            appSearchTask?.cancel()
+            let generation = queryGeneration
+            appSearchTask = Task { [weak self] in
+                _ = await provider.authorize()
+                guard let self, !Task.isCancelled, generation == self.queryGeneration else { return }
+                self.search(self.panel.query)
+            }
+        case "start":
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = false
+            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: scope.applicationPath), configuration: configuration) { [weak self] _, _ in
+                Task { @MainActor in
+                    guard let self, case .appSearch(let current, _) = self.modeController.mode, current == scope else { return }
+                    self.search(self.panel.query)
+                }
+            }
+        case "permissions":
+            panel.dismiss(notify: false)
+            onOpenPreferences?(.privacy)
+        case "files-settings":
+            panel.dismiss(notify: false)
+            onOpenPreferences?(.files)
+        case "search-settings":
+            panel.dismiss(notify: false)
+            onOpenPreferences?(.search)
+        default: break
+        }
+        return true
+    }
+
     private func searchFiles(
         _ query: String,
         generation: Int,
         showsLoadingState: Bool
     ) {
+        panel.updateFileTypeOption(
+            isAvailable: preferences.fileSearch.enabled && preferences.fileSearch.typeFilter.isRestricted,
+            usesAllTypes: modeController.usesAllFileTypes
+        )
         fileSearchService.configure(preferences.fileSearch)
         guard preferences.fileSearch.enabled else {
             fileSearchService.cancel()
@@ -1144,7 +1611,8 @@ final class LauncherCoordinator {
         fileSearchService.search(
             query: query,
             generation: generation,
-            limit: LauncherSearchLimits.resultSetCap
+            limit: LauncherSearchLimits.resultSetCap,
+            usesAllTypes: modeController.usesAllFileTypes
         ) { [weak self] returnedGeneration, outcome in
             guard let self, returnedGeneration == self.queryGeneration,
                   case .fileSearch = self.modeController.mode else { return }
@@ -1153,6 +1621,12 @@ final class LauncherCoordinator {
             self.clearAccentForArrivingResults(results)
             self.panel.apply(results, preservingSelection: true)
         }
+    }
+
+    private func changeFileTypes(_ usesAllTypes: Bool) {
+        guard preferences.fileSearch.typeFilter.isRestricted,
+              modeController.changeFileTypes(usesAllTypes) else { return }
+        search(panel.query)
     }
 
     /// Recovery rows are transient controls. Never record a folder path as learned usage.
@@ -1202,13 +1676,7 @@ final class LauncherCoordinator {
             panel.apply(unavailable)
             return
         }
-        let count = LauncherSearchLimits.resultSetCap
-        let results: [RankedResult] = clipboardMonitor.filteredSummaries(query: query)
-            .prefix(count).enumerated().map {
-            let summary = $0.element
-            let entry = ClipboardArtworkProvider.entry(for: summary)
-            return RankedResult(entry: entry, score: 1_000 - $0.offset)
-        }
+        let results = clipboardResults(clipboardMonitor, query: query, limit: LauncherSearchLimits.resultSetCap)
         if results.isEmpty {
             let entry = SearchEntry(
                 id: "status:clipboard-empty",
@@ -1227,6 +1695,18 @@ final class LauncherCoordinator {
         }
     }
 
+    private func clipboardResults(_ monitor: ClipboardMonitor, query: String, limit: Int) -> [RankedResult] {
+        monitor.filteredSummaries(query: query, limit: limit).enumerated().map {
+            RankedResult(entry: ClipboardArtworkProvider.entry(for: $0.element), score: 1_000 - $0.offset)
+        }
+    }
+
+    private func mainClipboardResults(_ query: String) -> [RankedResult] {
+        guard preferences.appearance.includesClipboardInMainSearch,
+              preferences.clipboard.enabled, let clipboardMonitor else { return [] }
+        return clipboardResults(clipboardMonitor, query: query, limit: LauncherMainSearchMatches.clipboardLimit)
+    }
+
     private func attachClipboardMonitor(_ monitor: ClipboardMonitor?) {
         clipboardArtworkProvider?.update([])
         let artwork = monitor.map { monitor in
@@ -1241,8 +1721,13 @@ final class LauncherCoordinator {
             guard let self else { return }
             self.panel.discardClipboardContent(except: Set(summaries.map(\.id)))
             self.clipboardArtworkProvider?.update(summaries)
-            guard case .clipboard(let query) = self.modeController.mode else { return }
-            self.searchClipboard(query)
+            if case .clipboard(let query) = self.modeController.mode {
+                self.searchClipboard(query)
+            } else if var matches = self.mainSearchMatches {
+                let query = self.panel.query
+                matches.clipboard = self.mainClipboardResults(query)
+                self.updateMainSearchMatches(matches, query: query)
+            }
         }
     }
 
@@ -1323,6 +1808,10 @@ extension LauncherCoordinator {
             guard !Task.isCancelled, let self, generation == self.queryGeneration else { return }
             guard let canonical = await CalculatorIntentInterpreter.interpret(query) else { return }
             guard generation == self.queryGeneration else { return }
+            self.mainSearchMatches = nil
+            self.mainSearchFallbackTask?.cancel()
+            self.clearDeferredMainSearch()
+            self.fileSearchService.cancel()
             guard case .value(let result) = self.calculatorEngine.classify(
                 canonical,
                 context: self.makeCalculatorContext()
@@ -1368,6 +1857,9 @@ private struct SearchConfiguration: Equatable {
     let adaptiveRankingEnabled: Bool
     let calculatorPreferences: CalculatorPreferences
     let fileSearchPreferences: FileSearchPreferences
+    let includesFilesInMainSearch: Bool
+    let includesClipboardInMainSearch: Bool
+    let webSearchEngine: WebSearchEngine
 
     @MainActor
     init(preferences: AppPreferences) {
@@ -1384,6 +1876,9 @@ private struct SearchConfiguration: Equatable {
         adaptiveRankingEnabled = preferences.adaptiveRankingEnabled
         calculatorPreferences = preferences.calculator
         fileSearchPreferences = preferences.fileSearch
+        includesFilesInMainSearch = preferences.appearance.includesFilesInMainSearch
+        includesClipboardInMainSearch = preferences.appearance.includesClipboardInMainSearch
+        webSearchEngine = preferences.webSearchEngine
     }
 }
 

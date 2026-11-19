@@ -85,8 +85,8 @@ struct LauncherCategoryFilter: Equatable, Sendable {
     /// Shows the five chips while `results` is a result list, and keeps an active filter
     /// when its category has no rows. An empty result array is a cleared query or a design
     /// without chips, so both the chips and the filter go away.
-    mutating func update(availableIn results: [RankedResult]) {
-        if results.isEmpty {
+    mutating func update(availableIn results: [RankedResult], awaitingResults: Bool = false) {
+        if results.isEmpty && !awaitingResults {
             reset()
             return
         }

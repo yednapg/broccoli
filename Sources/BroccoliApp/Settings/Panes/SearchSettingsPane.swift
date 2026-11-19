@@ -27,6 +27,7 @@ struct SearchSettingsPane: View {
                         .settingsToggleAccessibility("Include System Actions", isOn: preferences.actionsEnabled)
                 }
             }
+            AppSearchSettingsSection(preferences: preferences)
             NativeSettingsCard("Suggestions") {
                 NativeSettingsRow(title: "Recent Selections", subtitle: "Show recent items when the search field is empty") {
                     Toggle("", isOn: $preferences.recentItemsEnabled)

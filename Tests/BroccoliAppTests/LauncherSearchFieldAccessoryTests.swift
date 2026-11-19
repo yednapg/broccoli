@@ -212,7 +212,7 @@ final class LauncherSearchFieldAccessoryTests: XCTestCase {
         XCTAssertTrue(queries.isEmpty, "Showing a completion never reports a query")
     }
 
-    func testTypingAndBackspaceUpdateTheCompletionWithoutChangingTheQuery() throws {
+    func testBackspaceShowsTheShorterQueryEvenWhenResultsRefresh() throws {
         _ = NSApplication.shared
         let (controller, field) = try presentedLiquidController(mode: .dark, query: "a")
         defer { controller.dismiss(notify: false) }
@@ -234,8 +234,15 @@ final class LauncherSearchFieldAccessoryTests: XCTestCase {
         editor.deleteBackward(nil)
         field.layoutSubtreeIfNeeded()
         XCTAssertEqual(queries.last, "ap", "Backspace deletes a typed character")
-        XCTAssertEqual(field.completionText, "p Store.app — Open")
+        XCTAssertNil(field.completionText, "The suggestion must not visually restore the erased character")
+        controller.apply([application("App Store")], preservingSelection: true)
+        XCTAssertNil(field.completionText, "An arriving result must not restore completion during deletion")
         XCTAssertEqual(field.stringValue, "ap")
+
+        editor.insertText("p", replacementRange: NSRange(location: NSNotFound, length: 0))
+        field.layoutSubtreeIfNeeded()
+        XCTAssertEqual(queries.last, "app")
+        XCTAssertEqual(field.completionText, " Store.app — Open")
     }
 
     func testMarkedTextSelectionsAndAMovedCaretHideTheCompletion() throws {

@@ -30,6 +30,25 @@ enum AutomationPermissionChecker {
         isDirectory: true
     )
 
+    /// Permission preflight requires a running target. An application-URL descriptor
+    /// returns paramErr on macOS; a PID also preserves the selected installed copy.
+    nonisolated static func targetDescriptor(processIdentifier: pid_t) -> NSAppleEventDescriptor? {
+        guard processIdentifier > 0 else { return nil }
+        return NSAppleEventDescriptor(processIdentifier: processIdentifier)
+    }
+
+    static func forRunningApplication(processIdentifier: pid_t, askUser: Bool) async -> AutomationPermissionState {
+        await Task.detached(priority: .utility) {
+            guard let target = targetDescriptor(processIdentifier: processIdentifier),
+                  let descriptor = target.aeDesc else { return .targetUnavailable }
+            return AutomationPermissionState.from(
+                status: AEDeterminePermissionToAutomateTarget(descriptor, typeWildCard, typeWildCard, askUser),
+                // A PID that exited is unavailable; it cannot be launched by this descriptor.
+                targetIsInstalled: false
+            )
+        }.value
+    }
+
     static func current() async -> AutomationPermissionState {
         await Task.detached(priority: .utility) {
             let targetIsInstalled = systemEventsIsInstalled()

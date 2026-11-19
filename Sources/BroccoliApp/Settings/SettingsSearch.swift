@@ -33,6 +33,8 @@ struct SettingsSearchItem: Identifiable {
     }
 
     static let all: [Self] = [
+        .init(id: "app-search", title: "App Search", subtitle: "Search", destination: .section(.search), terms: "mail notes contacts calendar reminders tab applications permissions", anchor: "App Search"),
+        .init(id: "calendar-search-range", title: "Calendar Search Range", subtitle: "Search", destination: .section(.search), terms: "events years dates", anchor: "Calendar Search Range"),
         .init(id: "general-section", title: "General", subtitle: "", destination: .section(.general), terms: "startup launcher hotkey"),
         .init(id: "appearance-section", title: "Appearance", subtitle: "", destination: .section(.appearance), terms: "theme design"),
         .init(id: "search-section", title: "Search", subtitle: "", destination: .section(.search), terms: "ranking results suggestions"),
@@ -56,7 +58,12 @@ struct SettingsSearchItem: Identifiable {
         .init(id: "visible-results", title: "Visible Results", subtitle: "Appearance", destination: .section(.appearance), terms: "rows count scroll list", anchor: "Visible Results"),
         .init(id: "display", title: "Display", subtitle: "Appearance", destination: .section(.appearance), terms: "screen active primary pointer monitor", anchor: "Display"),
         .init(id: "position", title: "Launcher Position", subtitle: "Appearance", destination: .section(.appearance), terms: "display and position move drag location", anchor: "Display"),
-        .init(id: "subtitles", title: "Show Subtitles", subtitle: "Appearance", destination: .section(.appearance), terms: "result details application locations", anchor: "Show Subtitles"),
+        .init(id: "main-search-results", title: "Main Search Results", subtitle: "Appearance", destination: .section(.appearance), terms: "sources categories default launcher", anchor: "Main Search Results"),
+        .init(id: "main-search-apps", title: "Apps", subtitle: "Appearance", destination: .section(.appearance), terms: "applications main search results", anchor: "Apps"),
+        .init(id: "main-search-settings", title: "System Settings", subtitle: "Appearance", destination: .section(.appearance), terms: "main search results panes", anchor: "System Settings"),
+        .init(id: "main-search-files", title: "Files and Folders", subtitle: "Appearance", destination: .section(.appearance), terms: "main search results", anchor: "Files and Folders"),
+        .init(id: "main-search-clipboard", title: "Clipboard Items", subtitle: "Appearance", destination: .section(.appearance), terms: "main search results clipboard history", anchor: "Clipboard Items"),
+        .init(id: "show-subtitles-for", title: "Show Subtitles For", subtitle: "Appearance", destination: .section(.appearance), terms: "result details locations", anchor: "Show Subtitles For"),
         .init(id: "result-shortcuts", title: "Show Keyboard Shortcuts", subtitle: "Appearance", destination: .section(.appearance), terms: "result numbers keys", anchor: "Show Keyboard Shortcuts"),
         .init(id: "sources", title: "Result Sources", subtitle: "Search", destination: .section(.search), terms: "applications system settings actions", anchor: "Applications"),
         .init(id: "application-source", title: "Applications", subtitle: "Search", destination: .section(.search), terms: "apps result source", anchor: "Applications"),
@@ -68,6 +75,8 @@ struct SettingsSearchItem: Identifiable {
         .init(id: "file-search", title: "Enable File Search", subtitle: "Files", destination: .section(.files), terms: "find system search metadata filename folder", anchor: "Enable File Search"),
         .init(id: "file-prefixes", title: "Search Prefixes", subtitle: "Files", destination: .section(.files), terms: "f find space", anchor: "Search Prefixes"),
         .init(id: "file-scope", title: "Search Scope", subtitle: "Files", destination: .section(.files), terms: "search locations home mounted volumes only these folders scope", anchor: "Search Scope"),
+        .init(id: "file-types", title: "File Types", subtitle: "Files", destination: .section(.files), terms: "file extensions filter png jpeg jpg mp4 pdf docx ppt pptx images documents videos", anchor: "File Types"),
+        .init(id: "file-include-folders", title: "Include Folders", subtitle: "Files", destination: .section(.files), terms: "file search directory folder results", anchor: "Include Folders"),
         .init(id: "file-add-folder", title: "Search Folders", subtitle: "Files", destination: .section(.files), terms: "add folder allow access locate remove", anchor: "Search Folders"),
         .init(id: "excluded-locations", title: "Excluded Locations", subtitle: "Files", destination: .excludedLocations, terms: "hidden library system inaccessible application bundles"),
         .init(id: "calculator-enabled", title: "Enable Calculator", subtitle: "Calculator", destination: .section(.calculator), terms: "math expressions automatic detect", anchor: "Enable Calculator"),
@@ -111,7 +120,11 @@ struct SettingsSearchItem: Identifiable {
         .init(id: "github", title: "GitHub", subtitle: "About", destination: .section(.about), terms: "downloads release notes support", anchor: "GitHub"),
         .init(id: "diagnostics", title: "Export Diagnostics", subtitle: "Permissions", destination: .section(.privacy), terms: "local json errors performance report", anchor: "Export Diagnostics"),
         .init(id: "version", title: "Version", subtitle: "About", destination: .section(.about), terms: "build number broccoli information", anchor: "Version"),
-    ] + ActionRegistry.definitions.filter { !$0.id.hasPrefix("window.") }.map { definition in
+    ] + LauncherSubtitleKind.allCases.map { kind in
+        .init(id: "subtitles-\(kind.id)", title: kind.title, subtitle: "Appearance",
+              destination: .section(.appearance), terms: "show subtitles result details locations",
+              anchor: "Show Subtitles For")
+    } + ActionRegistry.definitions.filter { !$0.id.hasPrefix("window.") }.map { definition in
         Self(
             id: "action-setting-\(definition.id)",
             title: definition.title,

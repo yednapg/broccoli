@@ -655,6 +655,36 @@ final class LauncherExpansionAnimationTests: XCTestCase {
                        "Narrowing the list must not drop the accent selection")
     }
 
+    func testOrdinarySearchFitsShorterResultsWithoutLeavingEmptyGlass() {
+        _ = NSApplication.shared
+        final class Clock { var now: CFTimeInterval = 100 }
+        let clock = Clock()
+        let controller = LauncherPanelController(
+            expansionAnimationDuration: { 0.08 }, motionTime: { clock.now }
+        )
+        let preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
+        controller.applyAppearance(preferences)
+        controller.showForAutomatedTests()
+        defer { controller.dismiss(notify: false) }
+        let window = controller.visibilityIsolationWindow
+        let theme = LauncherThemeController().descriptor(for: preferences)
+        let full = LauncherPreviewFixture.standard.results
+        controller.setMode(.main, initialQuery: "fixture")
+        controller.apply(full, resizePolicy: .ordinarySearch)
+        controller.flushPendingExpansion()
+        clock.now += 0.6
+        controller.stepMotion(at: clock.now)
+        let top = window.frame.maxY
+
+        XCTAssertFalse(controller.mainResultsWouldShrink(full))
+        XCTAssertTrue(controller.mainResultsWouldShrink(Array(full.prefix(1))))
+        controller.apply(Array(full.prefix(1)), resizePolicy: .ordinarySearch)
+        XCTAssertEqual(controller.mountedResultRowCount, 1)
+        XCTAssertFalse(controller.isExpansionAnimationInFlight)
+        XCTAssertEqual(window.frame.height, theme.panelHeight(resultCount: 1), accuracy: 0.5)
+        XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5)
+    }
+
     func testFullCollapseClipsRowsOnlyAtTheWindowEdgeAndFadesTheDivider() throws {
         _ = NSApplication.shared
         let controller = makeController(duration: liveMotion)

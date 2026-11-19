@@ -73,6 +73,19 @@ final class LauncherModeTests: XCTestCase {
         XCTAssertEqual(LauncherModeController.fileQuery(from: "find invoice"), "invoice")
     }
 
+    func testAllTypesOverrideStaysInTheCurrentFilesSession() {
+        let controller = LauncherModeController()
+        XCTAssertFalse(controller.changeFileTypes(true))
+        _ = controller.update(query: "f notes", fileSearchEnabled: true)
+        XCTAssertTrue(controller.changeFileTypes(true))
+        _ = controller.update(query: "notes.pdf", fileSearchEnabled: true)
+        XCTAssertTrue(controller.usesAllFileTypes)
+        XCTAssertTrue(controller.exitSubmode())
+        XCTAssertFalse(controller.usesAllFileTypes)
+        _ = controller.update(query: "f notes", fileSearchEnabled: true)
+        XCTAssertFalse(controller.usesAllFileTypes)
+    }
+
     func testEscapeLeavesSubmodeBeforeDismissing() {
         let controller = LauncherModeController()
         _ = controller.update(query: "f notes", fileSearchEnabled: true)
@@ -277,12 +290,13 @@ final class LauncherModeTests: XCTestCase {
         ))
     }
 
-    func testScrollStepsOnceAndArrowRepeatIsPaced() {
-        var accumulator = LauncherScrollAccumulator()
-        XCTAssertEqual(
-            accumulator.consume(deltaY: -1_000, precise: true, began: true, ended: false).count,
-            1
-        )
+    func testWheelOffsetSkipsPartialRowsWhenAssigningShortcuts() {
+        XCTAssertEqual(LauncherNumericShortcut.fullyVisibleRows(offset: 0, pitch: 56, count: 3), 0..<3)
+        XCTAssertEqual(LauncherNumericShortcut.fullyVisibleRows(offset: 20, pitch: 56, count: 3), 1..<3)
+        XCTAssertEqual(LauncherNumericShortcut.fullyVisibleRows(offset: 56, pitch: 56, count: 3), 1..<4)
+    }
+
+    func testArrowRepeatIsPaced() {
         var gate = LauncherArrowRepeatGate()
         let start = ContinuousClock.now
         XCTAssertTrue(gate.allow(isRepeat: false, now: start))

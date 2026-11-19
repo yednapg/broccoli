@@ -52,6 +52,7 @@ final class LauncherNoResultsLayoutTests: XCTestCase {
         let panel = LauncherPanelController(expansionAnimationDuration: { 0 })
         var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
         preferences.mode = mode
+        preferences.subtitleKinds.insert(.apps)
         panel.applyAppearance(preferences)
         panel.showForAutomatedTests()
         defer { panel.dismiss(notify: false) }

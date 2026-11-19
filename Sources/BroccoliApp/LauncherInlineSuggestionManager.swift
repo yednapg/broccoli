@@ -33,6 +33,8 @@ enum LauncherInlineSuggestionManager {
                 ),
                 score: 0
             )
+        case .appSearch:
+            return results.first { $0.entry.kind == .status && $0.entry.target == .none }
         case .fileSearch:
             return results.first { $0.entry.id == noFilesEntryID }
         case .clipboard:
@@ -93,7 +95,7 @@ enum LauncherSearchFieldAccessoryPolicy {
     /// The word after the em dash, or `nil` when the result has no clear one.
     static func verb(for kind: SearchKind) -> String? {
         switch kind {
-        case .application, .systemSetting, .file: "Open"
+        case .application, .systemSetting, .file, .appContent: "Open"
         case .action, .clipboard, .calculator, .webSearch, .status: nil
         }
     }
@@ -101,7 +103,7 @@ enum LauncherSearchFieldAccessoryPolicy {
     /// Calculator and web-search titles restate the query, so completing them would echo it.
     static func completesTitle(of kind: SearchKind) -> Bool {
         switch kind {
-        case .application, .systemSetting, .file, .action, .clipboard: true
+        case .application, .systemSetting, .file, .action, .clipboard, .appContent: true
         case .calculator, .webSearch, .status: false
         }
     }

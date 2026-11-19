@@ -6,6 +6,8 @@ import BroccoliCore
 @MainActor
 final class AppPreferences: ObservableObject {
     private enum Key {
+        static let disabledAppSearchProviders = "search.appProviders.disabled.v1"
+        static let calendarSearchYears = "search.calendarYears"
         static let applicationsEnabled = "search.applicationsEnabled"
         static let settingsEnabled = "search.settingsEnabled"
         static let actionsEnabled = "search.actionsEnabled"
@@ -25,6 +27,8 @@ final class AppPreferences: ObservableObject {
 
     private let defaults: UserDefaults
 
+    @Published var disabledAppSearchProviders: Set<String> { didSet { save(disabledAppSearchProviders, Key.disabledAppSearchProviders) } }
+    @Published var calendarSearchYears: Int { didSet { defaults.set(max(1, min(10, calendarSearchYears)), forKey: Key.calendarSearchYears) } }
     @Published var applicationsEnabled: Bool { didSet { save(applicationsEnabled, Key.applicationsEnabled) } }
     @Published var settingsEnabled: Bool { didSet { save(settingsEnabled, Key.settingsEnabled) } }
     @Published var actionsEnabled: Bool { didSet { save(actionsEnabled, Key.actionsEnabled) } }
@@ -49,6 +53,9 @@ final class AppPreferences: ObservableObject {
 
     init(defaults: UserDefaults = .standard, distribution: AppDistribution = AppIdentity.distribution) {
         self.defaults = defaults
+        disabledAppSearchProviders = Self.load(Set<String>.self, key: Key.disabledAppSearchProviders, defaults: defaults) ?? []
+        let years = defaults.integer(forKey: Key.calendarSearchYears)
+        calendarSearchYears = years == 0 ? 1 : max(1, min(10, years))
         defaults.register(defaults: [
             Key.applicationsEnabled: true,
             Key.settingsEnabled: true,

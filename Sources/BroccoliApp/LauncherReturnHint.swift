@@ -5,7 +5,7 @@ enum LauncherReturnHint {
     static func phrase(for target: ExecutableTarget) -> String? {
         switch target {
         case .calculator, .clipboardItem: "Copy"
-        case .clipboardCommand, .file: "Open"
+        case .clipboardCommand, .file, .appContent: "Open"
         default: nil
         }
     }

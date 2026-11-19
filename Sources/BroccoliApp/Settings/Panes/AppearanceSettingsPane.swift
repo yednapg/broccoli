@@ -61,19 +61,23 @@ struct AppearanceSettingsPane: View {
                     .frame(width: 190)
                 }
             }
+            NativeSettingsCard("Main Search Results") {
+                resultToggle("Apps", isOn: $preferences.applicationsEnabled)
+                resultToggle("System Settings", isOn: $preferences.settingsEnabled)
+                resultToggle("Files and Folders", isOn: appearanceBinding(\.includesFilesInMainSearch))
+                resultToggle("Clipboard Items", isOn: appearanceBinding(\.includesClipboardInMainSearch))
+            }
             NativeSettingsCard("Result Details") {
-                NativeSettingsRow(
-                    title: "Show Subtitles",
-                    subtitle: preferences.appearance.design == .liquidGlass
-                        ? "Show application locations. Other results keep a single title."
-                        : "Show the details beneath result titles"
-                ) {
-                    Toggle("", isOn: appearanceBinding(\.showsSubtitles))
-                        .labelsHidden()
-                        .settingsToggleAccessibility(
-                            "Show Result Subtitles",
-                            isOn: preferences.appearance.showsSubtitles
-                        )
+                NativeSettingsRow(title: "Show Subtitles For") {
+                    let summary = LauncherSubtitleKind.selectionSummary(for: preferences.appearance.subtitleKinds)
+                    Menu(summary) {
+                        ForEach(LauncherSubtitleKind.allCases) { kind in
+                            Toggle(kind.menuTitle, isOn: subtitleBinding(kind))
+                        }
+                    }
+                    .menuOrder(.fixed)
+                    .accessibilityLabel("Show Subtitles For")
+                    .accessibilityValue(summary)
                 }
                 NativeSettingsRow(title: "Show Keyboard Shortcuts") {
                     Toggle("", isOn: appearanceBinding(\.showsShortcuts))
@@ -85,6 +89,28 @@ struct AppearanceSettingsPane: View {
                 }
             }
 
+        }
+    }
+
+    private func resultToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        NativeSettingsRow(title: title) {
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .settingsToggleAccessibility(title, isOn: isOn.wrappedValue)
+        }
+    }
+
+    private func subtitleBinding(_ kind: LauncherSubtitleKind) -> Binding<Bool> {
+        Binding {
+            preferences.appearance.subtitleKinds.contains(kind)
+        } set: { showsSubtitle in
+            updateAppearance { appearance in
+                if showsSubtitle {
+                    appearance.subtitleKinds.insert(kind)
+                } else {
+                    appearance.subtitleKinds.remove(kind)
+                }
+            }
         }
     }
 

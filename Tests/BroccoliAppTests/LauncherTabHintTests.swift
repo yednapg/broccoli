@@ -27,10 +27,12 @@ final class LauncherTabHintTests: XCTestCase {
     private func theme(
         _ design: LauncherDesign = .liquidGlass,
         dark: Bool = true,
-        contrast: Bool = false
+        contrast: Bool = false,
+        showsClipboardSubtitle: Bool = false
     ) -> LauncherThemeDescriptor {
         var preferences = LauncherAppearancePreferences.defaults(design: design)
         preferences.mode = dark ? .dark : .light
+        if showsClipboardSubtitle { preferences.subtitleKinds.insert(.clipboard) }
         return LauncherThemeController().descriptor(
             for: preferences, reducedTransparency: false, increasedContrast: contrast)
     }
@@ -128,7 +130,7 @@ final class LauncherTabHintTests: XCTestCase {
             XCTAssertNil(row.tabHintView)
             XCTAssertEqual(try XCTUnwrap(shortcutLabel(in: row)).stringValue, "↩ Open")
             XCTAssertFalse(try XCTUnwrap(shortcutLabel(in: row)).isHidden)
-            XCTAssertEqual(row.accessibilityHelp(), "Browse recent clipboard items. Press Return to open")
+            XCTAssertEqual(row.accessibilityHelp(), "Press Return to open")
         }
     }
 
@@ -262,7 +264,7 @@ final class LauncherTabHintTests: XCTestCase {
     // MARK: Accessibility
 
     func testVoiceOverHearsTheHintInTheRowsHelp() throws {
-        let theme = theme()
+        let theme = theme(showsClipboardSubtitle: true)
         let row = row(clipboard, selected: false, theme: theme)
         XCTAssertEqual(row.accessibilityLabel(), "Clipboard History")
         XCTAssertEqual(row.accessibilityHelp(), "Browse recent clipboard items")
@@ -417,6 +419,8 @@ final class LauncherTabHintTests: XCTestCase {
         XCTAssertEqual(field.completionText, "pp — Open", "Typing the suffix keeps completing it")
         XCTAssertEqual(queries.last, "avec.a", "The typed suffix is an ordinary query")
 
+        // The coordinator publishes results for the new query before Return can execute them.
+        controller.apply([avec])
         XCTAssertTrue(controller.control(NSTextField(), textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
         XCTAssertEqual(executed?.entry, avec.entry, "Execution, usage, and recents see the original entry")
         XCTAssertEqual(executed?.entry.title, "Avec")

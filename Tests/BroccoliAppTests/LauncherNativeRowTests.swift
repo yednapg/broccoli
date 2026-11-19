@@ -222,7 +222,9 @@ final class LauncherNativeRowTests: XCTestCase {
             id: "app:missing", kind: .application, title: "Safari", target: .none
         )))
 
-        let theme = LauncherThemeController().descriptor(for: .defaults(design: .liquidGlass))
+        var preferences = LauncherAppearancePreferences.defaults(design: .liquidGlass)
+        preferences.subtitleKinds.insert(.apps)
+        let theme = LauncherThemeController().descriptor(for: preferences)
         let row = configuredRow(application, theme: theme, width: 620)
         let fields = row.subviews.compactMap { $0 as? NSTextField }
         let subtitle = try XCTUnwrap(fields.first { $0.stringValue == location })
@@ -236,7 +238,7 @@ final class LauncherNativeRowTests: XCTestCase {
         let setting = try XCTUnwrap(LauncherPreviewFixture.standard.results.first { $0.entry.kind == .systemSetting })
         let action = try XCTUnwrap(LauncherPreviewFixture.standard.results.first { $0.entry.kind == .action })
         let file = RankedResult(entry: SearchEntry(
-            id: "file:/tmp/Notes.txt", kind: .file, title: "Notes.txt", subtitle: "/tmp/Notes.txt",
+            id: "file:/tmp/Notes.txt", kind: .file, title: "Notes.txt", subtitle: "/tmp",
             target: .file(path: "/tmp/Notes.txt", isDirectory: false)
         ), score: 0)
         let clip = RankedResult(entry: SearchEntry(
@@ -246,7 +248,8 @@ final class LauncherNativeRowTests: XCTestCase {
         for other in [setting, action, file, clip] {
             let otherRow = configuredRow(other, theme: theme, width: 620)
             let otherFields = otherRow.subviews.compactMap { $0 as? NSTextField }
-            XCTAssertTrue(otherFields.filter { $0.alignment != .right }.dropFirst().allSatisfy(\.isHidden), other.entry.id)
+            let detail = try XCTUnwrap(otherFields.dropFirst().first)
+            XCTAssertEqual(detail.isHidden, other.entry.kind != .file, other.entry.id)
             if case .clipboardItem = other.entry.target {
                 XCTAssertFalse(otherFields.contains { !$0.isHidden && $0.alignment == .right }, "Unselected clipboard items keep their existing shortcut behavior")
             } else {
@@ -254,10 +257,11 @@ final class LauncherNativeRowTests: XCTestCase {
             }
         }
 
-        let minimal = LauncherThemeController().descriptor(for: .defaults(design: .minimal))
+        preferences.design = .minimal
+        let minimal = LauncherThemeController().descriptor(for: preferences)
         let minimalRow = configuredRow(application, theme: minimal, width: 538)
         let minimalSubtitle = try XCTUnwrap(minimalRow.subviews.compactMap { $0 as? NSTextField }.first { $0.font?.pointSize == 12 })
-        XCTAssertEqual(minimalSubtitle.stringValue, path, "Minimal keeps the stored subtitle")
+        XCTAssertEqual(minimalSubtitle.stringValue, location, "Both designs use the same application location")
 
         let preview = LauncherPreviewContentView(
             descriptor: theme, fixture: .standard, iconProvider: LauncherPreviewIconProvider(), interactive: false)
