@@ -315,6 +315,23 @@ report intended files, checks, and a proposed commit subject. Obtain commit and
 push authorization separately; an instruction explicitly requesting both covers
 both operations. Existing authorization in the conversation persists.
 
+### Pull request titles
+
+- Use uppercase categories and a short, plain-language description:
+  `CATEGORY (scope): Description`. Scope is optional except for release promotions.
+- Categories: `RELEASE`, `FIX`, `FEATURE`, `SYNC`, `BUILD`, and `DOCS`.
+  Do not use a `PERFORMANCE` category. Use `FIX` for bug fixes; `BUG` is for issue reports.
+- Keep branch names lowercase (`dev`, `beta`, `main`), descriptions in sentence
+  case, and omit a trailing period. Avoid Conventional Commit prefixes in PR titles.
+- Release promotions name the destination branch and both versioned candidates:
+  `RELEASE (beta): Promote v0.0.102-dev to v0.0.102-beta`.
+  For stable: `RELEASE (main): Promote v0.0.102-beta to v0.0.102`.
+- Keep synchronization titles simple, such as `SYNC: Align beta with main`.
+- Show proposed titles and obtain approval before bulk renaming existing PRs,
+  unless the user has already approved the replacements in the conversation.
+- These are PR metadata conventions only. Preserve the Conventional Commit and
+  recognized channel-merge message rules below; renaming a PR does not rewrite Git history.
+
 ### Commit messages
 
 Every commit uses Conventional Commits, including commits the user asks for in casual words such as "fixed border and animation". Turn the request into this format rather than copying it verbatim.
