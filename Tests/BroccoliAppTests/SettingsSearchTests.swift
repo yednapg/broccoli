@@ -59,7 +59,7 @@ final class SettingsSearchTests: XCTestCase {
             ("concealed content", "concealed-content", "Sensitive Content"),
             ("temporary", "temporary-content", "Temporary Content"),
             ("automatically generated", "generated-content", "Automatically Generated Content"),
-            ("Reset Shortcuts to Defaults", "reset-shortcuts", "Reset Shortcuts to Defaults")
+            ("Reset Shortcuts to Defaults", "reset-shortcuts", "Reset Shortcuts…")
         ] {
             let result = SettingsSearchItem.results(for: query).first { $0.id == id }
             XCTAssertEqual(result?.anchor, anchor, query)

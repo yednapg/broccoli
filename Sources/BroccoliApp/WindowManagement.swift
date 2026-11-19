@@ -42,44 +42,16 @@ enum WindowShortcutReadiness: Equatable, Sendable {
         enabled: Bool,
         accessibilityTrusted: Bool,
         registrationError: String?,
-        pauseReason: String? = nil
+        pauseReason: String? = nil,
+        otherWindowFeaturesEnabled: Bool = false
     ) -> Self {
+        if !accessibilityTrusted && (enabled || otherWindowFeaturesEnabled) { return .permissionRequired }
         if let registrationError, !registrationError.isEmpty {
             return .registrationFailed(registrationError)
         }
         guard enabled else { return .disabled }
-        guard accessibilityTrusted else { return .permissionRequired }
         if let pauseReason { return .paused(pauseReason) }
         return .ready
-    }
-
-    var symbol: String {
-        switch self {
-        case .ready: "checkmark.circle.fill"
-        case .disabled, .paused: "pause.circle.fill"
-        case .permissionRequired, .registrationFailed: "exclamationmark.triangle.fill"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .disabled: "Shortcuts off"
-        case .permissionRequired: "Access not active"
-        case .ready: "Shortcuts ready"
-        case .paused: "Some shortcuts paused"
-        case .registrationFailed: "Shortcut unavailable"
-        }
-    }
-
-    var subtitle: String {
-        switch self {
-        case .disabled: "Enable shortcuts to use them from other applications"
-        case .permissionRequired:
-            "Refresh window-control access before using global shortcuts"
-        case .ready: "Available globally"
-        case .paused(let reason): reason
-        case .registrationFailed(let message): message
-        }
     }
 
 }
@@ -111,48 +83,6 @@ enum WindowManagementError: LocalizedError {
 }
 
 enum WindowScreenGeometry {
-    enum DockPosition: String, Sendable {
-        case bottom
-        case left
-        case right
-    }
-
-    static func usableAppKitFrame(
-        screenFrame: CGRect,
-        visibleFrame: CGRect,
-        dockAutoHides: Bool,
-        dockPosition: DockPosition = .bottom
-    ) -> CGRect {
-        guard dockAutoHides else { return visibleFrame }
-
-        // visibleFrame can temporarily retain the auto-hidden Dock's last onscreen inset.
-        // Reclaim only the configured Dock edge; preserving every other inset avoids covering
-        // the menu bar, Stage Manager strip, or other system-reserved screen space.
-        switch dockPosition {
-        case .bottom:
-            return CGRect(
-                x: visibleFrame.minX,
-                y: screenFrame.minY,
-                width: visibleFrame.width,
-                height: max(0, visibleFrame.maxY - screenFrame.minY)
-            )
-        case .left:
-            return CGRect(
-                x: screenFrame.minX,
-                y: visibleFrame.minY,
-                width: max(0, visibleFrame.maxX - screenFrame.minX),
-                height: visibleFrame.height
-            )
-        case .right:
-            return CGRect(
-                x: visibleFrame.minX,
-                y: visibleFrame.minY,
-                width: max(0, screenFrame.maxX - visibleFrame.minX),
-                height: visibleFrame.height
-            )
-        }
-    }
-
     static func accessibilityFrame(
         for appKitFrame: CGRect,
         primaryScreenFrame: CGRect
@@ -242,27 +172,6 @@ enum WindowScreenGeometry {
     }
 }
 
-struct DockPreferenceSnapshot: Sendable {
-    let autoHides: Bool
-    let position: WindowScreenGeometry.DockPosition
-
-    static var current: Self {
-        // Read both values for every action so Dock changes take effect without restarting this
-        // always-running accessory application.
-        let applicationID = "com.apple.dock" as CFString
-        let autoHides = (
-            CFPreferencesCopyAppValue("autohide" as CFString, applicationID) as? NSNumber
-        )?.boolValue ?? false
-        let rawPosition = (
-            CFPreferencesCopyAppValue("orientation" as CFString, applicationID) as? String
-        ) ?? WindowScreenGeometry.DockPosition.bottom.rawValue
-        return Self(
-            autoHides: autoHides,
-            position: WindowScreenGeometry.DockPosition(rawValue: rawPosition) ?? .bottom
-        )
-    }
-}
-
 struct WindowActionTargetCandidate: Equatable, Sendable {
     let processIdentifier: pid_t?
     let bundleIdentifier: String?
@@ -347,6 +256,7 @@ struct WindowActionOutcome: Sendable {
 
 final class WindowAccessibilityOperation: @unchecked Sendable {
     typealias AttributeReader = (AXUIElement, CFString) -> AccessibilityAttributeRead
+    typealias FrameReader = (AXUIElement) -> (AXError, [CFTypeRef])
     typealias AttributeWriter = (AXUIElement, CFString, CFTypeRef) -> AXError
     typealias MessagingTimeoutSetter = (AXUIElement, Float) -> AXError
     typealias RetryWaiter = (Int) -> Void
@@ -364,6 +274,9 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
     // layout's width is not mistaken for a fixed one.
     private static let fixedWidthTolerance: CGFloat = 12
     private static let frameTolerance: CGFloat = 1
+    private static let transitionDuration: TimeInterval = 0.15
+    private static let transitionFrameInterval: TimeInterval = 1.0 / 60
+    private static let transitionMessagingTimeout: Float = 0.035
     static let enhancedUserInterfaceAttribute = "AXEnhancedUserInterface" as CFString
 
     enum WindowCandidateResolution {
@@ -373,31 +286,28 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
     }
 
     typealias OnScreenWindowProvider = () -> [OnScreenWindow]
-    typealias ActionPerformer = (AXUIElement, CFString) -> AXError
     typealias SettableChecker = (AXUIElement, CFString) -> Bool
 
     let attributeReader: AttributeReader
+    private let frameReader: FrameReader?
     let attributeWriter: AttributeWriter
     let messagingTimeoutSetter: MessagingTimeoutSetter
     private let retryWaiter: RetryWaiter
-    /// Waits between polls while a workspace's applications open their windows.
+    private let animationWaiter: (TimeInterval) -> Void
+    /// Waits between polls for newly opened windows.
     let frameSettlementWaiter: FrameSettlementWaiter
     let uptimeProvider: UptimeProvider
     let messagingTimeout: Float
     let actionTimeout: TimeInterval
     let onScreenWindows: OnScreenWindowProvider
-    let actionPerformer: ActionPerformer
     let settableChecker: SettableChecker
     /// Only touched on the worker's serial queue.
     let history = WindowHistory()
     let tiling = TilingState()
 
     init(
-        attributeReader: @escaping AttributeReader = { element, attribute in
-            var value: CFTypeRef?
-            let error = AXUIElementCopyAttributeValue(element, attribute, &value)
-            return AccessibilityAttributeRead(error: error, value: value)
-        },
+        attributeReader: AttributeReader? = nil,
+        frameReader: FrameReader? = nil,
         attributeWriter: @escaping AttributeWriter = { element, attribute, value in
             AXUIElementSetAttributeValue(element, attribute, value)
         },
@@ -407,6 +317,7 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
         retryWaiter: @escaping RetryWaiter = { attempt in
             Thread.sleep(forTimeInterval: 0.04 * Double(attempt))
         },
+        animationWaiter: @escaping (TimeInterval) -> Void = Thread.sleep(forTimeInterval:),
         frameSettlementWaiter: @escaping FrameSettlementWaiter = { _ in
             Thread.sleep(forTimeInterval: 0.08)
         },
@@ -414,25 +325,41 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
         messagingTimeout: Float = 0.75,
         actionTimeout: TimeInterval = 4,
         onScreenWindows: @escaping OnScreenWindowProvider = OnScreenWindow.current,
-        actionPerformer: @escaping ActionPerformer = { element, action in
-            AXUIElementPerformAction(element, action)
-        },
         settableChecker: @escaping SettableChecker = { element, attribute in
             var settable = DarwinBoolean(false)
             return AXUIElementIsAttributeSettable(element, attribute, &settable) == .success && settable.boolValue
         }
     ) {
-        self.attributeReader = attributeReader
+        self.attributeReader = attributeReader ?? { element, attribute in
+            var value: CFTypeRef?
+            let error = AXUIElementCopyAttributeValue(element, attribute, &value)
+            return AccessibilityAttributeRead(error: error, value: value)
+        }
+        if let frameReader {
+            self.frameReader = frameReader
+        } else if attributeReader == nil {
+            self.frameReader = Self.readFrameAttributes
+        } else {
+            self.frameReader = nil
+        }
         self.attributeWriter = attributeWriter
         self.messagingTimeoutSetter = messagingTimeoutSetter
         self.retryWaiter = retryWaiter
+        self.animationWaiter = animationWaiter
         self.frameSettlementWaiter = frameSettlementWaiter
         self.uptimeProvider = uptimeProvider
         self.messagingTimeout = messagingTimeout
         self.actionTimeout = actionTimeout
         self.onScreenWindows = onScreenWindows
-        self.actionPerformer = actionPerformer
         self.settableChecker = settableChecker
+    }
+
+    private static func readFrameAttributes(_ window: AXUIElement) -> (AXError, [CFTypeRef]) {
+        var values: CFArray?
+        let error = AXUIElementCopyMultipleAttributeValues(
+            window, [kAXPositionAttribute, kAXSizeAttribute] as CFArray, [], &values
+        )
+        return (error, values as? [CFTypeRef] ?? [])
     }
 
     @discardableResult
@@ -463,6 +390,7 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
         screens: [CGRect],
         options: WindowLayoutOptions,
         pointerScreenIndex: Int?,
+        animateMaximizeTransitions: Bool = false,
         checkCancellation: () throws -> Void
     ) throws -> WindowActionOutcome? {
         guard !screens.isEmpty else { throw WindowManagementError.unsupported }
@@ -563,7 +491,22 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
             }
         }
 
-        // A step action at its limit, or a layout the window already has, needs no write.
+        // Keep placement on the AX frame path. A native Fill can still control the window
+        // after AX reports its target frame and undo the next shortcut's resize.
+        let animateTransition: Bool
+        if animateMaximizeTransitions, appliedAction == .maximize {
+            let almostMaximized = WindowGeometry.frame(
+                for: .minimized, window: currentFrame, screen: layoutScreen, options: options
+            )
+            // Also allow growth from a centered frame left by an interrupted shrink.
+            animateTransition = currentFrame.insetBy(dx: -2, dy: -2).contains(almostMaximized)
+                && targetFrame.contains(currentFrame)
+                && abs(currentFrame.midX - targetFrame.midX) <= 2
+                && abs(currentFrame.midY - targetFrame.midY) <= 2
+        } else {
+            animateTransition = animateMaximizeTransitions && appliedAction == .minimized
+                && currentFrame.contains(targetFrame)
+        }
         let result = Self.framesMatch(targetFrame, currentFrame, originTolerance: 0.5, sizeTolerance: 0.5)
             ? currentFrame
             : try setFrame(
@@ -572,6 +515,7 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
                 from: currentFrame,
                 screen: layoutScreen,
                 incremental: request.isIncremental,
+                animateTransition: animateTransition,
                 deadline: deadline,
                 checkCancellation: checkCancellation
             )
@@ -591,6 +535,9 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
                 for: key
             )
         }
+        // Remember the last visible frame of an interrupted transition before the next
+        // request runs, so Restore still knows where the original window started.
+        if animateTransition { try checkCancellation() }
         return WindowActionOutcome(
             processIdentifier: key.processIdentifier,
             requested: targetFrame,
@@ -834,27 +781,48 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
     func frame(
         of window: AXUIElement,
         deadline: TimeInterval,
+        retry: Bool = true,
         checkCancellation: () throws -> Void
     ) throws -> CGRect {
+        if let frameReader {
+            try checkReady(deadline: deadline, checkCancellation: checkCancellation)
+            let (error, values) = frameReader(window)
+            try checkReady(deadline: deadline, checkCancellation: checkCancellation)
+            if error == .success, values.count == 2,
+               let frame = Self.decodeFrame(position: values[0], size: values[1]) {
+                return frame
+            }
+            // A late animation sample should not spend another round trip on the same frame.
+            if error == .cannotComplete, !retry { throw WindowManagementError.operationFailed(error) }
+        }
         let positionValue = try readRequiredAttribute(
             kAXPositionAttribute as CFString,
             from: window,
             deadline: deadline,
+            retry: retry,
             checkCancellation: checkCancellation
         )
         let sizeValue = try readRequiredAttribute(
             kAXSizeAttribute as CFString,
             from: window,
             deadline: deadline,
+            retry: retry,
             checkCancellation: checkCancellation
         )
+        guard let frame = Self.decodeFrame(position: positionValue, size: sizeValue) else {
+            throw WindowManagementError.unsupported
+        }
+        return frame
+    }
+
+    private static func decodeFrame(position positionValue: CFTypeRef, size sizeValue: CFTypeRef) -> CGRect? {
         var position = CGPoint.zero
         var size = CGSize.zero
         guard CFGetTypeID(positionValue) == AXValueGetTypeID(),
               CFGetTypeID(sizeValue) == AXValueGetTypeID(),
               AXValueGetValue(unsafeDowncast(positionValue, to: AXValue.self), .cgPoint, &position),
               AXValueGetValue(unsafeDowncast(sizeValue, to: AXValue.self), .cgSize, &size) else {
-            throw WindowManagementError.unsupported
+            return nil
         }
         return CGRect(origin: position, size: size)
     }
@@ -879,11 +847,8 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
         )
     }
 
-    /// Writes the size, the position, and the size again, then keeps what the application
-    /// accepted and returns where the window ended up. A window that will not take a layout's
-    /// size keeps its own size, centered in the requested area, rather than being stretched on
-    /// the axis it did accept. `incremental` instead keeps whatever a step resize achieved, so
-    /// a window at its minimum width still changes height.
+    /// Keeps the size the application accepted and adjusts its position to fit the layout.
+    /// A window that cannot resize is centered. Step resizes keep the origin of unchanged axes.
     @discardableResult
     func setFrame(
         _ frame: CGRect,
@@ -891,29 +856,78 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
         from current: CGRect,
         screen: CGRect,
         incremental: Bool,
+        animateTransition: Bool = false,
         deadline: TimeInterval,
         checkCancellation: () throws -> Void
     ) throws -> CGRect {
-        // A newer request can replace this one only before the first write. The writes take a
-        // few milliseconds, and stopping between them would leave the window half-placed.
+        // Finish each size/position pair so a newer request sees a complete frame.
         try checkReady(deadline: deadline, checkCancellation: checkCancellation)
+        let placementStartedAt = uptimeProvider()
         let restoreEnhancedUserInterface = suspendEnhancedUserInterface(of: window)
-        defer { restoreEnhancedUserInterface() }
+        let animationStartedAt = uptimeProvider()
+        var finalPlacementStartedAt = animationStartedAt
+        defer {
+            let restoredAt = uptimeProvider()
+            restoreEnhancedUserInterface()
+            if animateTransition {
+                let setupMs = (animationStartedAt - placementStartedAt) * 1_000
+                let animationMs = (finalPlacementStartedAt - animationStartedAt) * 1_000
+                let placementMs = (restoredAt - finalPlacementStartedAt) * 1_000
+                let restoreMs = (uptimeProvider() - restoredAt) * 1_000
+                Self.logger.info("Window transition placement: Accessibility setup \(setupMs, format: .fixed(precision: 1), privacy: .public) ms, animation \(animationMs, format: .fixed(precision: 1), privacy: .public) ms, final frame \(placementMs, format: .fixed(precision: 1), privacy: .public) ms, Accessibility restore \(restoreMs, format: .fixed(precision: 1), privacy: .public) ms")
+            }
+        }
 
-        let writeError = write(frame, to: window, resizing: !Self.sizesMatch(frame.size, current.size, tolerance: 0.5))
-        if let writeError { throw WindowManagementError.operationFailed(writeError) }
+        let beforeFinal = animateTransition ? animateFrameTransition(
+            from: current, to: frame, on: screen, window: window,
+            deadline: deadline, checkCancellation: checkCancellation
+        ) : current
+        finalPlacementStartedAt = uptimeProvider()
+        if animateTransition, (try? checkCancellation()) == nil {
+            return beforeFinal
+        }
+        let writeResult = write(
+            frame, from: beforeFinal, on: screen, to: window,
+            tolerance: beforeFinal == current ? Self.frameTolerance : 0
+        )
+        if let error = writeResult.error { throw WindowManagementError.operationFailed(error) }
         var result = try self.frame(of: window, deadline: .infinity, checkCancellation: {})
 
-        // The window refused the layout when it took the size on one axis but not the other,
-        // like System Settings with its fixed width, or did not change size at all. A window
-        // that changed on both axes but stopped short, such as one at its maximum size, keeps
-        // what it reached.
-        let keptFixedWidth = abs(result.width - current.width) <= Self.frameTolerance
-            && abs(frame.width - current.width) > Self.fixedWidthTolerance
-        let tookWidth = abs(result.width - frame.width) <= Self.frameSizeTolerance && !keptFixedWidth
-        let tookHeight = abs(result.height - frame.height) <= Self.frameSizeTolerance
-        let refused = tookWidth != tookHeight
-            || (!tookWidth && Self.sizesMatch(result.size, current.size, tolerance: Self.frameTolerance))
+        func keptFixedWidth(_ result: CGRect) -> Bool {
+            abs(result.width - current.width) <= Self.frameTolerance
+                && abs(frame.width - current.width) > Self.fixedWidthTolerance
+        }
+        func needsSizeRetry(_ result: CGRect) -> Bool {
+            let keptHeight = abs(result.height - current.height) <= Self.frameTolerance
+                && abs(frame.height - current.height) > Self.frameSizeTolerance
+            let lastResizePending = beforeFinal != current
+                && result.size == beforeFinal.size && beforeFinal.size != frame.size
+            if keptFixedWidth(result) || keptHeight || lastResizePending { return true }
+            guard writeResult.resizedBeforeMoving else { return false }
+            // A mixed shrink/grow sometimes cannot fit in either intermediate position.
+            // Retry a dimension cut short by the old screen edge once the move has landed.
+            let clippedWidth = result.width < frame.width - Self.frameTolerance
+                && abs(result.width - (screen.maxX - beforeFinal.minX)) <= Self.frameTolerance
+            let clippedHeight = result.height < frame.height - Self.frameTolerance
+                && abs(result.height - (screen.maxY - beforeFinal.minY)) <= Self.frameTolerance
+            return clippedWidth || clippedHeight
+        }
+        if writeResult.didWriteSize, needsSizeRetry(result) {
+            // An app can acknowledge a resize before exposing its new frame. Give that
+            // write one chance to settle before retrying or treating the size as refused.
+            if Self.sizesMatch(result.size, beforeFinal.size, tolerance: Self.frameTolerance) {
+                retryWaiter(1)
+                result = try self.frame(of: window, deadline: .infinity, checkCancellation: {})
+            }
+            if needsSizeRetry(result) {
+                _ = write(frame.size, to: window)
+                result = try self.frame(of: window, deadline: .infinity, checkCancellation: {})
+            }
+        }
+
+        // A grid-snapping window may already be at the nearest size for this layout.
+        let roundedToLayout = Self.sizesMatch(result.size, frame.size, tolerance: Self.frameSizeTolerance)
+            && !keptFixedWidth(result)
         let placed: CGRect
         if Self.sizesMatch(result.size, frame.size, tolerance: 0.5) {
             placed = CGRect(origin: frame.origin, size: result.size)
@@ -924,13 +938,13 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
                 keepingUnchangedAxesOf: current,
                 screen: screen
             )
-        } else if refused {
-            placed = WindowScreenGeometry.frame(centering: current.size, in: frame, screen: screen)
+        } else if !roundedToLayout, Self.sizesMatch(result.size, current.size, tolerance: Self.frameTolerance) {
+            placed = WindowScreenGeometry.frame(centering: result.size, in: frame, screen: screen)
         } else {
             placed = WindowScreenGeometry.frame(aligning: result.size, to: frame, screen: screen)
         }
         if !Self.framesMatch(result, placed, originTolerance: Self.frameTolerance, sizeTolerance: Self.frameTolerance) {
-            _ = write(placed, to: window, resizing: !Self.sizesMatch(result.size, placed.size, tolerance: Self.frameTolerance))
+            _ = write(placed.origin, to: window, retry: true)
             result = try self.frame(of: window, deadline: .infinity, checkCancellation: {})
         }
         // Nothing changed and the window is not where this layout puts it: the application
@@ -942,32 +956,103 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
         return result
     }
 
-    /// Writes the size, the position, and the size again, and returns an error only when
-    /// neither the size nor the position could be written. An application keeps a window on
-    /// screen from where it is, so a size written before the move can be cut short near an
-    /// edge; writing it again after the move applies it in full, and writing it first keeps a
-    /// shrinking window from being pushed off screen.
-    private func write(_ frame: CGRect, to window: AXUIElement, resizing: Bool) -> AXError? {
-        let sizeError = resizing ? write(frame.size, to: window) : .success
-        let positionError = write(frame.origin, to: window)
-        guard sizeError == .success || positionError == .success else { return positionError }
-        if resizing, sizeError == .success { _ = write(frame.size, to: window) }
-        return nil
+    private func animateFrameTransition(
+        from start: CGRect, to target: CGRect, on screen: CGRect, window: AXUIElement,
+        deadline: TimeInterval, checkCancellation: () throws -> Void
+    ) -> CGRect {
+        guard screen.contains(start),
+              start.contains(target) || target.contains(start),
+              abs(start.width - target.width) > 8,
+              abs(start.height - target.height) > 8 else { return start }
+
+        // A missed animation frame is cheaper than blocking the worker behind a stalled app.
+        guard messagingTimeoutSetter(window, min(messagingTimeout, Self.transitionMessagingTimeout)) == .success else {
+            return start
+        }
+        // Zero restores the process-wide timeout for this element.
+        defer { _ = messagingTimeoutSetter(window, 0) }
+        let interval = Self.transitionFrameInterval
+        let duration = Self.transitionDuration
+        let startTime = uptimeProvider()
+        var actual = start
+        var writeTime: TimeInterval = 0
+        var readTime: TimeInterval = 0
+        var acceptedFrames = 0
+        defer {
+            Self.logger.info("Window transition animation: \(acceptedFrames, privacy: .public) accepted frames, frame writes \(writeTime * 1_000, format: .fixed(precision: 1), privacy: .public) ms, readback \(readTime * 1_000, format: .fixed(precision: 1), privacy: .public) ms")
+        }
+        for tick in 0..<Int((duration / interval).rounded(.up)) {
+            let scheduled = Double(tick) * interval
+            let remaining = startTime + scheduled - uptimeProvider()
+            if remaining <= -interval { continue }
+            if remaining > 0 { animationWaiter(remaining) }
+            let now = uptimeProvider()
+            guard now < deadline, (try? checkCancellation()) != nil else { break }
+            // Start moving on the first tick, then ease out toward the exact final frame.
+            let progress = max(scheduled, now - startTime) / duration
+            guard progress < 1 else { break }
+            let eased = CGFloat(1 - pow(1 - (0.04 + 0.96 * progress), 2))
+            let next = CGRect(
+                x: start.minX + (target.minX - start.minX) * eased,
+                y: start.minY + (target.minY - start.minY) * eased,
+                width: start.width + (target.width - start.width) * eased,
+                height: start.height + (target.height - start.height) * eased
+            )
+            let writeStartedAt = uptimeProvider()
+            let write = write(next, from: actual, on: screen, to: window, tolerance: 0.5, retry: false)
+            let readStartedAt = uptimeProvider()
+            writeTime += readStartedAt - writeStartedAt
+            // Read what the app accepted before planning another pair. Constrained windows
+            // or apps that cannot keep pace finish through the usual placement checks.
+            let observed = try? frame(
+                of: window, deadline: min(deadline, startTime + duration + interval),
+                retry: false, checkCancellation: {}
+            )
+            readTime += uptimeProvider() - readStartedAt
+            guard let observed else { break }
+            actual = observed
+            guard write.error == nil,
+                  Self.framesMatch(observed, next, originTolerance: 2, sizeTolerance: 2) else { break }
+            acceptedFrames += 1
+        }
+        return actual
     }
 
-    private func write(_ size: CGSize, to window: AXUIElement) -> AXError {
+    /// AX writes size and position separately. When growth would run off the current
+    /// edge, move first if the existing size fits at the destination. Shrinking first
+    /// lets a large window move into a smaller space without hitting the opposite edge.
+    private func write(
+        _ frame: CGRect, from current: CGRect, on screen: CGRect, to window: AXUIElement,
+        tolerance: CGFloat = WindowAccessibilityOperation.frameTolerance, retry: Bool = true
+    ) -> (error: AXError?, didWriteSize: Bool, resizedBeforeMoving: Bool) {
+        let moves = abs(current.minX - frame.minX) > tolerance
+            || abs(current.minY - frame.minY) > tolerance
+        let resizes = !Self.sizesMatch(current.size, frame.size, tolerance: tolerance)
+        let movesFirst = moves && resizes
+            && !screen.contains(CGRect(origin: current.origin, size: frame.size))
+            && screen.contains(CGRect(origin: frame.origin, size: current.size))
+        var positionError: AXError?
+        if movesFirst { positionError = write(frame.origin, to: window, retry: retry) }
+        let sizeError = resizes ? write(frame.size, to: window, retry: retry) : nil
+        if moves, !movesFirst { positionError = write(frame.origin, to: window, retry: retry) }
+        let error = sizeError == .success || positionError == .success ? nil : positionError ?? sizeError
+        return (error, sizeError == .success, !movesFirst && positionError == .success)
+    }
+
+    private func write(_ size: CGSize, to window: AXUIElement, retry: Bool = true) -> AXError {
         var size = size
         guard let value = AXValueCreate(.cgSize, &size) else { return .illegalArgument }
-        return write(kAXSizeAttribute as CFString, value, to: window)
+        return write(kAXSizeAttribute as CFString, value, to: window, retry: retry)
     }
 
-    private func write(_ origin: CGPoint, to window: AXUIElement) -> AXError {
+    private func write(_ origin: CGPoint, to window: AXUIElement, retry: Bool) -> AXError {
         var origin = origin
         guard let value = AXValueCreate(.cgPoint, &origin) else { return .illegalArgument }
-        return write(kAXPositionAttribute as CFString, value, to: window)
+        return write(kAXPositionAttribute as CFString, value, to: window, retry: retry)
     }
 
-    private func write(_ attribute: CFString, _ value: CFTypeRef, to element: AXUIElement) -> AXError {
+    private func write(_ attribute: CFString, _ value: CFTypeRef, to element: AXUIElement, retry: Bool) -> AXError {
+        guard retry else { return attributeWriter(element, attribute, value) }
         var error = AXError.failure
         for attempt in 1...Self.maximumAccessibilityAttempts {
             error = attributeWriter(element, attribute, value)
@@ -1019,6 +1104,7 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
         _ attribute: CFString,
         from element: AXUIElement,
         deadline: TimeInterval,
+        retry: Bool = true,
         checkCancellation: () throws -> Void
     ) throws -> CFTypeRef {
         var finalError = AXError.noValue
@@ -1028,7 +1114,7 @@ final class WindowAccessibilityOperation: @unchecked Sendable {
             try checkReady(deadline: deadline, checkCancellation: checkCancellation)
             if read.error == .success, let value = read.value { return value }
             finalError = read.error == .success ? .noValue : read.error
-            guard attempt < Self.maximumAccessibilityAttempts,
+            guard retry, attempt < Self.maximumAccessibilityAttempts,
                   Self.isRetryable(finalError) else { break }
             retryWaiter(attempt)
         }
@@ -1137,7 +1223,8 @@ final class WindowAccessibilityWorker: @unchecked Sendable {
         windowFrame: CGRect? = nil,
         screens: [CGRect],
         options: WindowLayoutOptions,
-        pointerScreenIndex: Int?
+        pointerScreenIndex: Int?,
+        animateMaximizeTransitions: Bool = false
     ) async throws -> WindowActionOutcome? {
         try await run(superseding: !request.isIncremental) { [operation] checkCancellation in
             try operation.perform(
@@ -1147,6 +1234,7 @@ final class WindowAccessibilityWorker: @unchecked Sendable {
                 screens: screens,
                 options: options,
                 pointerScreenIndex: pointerScreenIndex,
+                animateMaximizeTransitions: animateMaximizeTransitions,
                 checkCancellation: checkCancellation
             )
         }
@@ -1180,6 +1268,7 @@ final class WindowAccessibilityWorker: @unchecked Sendable {
         superseding: Bool,
         _ body: @escaping @Sendable (_ checkCancellation: () throws -> Void) throws -> Result
     ) async throws -> Result {
+        try Task.checkCancellation()
         let request = state.begin(supersedingEarlierRequests: superseding)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -1255,7 +1344,8 @@ final class WindowManager {
                 windowFrame: windowFrame,
                 screens: screens,
                 options: options,
-                pointerScreenIndex: pointerScreenIndex()
+                pointerScreenIndex: pointerScreenIndex(),
+                animateMaximizeTransitions: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             )
             let application = Self.applicationName(outcome?.processIdentifier ?? targetPID)
             if let outcome {
@@ -1336,17 +1426,11 @@ final class WindowManager {
     }
 
     func screenFrames() -> [CGRect] {
-        guard let primary = NSScreen.screens.first else { return [] }
-        let dock = DockPreferenceSnapshot.current
-        return NSScreen.screens.map { screen in
-            let usable = WindowScreenGeometry.usableAppKitFrame(
-                screenFrame: screen.frame,
-                visibleFrame: screen.visibleFrame,
-                dockAutoHides: dock.autoHides,
-                dockPosition: dock.position
-            )
-            return WindowScreenGeometry.accessibilityFrame(
-                for: usable,
+        let screens = NSScreen.screens
+        guard let primary = screens.first else { return [] }
+        return screens.map { screen in
+            WindowScreenGeometry.accessibilityFrame(
+                for: screen.visibleFrame,
                 primaryScreenFrame: primary.frame
             )
         }

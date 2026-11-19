@@ -100,8 +100,6 @@ final class SettingsStatePresentationTests: XCTestCase {
             enabled: true, accessibilityTrusted: true, registrationError: nil, pauseReason: reason
         )
         XCTAssertEqual(readiness, .paused(reason))
-        XCTAssertEqual(readiness.subtitle, reason)
-        XCTAssertNotEqual(readiness.title, WindowShortcutReadiness.ready.title)
         XCTAssertEqual(WindowShortcutReadiness.resolve(
             enabled: false, accessibilityTrusted: true, registrationError: nil, pauseReason: reason
         ), .disabled)

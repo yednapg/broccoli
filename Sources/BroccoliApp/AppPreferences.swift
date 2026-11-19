@@ -87,7 +87,6 @@ final class AppPreferences: ObservableObject {
             key: Key.windowManagement,
             defaults: defaults
         ) ?? WindowManagementPreferences()
-        loadedWindowManagement.migrateInterimDefaultShortcuts()
         loadedWindowManagement.adoptRepeatedSizeCycle()
         loadedWindowManagement.sanitize()
         windowManagement = loadedWindowManagement

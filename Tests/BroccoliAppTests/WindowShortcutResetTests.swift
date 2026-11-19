@@ -15,6 +15,15 @@ final class WindowShortcutResetTests: XCTestCase {
         XCTAssertFalse(preferences.hasModifiedShortcuts)
     }
 
+    func testClearingAnOptionalShortcutRestoresTheDefaultAssignments() {
+        var preferences = WindowManagementPreferences()
+        preferences.setShortcut(.init(keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(controlKey | optionKey)),
+                                for: .restore)
+        XCTAssertTrue(preferences.hasModifiedShortcuts)
+        preferences.setShortcut(nil, for: .restore)
+        XCTAssertFalse(preferences.hasModifiedShortcuts)
+    }
+
     func testResetClearsAllAssignmentsAndPreservesOtherPreferences() throws {
         let customShortcut = HotKeyConfiguration(
             keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(controlKey | optionKey | shiftKey)

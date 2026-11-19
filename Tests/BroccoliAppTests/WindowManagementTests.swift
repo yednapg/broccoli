@@ -49,62 +49,15 @@ final class WindowManagementTests: XCTestCase {
         XCTAssertEqual(minimized.height, 788.4, accuracy: 0.001)
     }
 
-    func testHiddenDockReclaimsItsReservedAreaButKeepsMenuBarClear() {
-        let screen = CGRect(x: 0, y: 0, width: 1680, height: 1050)
-        let visible = CGRect(x: 0, y: 90, width: 1680, height: 930)
+    func testMaximizeUsesReportedUsableBoundsWithBottomInset() {
+        let display = CGRect(x: 0, y: 0, width: 1_680, height: 1_050)
+        let visible = CGRect(x: 0, y: 90, width: 1_680, height: 930)
+        let usable = WindowScreenGeometry.accessibilityFrame(for: visible, primaryScreenFrame: display)
+        let window = CGRect(x: 84, y: 75, width: 1_512, height: 930)
 
         XCTAssertEqual(
-            WindowScreenGeometry.usableAppKitFrame(
-                screenFrame: screen,
-                visibleFrame: visible,
-                dockAutoHides: true,
-                dockPosition: .bottom
-            ),
-            CGRect(x: 0, y: 0, width: 1680, height: 1020)
-        )
-    }
-
-    func testHiddenSideDockReclaimsHorizontalSpace() {
-        let screen = CGRect(x: -1440, y: 0, width: 1440, height: 900)
-        let visible = CGRect(x: -1350, y: 0, width: 1350, height: 876)
-
-        XCTAssertEqual(
-            WindowScreenGeometry.usableAppKitFrame(
-                screenFrame: screen,
-                visibleFrame: visible,
-                dockAutoHides: true,
-                dockPosition: .left
-            ),
-            CGRect(x: -1440, y: 0, width: 1440, height: 876)
-        )
-    }
-
-    func testHiddenBottomDockPreservesUnrelatedSideInset() {
-        let screen = CGRect(x: 0, y: 0, width: 1_680, height: 1_050)
-        let visible = CGRect(x: 80, y: 90, width: 1_600, height: 930)
-
-        XCTAssertEqual(
-            WindowScreenGeometry.usableAppKitFrame(
-                screenFrame: screen,
-                visibleFrame: visible,
-                dockAutoHides: true,
-                dockPosition: .bottom
-            ),
-            CGRect(x: 80, y: 0, width: 1_600, height: 1_020)
-        )
-    }
-
-    func testVisibleDockContinuesUsingSystemVisibleFrame() {
-        let screen = CGRect(x: 0, y: 0, width: 1680, height: 1050)
-        let visible = CGRect(x: 0, y: 90, width: 1680, height: 930)
-
-        XCTAssertEqual(
-            WindowScreenGeometry.usableAppKitFrame(
-                screenFrame: screen,
-                visibleFrame: visible,
-                dockAutoHides: false
-            ),
-            visible
+            WindowGeometry.frame(for: .maximize, window: window, screen: usable),
+            CGRect(x: 0, y: 30, width: 1_680, height: 930)
         )
     }
 
@@ -250,19 +203,21 @@ final class WindowManagementTests: XCTestCase {
         )
     }
 
-    func testDefaultPreferencesProvideEveryWindowShortcut() throws {
+    func testFreshWindowShortcutsUseTheCommandMap() throws {
         let preferences = WindowManagementPreferences()
         XCTAssertFalse(preferences.shortcutsEnabled)
+        let command = UInt32(cmdKey)
+        let optionCommand = UInt32(optionKey | cmdKey)
         XCTAssertEqual(preferences.shortcuts, [
-            .leftHalf: .init(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey | optionKey)),
-            .rightHalf: .init(keyCode: UInt32(kVK_RightArrow), modifiers: UInt32(controlKey | optionKey)),
-            .topHalf: .init(keyCode: UInt32(kVK_UpArrow), modifiers: UInt32(controlKey | optionKey)),
-            .bottomHalf: .init(keyCode: UInt32(kVK_DownArrow), modifiers: UInt32(controlKey | optionKey)),
-            .maximize: .init(keyCode: UInt32(kVK_Return), modifiers: UInt32(controlKey | optionKey)),
-            .minimized: .init(keyCode: UInt32(kVK_Return), modifiers: UInt32(controlKey | optionKey | shiftKey)),
-            .center: .init(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(controlKey | optionKey)),
-            .nextDisplay: .init(keyCode: UInt32(kVK_RightArrow), modifiers: UInt32(controlKey | optionKey | cmdKey)),
-            .previousDisplay: .init(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey | optionKey | cmdKey)),
+            .leftHalf: .init(keyCode: UInt32(kVK_LeftArrow), modifiers: command),
+            .rightHalf: .init(keyCode: UInt32(kVK_RightArrow), modifiers: command),
+            .topHalf: .init(keyCode: UInt32(kVK_UpArrow), modifiers: optionCommand),
+            .bottomHalf: .init(keyCode: UInt32(kVK_DownArrow), modifiers: optionCommand),
+            .maximize: .init(keyCode: UInt32(kVK_UpArrow), modifiers: command),
+            .minimized: .init(keyCode: UInt32(kVK_DownArrow), modifiers: command),
+            .center: .init(keyCode: UInt32(kVK_ANSI_C), modifiers: optionCommand),
+            .nextDisplay: .init(keyCode: UInt32(kVK_RightArrow), modifiers: optionCommand),
+            .previousDisplay: .init(keyCode: UInt32(kVK_LeftArrow), modifiers: optionCommand),
         ])
         let reserved = MacOSReservedShortcuts.resolve(symbolicHotKeys: nil)
         for configuration in preferences.shortcuts.values {
@@ -277,53 +232,24 @@ final class WindowManagementTests: XCTestCase {
         XCTAssertEqual(decoded, preferences)
     }
 
-    func testInterimControlOptionDefaultsMigrateWithoutChangingEnablement() {
-        var preferences = WindowManagementPreferences(
-            shortcutsEnabled: true,
-            shortcuts: [
-                .leftHalf: .init(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey | optionKey)),
-                .rightHalf: .init(keyCode: UInt32(kVK_RightArrow), modifiers: UInt32(controlKey | optionKey)),
-                .topHalf: .init(keyCode: UInt32(kVK_UpArrow), modifiers: UInt32(controlKey | optionKey)),
-                .bottomHalf: .init(keyCode: UInt32(kVK_DownArrow), modifiers: UInt32(controlKey | optionKey)),
-                .maximize: .init(keyCode: UInt32(kVK_Return), modifiers: UInt32(controlKey | optionKey)),
-                .minimized: .init(keyCode: UInt32(kVK_DownArrow), modifiers: UInt32(cmdKey)),
-                .center: .init(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(controlKey | optionKey)),
-                .nextDisplay: .init(keyCode: UInt32(kVK_RightArrow), modifiers: UInt32(controlKey | optionKey | cmdKey)),
-                .previousDisplay: .init(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey | optionKey | cmdKey)),
-            ]
-        )
+    func testUpgradeKeepsSavedShortcutsIncludingTheInterimMapAndRemovals() throws {
+        let suite = "Broccoli.WindowShortcutUpgrade.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
 
-        preferences.migrateInterimDefaultShortcuts()
-
-        XCTAssertTrue(preferences.shortcutsEnabled)
-        for action in WindowAction.allCases {
-            XCTAssertEqual(preferences.shortcut(for: action), action.defaultShortcut)
+        let legacyAssignments = WindowAction.allCases.reduce(into: [WindowAction: HotKeyConfiguration]()) {
+            if $1.defaultShortcut != nil { $0[$1] = $1.recommendedShortcut }
         }
-    }
-
-    func testCustomizedInterimShortcutSetIsNotOverwritten() {
-        var preferences = WindowManagementPreferences(
-            shortcuts: [
-                .leftHalf: .init(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey | optionKey)),
-                .rightHalf: .init(keyCode: UInt32(kVK_RightArrow), modifiers: UInt32(controlKey | optionKey)),
-                .topHalf: .init(keyCode: UInt32(kVK_UpArrow), modifiers: UInt32(controlKey | optionKey)),
-                .bottomHalf: .init(keyCode: UInt32(kVK_DownArrow), modifiers: UInt32(controlKey | optionKey)),
-                .maximize: .init(keyCode: UInt32(kVK_Return), modifiers: UInt32(controlKey | optionKey)),
-                .minimized: .init(keyCode: UInt32(kVK_DownArrow), modifiers: UInt32(cmdKey)),
-                .center: .init(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(controlKey | optionKey)),
-                .nextDisplay: .init(keyCode: UInt32(kVK_RightArrow), modifiers: UInt32(controlKey | optionKey | cmdKey)),
-                .previousDisplay: .init(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey | optionKey | cmdKey)),
-            ]
-        )
-        let custom = HotKeyConfiguration(
-            keyCode: UInt32(kVK_ANSI_M),
-            modifiers: UInt32(controlKey | optionKey)
-        )
-        preferences.shortcuts[.maximize] = custom
-
-        preferences.migrateInterimDefaultShortcuts()
-
-        XCTAssertEqual(preferences.shortcut(for: .maximize), custom)
+        var previous = WindowManagementPreferences(shortcutsEnabled: true, shortcuts: legacyAssignments)
+        previous.setShortcut(.init(keyCode: UInt32(kVK_DownArrow), modifiers: UInt32(cmdKey)), for: .minimized)
+        for removesShortcut in [false, true] {
+            if removesShortcut { previous.setShortcut(nil, for: .leftHalf) }
+            defaults.set(try PropertyListEncoder().encode(previous), forKey: "windowManagement.configuration.v1")
+            let restored = AppPreferences(defaults: defaults).windowManagement
+            XCTAssertTrue(restored.shortcutsEnabled)
+            XCTAssertEqual(restored.shortcuts, previous.shortcuts)
+            XCTAssertEqual(restored.unassignedShortcuts, previous.unassignedShortcuts)
+        }
     }
 
     func testWindowShortcutReadinessIncludesPermissionAndRegistrationState() {
@@ -358,6 +284,16 @@ final class WindowManagementTests: XCTestCase {
                 registrationError: "Conflict"
             ),
             .registrationFailed("Conflict")
+        )
+        XCTAssertEqual(
+            WindowShortcutReadiness.resolve(enabled: false, accessibilityTrusted: false, registrationError: nil,
+                                            otherWindowFeaturesEnabled: true),
+            .permissionRequired
+        )
+        XCTAssertEqual(
+            WindowShortcutReadiness.resolve(enabled: true, accessibilityTrusted: true, registrationError: nil,
+                                            pauseReason: "Ignored app"),
+            .paused("Ignored app")
         )
     }
 
@@ -451,7 +387,7 @@ final class WindowManagementTests: XCTestCase {
 
         XCTAssertTrue(preferences.shortcutsEnabled)
         for action in [WindowAction.leftHalf, .rightHalf, .topHalf, .bottomHalf, .maximize, .minimized, .center, .nextDisplay, .previousDisplay] {
-            XCTAssertEqual(preferences.shortcut(for: action), action.defaultShortcut, "\(action)")
+            XCTAssertEqual(preferences.shortcut(for: action), action.recommendedShortcut, "\(action)")
         }
         XCTAssertEqual(preferences.shortcut(for: .maximizeHeight), key(kVK_UpArrow, controlKey | optionKey | shiftKey))
         XCTAssertEqual(preferences.shortcut(for: .maximizeWidth), key(kVK_RightArrow, controlKey | optionKey | shiftKey))
@@ -856,11 +792,11 @@ final class WindowManagementTests: XCTestCase {
         XCTAssertEqual(applied, target)
     }
 
-    func testFrameWriteCentersAPersistentlyClampedWindowAtItsOwnSize() throws {
+    func testFrameWriteKeepsAcceptedWidthWhenHeightIsClamped() throws {
         let window = AXUIElementCreateApplication(100)
         let target = CGRect(x: 0, y: 30, width: 1_680, height: 1_020)
         let original = CGRect(x: 120, y: 90, width: 1_200, height: 800)
-        let rejectedSize = CGSize(width: target.width, height: target.height - 80)
+        let acceptedSize = CGSize(width: target.width, height: target.height - 80)
         var appliedPosition = original.origin
         var appliedSize = original.size
         var sizeWriteCount = 0
@@ -892,7 +828,7 @@ final class WindowManagementTests: XCTestCase {
                 if CFEqual(attribute, kAXSizeAttribute as CFString) {
                     var requestedSize = CGSize.zero
                     AXValueGetValue(accessibilityValue, .cgSize, &requestedSize)
-                    appliedSize = requestedSize == target.size ? rejectedSize : requestedSize
+                    appliedSize = requestedSize == target.size ? acceptedSize : requestedSize
                     sizeWriteCount += 1
                     return .success
                 }
@@ -904,9 +840,9 @@ final class WindowManagementTests: XCTestCase {
 
         try operation.setFrame(target, of: window)
 
-        XCTAssertEqual(appliedSize, original.size)
-        XCTAssertEqual(appliedPosition, CGPoint(x: 240, y: 140), "Centered in the requested frame")
-        XCTAssertEqual(sizeWriteCount, 4, "The layout before and after the move, then its own size the same way")
+        XCTAssertEqual(appliedSize, acceptedSize)
+        XCTAssertEqual(appliedPosition, target.origin)
+        XCTAssertEqual(sizeWriteCount, 1)
     }
 
     /// A newer press replaces a request that has not written anything yet.
@@ -1056,7 +992,7 @@ final class WindowManagementTests: XCTestCase {
 
             XCTAssertNoThrow(try operation.setFrame(item.target, of: AXUIElementCreateApplication(100)))
             XCTAssertEqual(probe.appliedFrame, item.snapped)
-            XCTAssertEqual(probe.sizeWriteCount, 2, "Before and after the move")
+            XCTAssertEqual(probe.sizeWriteCount, 1, "An accepted grid size needs no retry")
         }
     }
 
@@ -1072,7 +1008,7 @@ final class WindowManagementTests: XCTestCase {
 
         XCTAssertEqual(probe.appliedFrame.origin, CGPoint(x: 835, y: 30))
         XCTAssertEqual(probe.appliedFrame.size, snapped.size)
-        XCTAssertEqual(probe.sizeWriteCount, 2)
+        XCTAssertEqual(probe.sizeWriteCount, 1)
     }
 
     func testFrameWriteKeepsCompleteSnapInsteadOfRollingBack() throws {
@@ -1084,10 +1020,36 @@ final class WindowManagementTests: XCTestCase {
 
         XCTAssertNoThrow(try operation.setFrame(target, of: AXUIElementCreateApplication(100)))
         XCTAssertEqual(probe.appliedFrame, snapped)
-        XCTAssertEqual(probe.sizeWriteCount, 2)
+        XCTAssertEqual(probe.sizeWriteCount, 1)
     }
 
-    func testFrameWriteSizesBeforeAndAfterTheMove() throws {
+    func testMaximizingAnInsetWindowMovesBeforeGrowingIt() throws {
+        let screen = CGRect(x: 0, y: 30, width: 1_680, height: 1_020)
+        let inset = CGRect(x: 84, y: 81, width: 1_512, height: 918)
+        let probe = FrameWriteProbe(frame: inset, snapped: screen)
+        probe.constrainingScreen = screen
+
+        let result = try probe.makeOperation().setFrame(screen, of: AXUIElementCreateApplication(100), screen: screen)
+
+        XCTAssertEqual(result, screen)
+        XCTAssertEqual(probe.writes, ["position", "size"],
+                       "Growing at the old origin crosses the display edge")
+    }
+
+    func testResizeThatSettlesOnTheNextReadIsNotWrittenAgain() throws {
+        let screen = CGRect(x: 0, y: 30, width: 1_680, height: 1_020)
+        let inset = CGRect(x: 84, y: 81, width: 1_512, height: 918)
+        let probe = FrameWriteProbe(frame: inset, snapped: screen)
+        probe.delaysSize = true
+
+        let result = try probe.makeOperation().setFrame(screen, of: AXUIElementCreateApplication(100), screen: screen)
+
+        XCTAssertEqual(result, screen)
+        XCTAssertEqual(probe.writes, ["position", "size"])
+        XCTAssertEqual(probe.settlementCount, 1)
+    }
+
+    func testFrameWriteShrinksBeforeMovingWithoutWritingSizeTwice() throws {
         let window = AXUIElementCreateApplication(100)
         let target = CGRect(x: 84, y: 81, width: 1_512, height: 918)
         var appliedFrame = CGRect(x: 0, y: 30, width: 1_680, height: 1_020)
@@ -1132,7 +1094,7 @@ final class WindowManagementTests: XCTestCase {
         try operation.setFrame(target, of: window)
 
         XCTAssertEqual(appliedFrame, target)
-        XCTAssertEqual(writes, ["size", "position", "size"])
+        XCTAssertEqual(writes, ["size", "position"])
     }
 
     func testFrameWriteAcceptsHarmlessWindowServerPositionNormalization() throws {
@@ -1340,6 +1302,11 @@ private final class FrameWriteProbe {
     let snapped: CGRect
     var appliedFrame: CGRect
     var sizeWriteCount = 0
+    var writes: [String] = []
+    var constrainingScreen: CGRect?
+    var delaysSize = false
+    private var pendingSize: CGSize?
+    private(set) var settlementCount = 0
 
     init(frame: CGRect, snapped: CGRect) {
         original = frame
@@ -1369,19 +1336,36 @@ private final class FrameWriteProbe {
             attributeWriter: { [self] _, attribute, value in
                 let accessibilityValue = unsafeDowncast(value, to: AXValue.self)
                 if CFEqual(attribute, kAXPositionAttribute as CFString) {
+                    writes.append("position")
                     AXValueGetValue(accessibilityValue, .cgPoint, &appliedFrame.origin)
                     return .success
                 }
                 if CFEqual(attribute, kAXSizeAttribute as CFString) {
                     var requestedSize = CGSize.zero
                     AXValueGetValue(accessibilityValue, .cgSize, &requestedSize)
+                    writes.append("size")
                     sizeWriteCount += 1
-                    appliedFrame.size = requestedSize == original.size ? requestedSize : snapped.size
+                    if let constrainingScreen,
+                       !constrainingScreen.contains(CGRect(origin: appliedFrame.origin, size: requestedSize)) {
+                        return .success
+                    }
+                    let size = requestedSize == original.size ? requestedSize : snapped.size
+                    if delaysSize {
+                        pendingSize = size
+                    } else {
+                        appliedFrame.size = size
+                    }
                     return .success
                 }
                 return .attributeUnsupported
             },
-            retryWaiter: { _ in },
+            retryWaiter: { [self] _ in
+                if let pendingSize {
+                    appliedFrame.size = pendingSize
+                    self.pendingSize = nil
+                    settlementCount += 1
+                }
+            },
             frameSettlementWaiter: { _ in }
         )
     }

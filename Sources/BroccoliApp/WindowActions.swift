@@ -212,10 +212,36 @@ enum WindowAction: String, Codable, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// Only the original layouts ship with shortcuts. There are not enough memorable key
-    /// combinations for every action, so the rest start unassigned. Control-Option stays clear
-    /// of macOS shortcuts, text editing, and the tab shortcuts applications use.
+    /// Only the original layouts ship with assigned shortcuts.
     var defaultShortcut: HotKeyConfiguration? {
+        let command = UInt32(cmdKey)
+        let optionCommand = UInt32(optionKey | cmdKey)
+        switch self {
+        case .leftHalf:
+            return HotKeyConfiguration(keyCode: UInt32(kVK_LeftArrow), modifiers: command)
+        case .rightHalf:
+            return HotKeyConfiguration(keyCode: UInt32(kVK_RightArrow), modifiers: command)
+        case .topHalf:
+            return HotKeyConfiguration(keyCode: UInt32(kVK_UpArrow), modifiers: optionCommand)
+        case .bottomHalf:
+            return HotKeyConfiguration(keyCode: UInt32(kVK_DownArrow), modifiers: optionCommand)
+        case .maximize:
+            return HotKeyConfiguration(keyCode: UInt32(kVK_UpArrow), modifiers: command)
+        case .minimized:
+            return HotKeyConfiguration(keyCode: UInt32(kVK_DownArrow), modifiers: command)
+        case .center:
+            return HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_C), modifiers: optionCommand)
+        case .nextDisplay:
+            return HotKeyConfiguration(keyCode: UInt32(kVK_RightArrow), modifiers: optionCommand)
+        case .previousDisplay:
+            return HotKeyConfiguration(keyCode: UInt32(kVK_LeftArrow), modifiers: optionCommand)
+        default:
+            return nil
+        }
+    }
+
+    /// The Control-Option alternative for the default layouts and some optional actions.
+    var recommendedShortcut: HotKeyConfiguration? {
         let controlOption = UInt32(controlKey | optionKey)
         switch self {
         case .leftHalf:
@@ -236,17 +262,6 @@ enum WindowAction: String, Codable, CaseIterable, Hashable, Sendable {
             return HotKeyConfiguration(keyCode: UInt32(kVK_RightArrow), modifiers: controlOption | UInt32(cmdKey))
         case .previousDisplay:
             return HotKeyConfiguration(keyCode: UInt32(kVK_LeftArrow), modifiers: controlOption | UInt32(cmdKey))
-        default:
-            return nil
-        }
-    }
-
-    /// The Control-Option shortcut Use Recommended Shortcuts gives this action: its default, or
-    /// a matching one for an action the user assigned a shortcut to.
-    var recommendedShortcut: HotKeyConfiguration? {
-        if let defaultShortcut { return defaultShortcut }
-        let controlOption = UInt32(controlKey | optionKey)
-        switch self {
         case .maximizeHeight:
             return HotKeyConfiguration(keyCode: UInt32(kVK_UpArrow), modifiers: controlOption | UInt32(shiftKey))
         case .maximizeWidth:
@@ -466,7 +481,6 @@ struct WindowManagementPreferences: Codable, Equatable, Sendable {
     /// Includes removed defaults and shortcuts assigned to custom layouts or workspaces.
     var hasModifiedShortcuts: Bool {
         shortcuts != Self().shortcuts
-            || !unassignedShortcuts.isEmpty
             || customLayouts.contains { $0.shortcut != nil }
             || workspaces.contains { $0.shortcut != nil }
     }
@@ -502,58 +516,10 @@ struct WindowManagementPreferences: Codable, Equatable, Sendable {
         repeatedSizeCycleAdopted = true
     }
 
-    mutating func migrateInterimDefaultShortcuts() {
-        guard shortcuts == Self.interimDefaultShortcuts else { return }
-        shortcuts = WindowAction.allCases.reduce(into: [:]) { result, action in
-            result[action] = action.defaultShortcut
-        }
-    }
-
     private static func nearest(_ value: Double, in options: [Double], fallback: Double) -> Double {
         guard value.isFinite else { return fallback }
         return options.min { abs($0 - value) < abs($1 - value) } ?? fallback
     }
-
-    // These defaults shipped briefly during development. Migrate only an exact match so
-    // user-customized shortcuts are never overwritten.
-    private static let interimDefaultShortcuts: [WindowAction: HotKeyConfiguration] = [
-        .leftHalf: HotKeyConfiguration(
-            keyCode: UInt32(kVK_LeftArrow),
-            modifiers: UInt32(controlKey | optionKey)
-        ),
-        .rightHalf: HotKeyConfiguration(
-            keyCode: UInt32(kVK_RightArrow),
-            modifiers: UInt32(controlKey | optionKey)
-        ),
-        .topHalf: HotKeyConfiguration(
-            keyCode: UInt32(kVK_UpArrow),
-            modifiers: UInt32(controlKey | optionKey)
-        ),
-        .bottomHalf: HotKeyConfiguration(
-            keyCode: UInt32(kVK_DownArrow),
-            modifiers: UInt32(controlKey | optionKey)
-        ),
-        .maximize: HotKeyConfiguration(
-            keyCode: UInt32(kVK_Return),
-            modifiers: UInt32(controlKey | optionKey)
-        ),
-        .minimized: HotKeyConfiguration(
-            keyCode: UInt32(kVK_DownArrow),
-            modifiers: UInt32(cmdKey)
-        ),
-        .center: HotKeyConfiguration(
-            keyCode: UInt32(kVK_ANSI_C),
-            modifiers: UInt32(controlKey | optionKey)
-        ),
-        .nextDisplay: HotKeyConfiguration(
-            keyCode: UInt32(kVK_RightArrow),
-            modifiers: UInt32(controlKey | optionKey | cmdKey)
-        ),
-        .previousDisplay: HotKeyConfiguration(
-            keyCode: UInt32(kVK_LeftArrow),
-            modifiers: UInt32(controlKey | optionKey | cmdKey)
-        ),
-    ]
 
     private enum CodingKeys: String, CodingKey {
         case shortcutsEnabled, shortcuts, unassignedShortcuts, resizeStep, almostMaximizeFraction

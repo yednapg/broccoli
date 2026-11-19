@@ -445,7 +445,6 @@ private final class FakeWindowServer {
             onScreenWindows: { [self] in
                 frames.map { OnScreenWindow(processIdentifier: processIdentifier, bounds: $0) }
             },
-            actionPerformer: { _, _ in .success },
             settableChecker: { _, _ in true }
         )
     }

@@ -194,8 +194,8 @@ struct NativeSettingsCard<Content: View>: View {
                 Text(title)
                     .font(.system(size: SettingsShellLayout.sectionHeaderFontSize, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .padding(.horizontal, SettingsShellLayout.rowHorizontalPadding)
                     .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, SettingsShellLayout.rowHorizontalPadding)
 
                 surface
             }
