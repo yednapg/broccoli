@@ -3,11 +3,13 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import plistlib
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("channel_source", ROOT / "scripts/prepare-channel-source.py")
@@ -28,8 +30,12 @@ class ChannelSourceTests(unittest.TestCase):
             "ActionRegistry.swift", "BroccoliMain.swift", "ActionsSettingsPane.swift",
         }
         with tempfile.TemporaryDirectory() as directory:
-            destination = pathlib.Path(directory) / "source"
-            with contextlib.redirect_stdout(io.StringIO()):
+            directory = pathlib.Path(directory)
+            destination = directory / "source"
+            release_index = directory / "releases.json"
+            release_index.write_text("[]\n")
+            with (patch.dict(os.environ, BROCCOLI_RELEASE_INDEX=str(release_index)),
+                  contextlib.redirect_stdout(io.StringIO())):
                 adapter.prepare(ref, destination)
             metadata = json.loads((destination / ".broccoli-source.json").read_text())
             for path in metadata["adaptedFiles"]:
