@@ -14,6 +14,7 @@ final class AppPreferences: ObservableObject {
         static let webSearchFallbackEnabled = "search.webSearchFallbackEnabled"
         static let webSearchEngine = "search.webSearchEngine"
         static let hotKey = "shortcut.configuration"
+        static let spotlightShortcutSetupPresented = "shortcut.spotlightSetupPresented"
         static let appearance = "appearance.configuration.v1"
         static let fileSearch = "files.configuration.v1"
         static let calculator = "calculator.configuration.v1"
@@ -117,6 +118,15 @@ final class AppPreferences: ObservableObject {
             adaptiveRankingEnabled: adaptiveRankingEnabled,
             alwaysIncludedEntryIDs: ActionRegistry.recoveryEntryIDs
         )
+    }
+
+    var shouldOfferSpotlightShortcutSetup: Bool {
+        !defaults.bool(forKey: Key.spotlightShortcutSetupPresented)
+            && defaults.object(forKey: Key.hotKey) == nil
+    }
+
+    func markSpotlightShortcutSetupPresented() {
+        defaults.set(true, forKey: Key.spotlightShortcutSetupPresented)
     }
 
     /// A stored engine wins. Installs from before the picker existed stored only the Google

@@ -44,6 +44,7 @@ struct SettingsSearchItem: Identifiable {
         .init(id: "permissions-section", title: "Permissions", subtitle: "", destination: .section(.privacy), terms: "privacy access automation diagnostics"),
         .init(id: "about", title: "About", subtitle: "", destination: .section(.about), terms: "broccoli version updates diagnostics"),
         .init(id: "shortcut", title: "Global Shortcut", subtitle: "General", destination: .section(.general), terms: "hotkey command space registered unavailable", anchor: "Global Shortcut"),
+        .init(id: "spotlight-shortcut-setup", title: "Spotlight Shortcut Setup", subtitle: "General", destination: .section(.general), terms: "replace spotlight command space option space global shortcut", anchor: "Spotlight Shortcut Setup"),
         .init(id: "shortcut-help", title: "Shortcut Troubleshooting", subtitle: "General", destination: .shortcutTroubleshooting, terms: "system search conflict keyboard shortcuts recover trouble invalid unavailable having shortcut"),
         .init(id: "login", title: "Launch at Login", subtitle: "General", destination: .section(.general), terms: "startup automatic sign in", anchor: "Launch at Login"),
         .init(id: "design", title: "Launcher Design", subtitle: "Appearance", destination: .section(.appearance), terms: "minimal liquid glass theme", anchor: "Launcher Design"),

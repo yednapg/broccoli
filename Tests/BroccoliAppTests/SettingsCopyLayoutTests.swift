@@ -48,6 +48,16 @@ final class SettingsCopyLayoutTests: XCTestCase {
         )
     }
 
+    func testSpotlightSetupDistinguishesSpotlightFromOtherSystemConflicts() {
+        let spotlight = GeneralShortcutPresentation.spotlightInstructions(owner: "System Search")
+        XCTAssertTrue(spotlight.contains("Show Spotlight search"))
+        XCTAssertTrue(spotlight.contains("⌥Space"))
+        let other = GeneralShortcutPresentation.spotlightInstructions(owner: "input sources")
+        XCTAssertTrue(other.contains("input sources"))
+        XCTAssertFalse(other.contains("Show Spotlight search"))
+        XCTAssertTrue(GeneralShortcutPresentation.spotlightInstructions(owner: nil).contains("available"))
+    }
+
     func testPowerActionCopyUsesSentenceCaseReturn() throws {
         XCTAssertEqual(
             ActionSettingsCopy.disruptiveDetail,

@@ -23,6 +23,7 @@ final class SettingsSearchTests: XCTestCase {
             ("GitHub", .about, "GitHub"),
             ("Launch at Login", .general, "Launch at Login"),
             ("Show Subtitles", .appearance, "Show Subtitles"),
+            ("Spotlight Shortcut Setup", .general, "Spotlight Shortcut Setup"),
         ] {
             let result = SettingsSearchItem.results(for: query).first
             XCTAssertEqual(result?.destination, .section(section), query)
