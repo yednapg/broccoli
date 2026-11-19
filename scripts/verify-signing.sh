@@ -14,8 +14,17 @@ if [[ "${SIGNING_INFO}" == *'Signature=adhoc'* ]]; then
     print -u2 "An ad hoc build must not embed a provisioning profile."
     exit 1
   fi
+  DEVELOPMENT_OPTIONS=()
+  LINKED_LIBRARIES="$(otool -L "${APP_PATH}/Contents/MacOS/Broccoli")"
+  if [[ "${LINKED_LIBRARIES}" == *'@rpath/Sparkle.framework/'* ]]; then
+    if [[ ! -f "${APP_PATH}/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle" ]]; then
+      print -u2 "The ad hoc build links Sparkle but does not bundle it."
+      exit 1
+    fi
+    DEVELOPMENT_OPTIONS+=(--uses-sparkle)
+  fi
   python3 "${SCRIPT_DIR}/signing-profile.py" verify-development \
-    --entitlements "${SIGNING_TEMP_DIR}/entitlements.plist"
+    --entitlements "${SIGNING_TEMP_DIR}/entitlements.plist" "${DEVELOPMENT_OPTIONS[@]}"
   exit 0
 fi
 if [[ ! -f "${PROFILE_PATH}" ]]; then

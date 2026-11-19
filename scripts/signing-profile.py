@@ -13,6 +13,9 @@ import sys
 from pathlib import Path
 
 
+DISABLE_LIBRARY_VALIDATION = "com.apple.security.cs.disable-library-validation"
+
+
 class ProfileError(ValueError):
     pass
 
@@ -65,6 +68,8 @@ def resolve_entitlements(profile, bundle_id, base, now=None):
         raise ProfileError("The provisioning profile does not authorize the app's private Keychain group.")
     if not isinstance(base, dict):
         raise ProfileError("The base entitlements must be a dictionary.")
+    if DISABLE_LIBRARY_VALIDATION in base:
+        raise ProfileError("Provisioned builds must use library validation.")
     result = dict(base)
     result.update({
         "com.apple.application-identifier": app_id,
@@ -75,6 +80,8 @@ def resolve_entitlements(profile, bundle_id, base, now=None):
 
 
 def verify_identity(profile, bundle_id, signed_entitlements, certificate, team_id):
+    if DISABLE_LIBRARY_VALIDATION in signed_entitlements:
+        raise ProfileError("Provisioned builds must use library validation.")
     expected = resolve_entitlements(profile, bundle_id, {})
     for key, value in expected.items():
         if signed_entitlements.get(key) != value:
@@ -85,11 +92,16 @@ def verify_identity(profile, bundle_id, signed_entitlements, certificate, team_i
         raise ProfileError("The provisioning profile does not authorize the selected signing certificate.")
 
 
-def verify_development(entitlements):
+def verify_development(entitlements, uses_sparkle=False):
     for key in ("com.apple.application-identifier", "com.apple.developer.team-identifier",
                 "keychain-access-groups"):
         if key in entitlements:
             raise ProfileError("An ad hoc build must not claim the restricted " + key + " entitlement.")
+    if uses_sparkle:
+        if entitlements.get(DISABLE_LIBRARY_VALIDATION) is not True:
+            raise ProfileError("An ad hoc build with Sparkle needs the local library validation exception.")
+    elif DISABLE_LIBRARY_VALIDATION in entitlements:
+        raise ProfileError("The local library validation exception requires Sparkle.")
 
 
 def read_plist(path):
@@ -109,13 +121,14 @@ def main():
     verify.add_argument("--team-id", required=True)
     development = subcommands.add_parser("verify-development")
     development.add_argument("--entitlements", required=True)
+    development.add_argument("--uses-sparkle", action="store_true")
     for command in (prepare, verify):
         command.add_argument("--profile", required=True)
         command.add_argument("--bundle-id", required=True)
     args = parser.parse_args()
     try:
         if args.command == "verify-development":
-            verify_development(read_plist(args.entitlements))
+            verify_development(read_plist(args.entitlements), uses_sparkle=args.uses_sparkle)
         elif args.command == "prepare":
             profile = read_plist(args.profile)
             entitlements = resolve_entitlements(profile, args.bundle_id, read_plist(args.base_entitlements))

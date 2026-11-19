@@ -108,6 +108,19 @@ class SigningProfileTests(unittest.TestCase):
             with self.subTest(entitlement=key), self.assertRaises(signing.ProfileError):
                 signing.verify_development({key: "unexpected"})
 
+    def test_only_ad_hoc_builds_linking_sparkle_use_the_library_validation_exception(self):
+        exception = {signing.DISABLE_LIBRARY_VALIDATION: True}
+        signing.verify_development(exception, uses_sparkle=True)
+        with self.assertRaisesRegex(signing.ProfileError, "exception requires Sparkle"):
+            signing.verify_development(exception)
+        with self.assertRaisesRegex(signing.ProfileError, "needs the local library validation exception"):
+            signing.verify_development({}, uses_sparkle=True)
+        with self.assertRaisesRegex(signing.ProfileError, "Provisioned builds"):
+            signing.resolve_entitlements(profile(), BUNDLE_ID, exception, now=NOW)
+        signed = {**self.resolve(profile()), **exception}
+        with self.assertRaisesRegex(signing.ProfileError, "Provisioned builds"):
+            signing.verify_identity(profile(), BUNDLE_ID, signed, b"fixture certificate", TEAM_ID)
+
     def test_rejects_team_mismatch(self):
         value = profile()
         value["TeamIdentifier"] = ["OTHERTEAM1"]

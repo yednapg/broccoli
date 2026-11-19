@@ -140,6 +140,13 @@ if [[ "${IDENTITY}" == "-" ]]; then
   )
 fi
 if [[ "${HAS_SPARKLE}" == 1 ]]; then
+  if [[ "${IDENTITY}" == "-" ]]; then
+    # Ad hoc signatures carry no Team ID for hardened runtime library validation.
+    SIGNING_TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/broccoli-signing.XXXXXX")"
+    cp "${ENTITLEMENTS}" "${SIGNING_TEMP_DIR}/entitlements.plist"
+    ENTITLEMENTS="${SIGNING_TEMP_DIR}/entitlements.plist"
+    plutil -insert 'com\.apple\.security\.cs\.disable-library-validation' -bool YES "${ENTITLEMENTS}"
+  fi
   for SPARKLE_COMPONENT in Versions/B/Autoupdate Versions/B/Updater.app \
     Versions/B/XPCServices/Downloader.xpc Versions/B/XPCServices/Installer.xpc; do
     codesign "${SIGNING_OPTIONS[@]}" --preserve-metadata=entitlements \
