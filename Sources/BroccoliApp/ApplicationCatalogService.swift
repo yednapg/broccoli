@@ -1,5 +1,6 @@
 @preconcurrency import AppKit
 import BroccoliCore
+import CoreServices
 @preconcurrency import Foundation
 import UniformTypeIdentifiers
 
@@ -11,6 +12,8 @@ final class ApplicationCatalogService: NSObject {
     }
 
     private let store: CatalogStore
+    private let standardRoots: [URL]
+    private let watchedRoots: [URL]
     private let metadataQuery = NSMetadataQuery()
     private let metadataOperationQueue: OperationQueue = {
         let queue = OperationQueue()
@@ -21,20 +24,22 @@ final class ApplicationCatalogService: NSObject {
     }()
 
     private var applicationsByPath: [String: CachedApplication] = [:]
-    private var standardPaths: Set<String> = []
     private var metadataPaths: Set<String> = []
     private var observers: [NSObjectProtocol] = []
 
     private var isStarted = false
     private var metadataObserversInstalled = false
-    private var hasCompletedStandardScan = false
+    private var hasLoadedCache = false
     private var hasConsumedInitialMetadataResults = false
 
     private var nextGeneration: UInt64 = 0
-    private var standardScanGeneration: UInt64 = 0
     private var metadataRevisions: [String: UInt64] = [:]
 
     private var standardScanTask: Task<Void, Never>?
+    private var pendingStandardRoots: Set<URL> = []
+    private var folderWatchers: [ApplicationFolderWatcher] = []
+    private var metadataFolderWatchers: [URL: ApplicationFolderWatcher] = [:]
+    private var metadataApplicationPathsByFolder: [URL: Set<String>] = [:]
     private var pendingMetadataInspections: [String: UInt64] = [:]
     private var metadataInspectionTask: Task<Void, Never>?
     private var pendingPersistSnapshot: [CachedApplication]?
@@ -43,8 +48,18 @@ final class ApplicationCatalogService: NSObject {
 
     var onCatalogChanged: (([CachedApplication]) -> Void)?
 
-    init(store: CatalogStore) {
+    convenience init(store: CatalogStore) {
+        self.init(
+            store: store,
+            standardRoots: Self.standardApplicationRoots,
+            watchedRoots: Self.writableApplicationRoots
+        )
+    }
+
+    init(store: CatalogStore, standardRoots: [URL], watchedRoots: [URL]) {
         self.store = store
+        self.standardRoots = standardRoots
+        self.watchedRoots = watchedRoots
         super.init()
     }
 
@@ -54,11 +69,29 @@ final class ApplicationCatalogService: NSObject {
 
         Task { [weak self, store] in
             let cached = await store.load()
+            guard let standardRoots = self?.standardRoots else { return }
+            let available = await Task.detached(priority: .utility) {
+                cached.filter { application in
+                    Self.contains(application.path, in: standardRoots)
+                        || FileManager.default.fileExists(atPath: application.path)
+                }
+            }.value
             guard !Task.isCancelled, let self else { return }
             // The cache is the cold-start path. Publish it before beginning filesystem or
             // system search discovery so a returning installation is searchable immediately.
-            self.applyCachedApplications(cached)
-            self.scanStandardLocations()
+            _ = self.mergeApplications(available)
+            self.publishIfChanged(persist: false)
+            if available.count != cached.count {
+                self.enqueuePersistence(self.lastPublishedSnapshot)
+            }
+            self.hasLoadedCache = true
+            // Subscribe before scanning so changes during the initial scan trigger a follow-up.
+            self.folderWatchers = self.watchedRoots.compactMap { root in
+                ApplicationFolderWatcher(root: root) { [weak self] in
+                    self?.requestStandardScan(of: [root])
+                }
+            }
+            self.refresh()
             self.startMetadataQuery()
             self.observeVolumes()
         }
@@ -67,52 +100,51 @@ final class ApplicationCatalogService: NSObject {
     /// A manual refresh deliberately rescans the standard application folders. The live
     /// metadata query remains running; stopping it would cause a second full metadata gather.
     func refresh() {
-        scanStandardLocations()
+        requestStandardScan(of: standardRoots)
     }
 
-    private func applyCachedApplications(_ applications: [CachedApplication]) {
-        let applicable = applications.filter { application in
-            if ApplicationDiscoveryPolicy.isUserFacingLocation(application.path) {
-                return !hasCompletedStandardScan
-                    || standardPaths.contains(application.path)
-                    || metadataPaths.contains(application.path)
-            }
-            return !hasConsumedInitialMetadataResults
-                || metadataPaths.contains(application.path)
-        }
-        _ = mergeApplications(applicable)
-        publishIfChanged(persist: false)
+    private func requestStandardScan(of roots: [URL]) {
+        pendingStandardRoots.formUnion(roots)
+        scanPendingStandardRoots()
     }
 
-    private func scanStandardLocations() {
-        standardScanTask?.cancel()
-        let generation = makeGeneration()
-        standardScanGeneration = generation
-        let roots = Self.standardApplicationRoots
+    private func scanPendingStandardRoots() {
+        guard hasLoadedCache, standardScanTask == nil, !pendingStandardRoots.isEmpty else { return }
+        let roots = Array(pendingStandardRoots)
+        pendingStandardRoots.removeAll()
 
         standardScanTask = Task.detached(priority: .utility) { [weak self] in
             let applications = Self.scan(roots: roots)
             guard !Task.isCancelled else { return }
-            await self?.applyStandardScan(applications, generation: generation)
+            await self?.applyStandardScan(applications, roots: roots)
         }
     }
 
-    private func applyStandardScan(_ applications: [CachedApplication], generation: UInt64) {
-        guard generation == standardScanGeneration else { return }
+    private func applyStandardScan(_ applications: [CachedApplication], roots: [URL]) {
         standardScanTask = nil
-        hasCompletedStandardScan = true
-
         let discoveredPaths = Set(applications.map(\.path))
-        standardPaths = discoveredPaths
 
+        var removedApplication = false
         for path in applicationsByPath.keys where
-            ApplicationDiscoveryPolicy.isUserFacingLocation(path)
-                && !discoveredPaths.contains(path)
-                && !metadataPaths.contains(path) {
+            !discoveredPaths.contains(path) && Self.contains(path, in: roots) {
             applicationsByPath.removeValue(forKey: path)
+            removedApplication = true
         }
-        _ = mergeApplications(applications)
-        publishIfChanged(persist: true)
+        let updatedApplications = mergeApplications(applications)
+        if removedApplication || updatedApplications {
+            publishIfChanged(persist: true)
+        }
+        scanPendingStandardRoots()
+    }
+
+    private func isStandardPath(_ path: String) -> Bool {
+        Self.contains(path, in: standardRoots)
+    }
+
+    nonisolated private static func contains(_ path: String, in roots: [URL]) -> Bool {
+        roots.contains { root in
+            path == root.path || path.hasPrefix(root.path + "/")
+        }
     }
 
     private func startMetadataQuery() {
@@ -170,11 +202,12 @@ final class ApplicationCatalogService: NSObject {
 
     /// The initial gather is the one allowed full-result pass. All subsequent updates use
     /// the inserted/changed/removed arrays attached to the update notification.
-    private func consumeInitialMetadataPaths(_ paths: [String]) {
+    func consumeInitialMetadataPaths(_ paths: [String]) {
         guard !hasConsumedInitialMetadataResults else { return }
         hasConsumedInitialMetadataResults = true
 
-        let gatheredPaths = Set(paths)
+        // A folder scan owns these paths. Spotlight can briefly still list deleted bundles.
+        let gatheredPaths = Set(paths.filter { !isStandardPath($0) })
         metadataPaths = gatheredPaths
 
         var revisions: [String: UInt64] = [:]
@@ -183,7 +216,7 @@ final class ApplicationCatalogService: NSObject {
         }
 
         for path in applicationsByPath.keys where
-            !ApplicationDiscoveryPolicy.isUserFacingLocation(path)
+            !isStandardPath(path)
                 && !gatheredPaths.contains(path) {
             applicationsByPath.removeValue(forKey: path)
         }
@@ -192,8 +225,8 @@ final class ApplicationCatalogService: NSObject {
     }
 
     private func consumeMetadataDelta(added: [String], changed: [String], removed: [String]) {
-        let upsertPaths = Set(added).union(changed)
-        let removedPaths = Set(removed).subtracting(upsertPaths)
+        let upsertPaths = Set(added).union(changed).filter { !isStandardPath($0) }
+        let removedPaths = Set(removed.filter { !isStandardPath($0) }).subtracting(upsertPaths)
         let affectedPaths = upsertPaths.union(removedPaths)
         guard !affectedPaths.isEmpty else { return }
 
@@ -208,8 +241,7 @@ final class ApplicationCatalogService: NSObject {
             pendingMetadataInspections.removeValue(forKey: path)
         }
 
-        for path in removedPaths where
-            !standardPaths.contains(path) {
+        for path in removedPaths {
             applicationsByPath.removeValue(forKey: path)
         }
         let upsertRevisions = revisions.filter { upsertPaths.contains($0.key) }
@@ -264,7 +296,7 @@ final class ApplicationCatalogService: NSObject {
 
             if let application = inspection.application {
                 applicationsByPath[path] = application
-            } else if !standardPaths.contains(path) {
+            } else {
                 applicationsByPath.removeValue(forKey: path)
             }
         }
@@ -315,7 +347,6 @@ final class ApplicationCatalogService: NSObject {
             pendingMetadataInspections.removeValue(forKey: path)
             applicationsByPath.removeValue(forKey: path)
             metadataPaths.remove(path)
-            standardPaths.remove(path)
         }
         publishIfChanged(persist: true)
     }
@@ -343,11 +374,46 @@ final class ApplicationCatalogService: NSObject {
         )
         guard delta.hasChanges else { return }
 
+        updateMetadataFolderWatchers(for: delta.snapshot)
         lastPublishedSnapshot = delta.snapshot
         onCatalogChanged?(delta.snapshot)
         if persist {
             enqueuePersistence(delta.snapshot)
         }
+    }
+
+    private func updateMetadataFolderWatchers(for applications: [CachedApplication]) {
+        var pathsByFolder: [URL: Set<String>] = [:]
+        for application in applications where !isStandardPath(application.path) {
+            let folder = URL(fileURLWithPath: application.path).deletingLastPathComponent()
+            pathsByFolder[folder, default: []].insert(application.path)
+        }
+        metadataApplicationPathsByFolder = pathsByFolder
+
+        for folder in metadataFolderWatchers.keys where pathsByFolder[folder] == nil {
+            metadataFolderWatchers.removeValue(forKey: folder)
+        }
+        for (folder, paths) in pathsByFolder where metadataFolderWatchers[folder] == nil {
+            guard let watcher = ApplicationFolderWatcher(root: folder, includesSubdirectories: false, onChange: { [weak self] in
+                self?.inspectMetadataApplications(in: folder)
+            }) else { continue }
+            metadataFolderWatchers[folder] = watcher
+            // Recheck after subscribing to cover a removal between inspection and subscription.
+            inspectMetadataApplications(paths)
+        }
+    }
+
+    private func inspectMetadataApplications(in folder: URL) {
+        guard let paths = metadataApplicationPathsByFolder[folder] else { return }
+        inspectMetadataApplications(paths)
+    }
+
+    private func inspectMetadataApplications(_ paths: Set<String>) {
+        var revisions: [String: UInt64] = [:]
+        for path in paths {
+            revisions[path] = bumpMetadataRevision(for: path)
+        }
+        queueMetadataInspections(revisions)
     }
 
     /// Keep at most one store operation in flight. If discovery changes again while the actor
@@ -382,16 +448,20 @@ final class ApplicationCatalogService: NSObject {
         return revision
     }
 
-    nonisolated private static let standardApplicationRoots: [URL] = {
+    nonisolated private static let writableApplicationRoots: [URL] = {
         let homeApplications = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Applications", isDirectory: true)
         return [
-            URL(fileURLWithPath: "/System/Applications", isDirectory: true),
             URL(fileURLWithPath: "/Applications", isDirectory: true),
             homeApplications,
-            URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app", isDirectory: true),
         ]
     }()
+
+    nonisolated private static let standardApplicationRoots = writableApplicationRoots + [
+        URL(fileURLWithPath: "/System/Applications", isDirectory: true),
+        URL(fileURLWithPath: ApplicationDiscoveryPolicy.systemUtilitiesPath, isDirectory: true),
+        URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app", isDirectory: true),
+    ]
 
     nonisolated private static func metadataPaths(from value: Any?) -> [String] {
         guard let values = value as? [Any] else { return [] }
@@ -419,7 +489,7 @@ final class ApplicationCatalogService: NSObject {
 
     nonisolated private static func scan(roots: [URL]) -> [CachedApplication] {
         let fileManager = FileManager.default
-        let keys: [URLResourceKey] = [.isApplicationKey, .isDirectoryKey, .contentModificationDateKey]
+        let keys: [URLResourceKey] = [.isHiddenKey, .isSymbolicLinkKey, .contentModificationDateKey]
         var applications: [CachedApplication] = []
         for root in roots where fileManager.fileExists(atPath: root.path) {
             if Task<Never, Never>.isCancelled { break }
@@ -432,11 +502,20 @@ final class ApplicationCatalogService: NSObject {
             guard let enumerator = fileManager.enumerator(
                 at: root,
                 includingPropertiesForKeys: keys,
-                options: [.skipsHiddenFiles, .skipsPackageDescendants]
+                options: [.skipsPackageDescendants]
             ) else { continue }
             for case let url as URL in enumerator {
                 if Task<Never, Never>.isCancelled { return applications }
-                guard url.pathExtension.lowercased() == "app" else { continue }
+                let isApplicationPath = url.pathExtension.lowercased() == "app"
+                // macOS and other installers can expose launchable apps as hidden links.
+                // Keep their public paths while continuing to prune hidden directories.
+                if let values = try? url.resourceValues(forKeys: [.isHiddenKey, .isSymbolicLinkKey]),
+                   values.isHidden == true,
+                   !(isApplicationPath && values.isSymbolicLink == true) {
+                    enumerator.skipDescendants()
+                    continue
+                }
+                guard isApplicationPath else { continue }
                 if let application = application(atPath: url.path) {
                     applications.append(application)
                 }
@@ -481,5 +560,80 @@ final class ApplicationCatalogService: NSObject {
             displayName: name,
             modifiedAt: modifiedAt
         )
+    }
+}
+
+@MainActor
+private final class ApplicationFolderWatcher {
+    private let rootPath: String
+    private let includesSubdirectories: Bool
+    private let onChange: () -> Void
+    private var stream: FSEventStreamRef?
+
+    init?(root: URL, includesSubdirectories: Bool = true, onChange: @escaping () -> Void) {
+        rootPath = root.resolvingSymlinksInPath().path
+        self.includesSubdirectories = includesSubdirectories
+        self.onChange = onChange
+        var context = FSEventStreamContext()
+        context.info = Unmanaged.passUnretained(self).toOpaque()
+        let options = FSEventStreamCreateFlags(
+            kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagWatchRoot
+        )
+        guard let stream = FSEventStreamCreate(
+            nil,
+            { _, info, count, paths, flags, _ in
+                guard let info else { return }
+                let paths = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as NSArray
+                let watcher = Unmanaged<ApplicationFolderWatcher>.fromOpaque(info).takeUnretainedValue()
+                MainActor.assumeIsolated {
+                    if (0..<count).contains(where: { watcher.affectsApps(path: paths[$0] as? String, flags: flags[$0]) }) {
+                        watcher.onChange()
+                    }
+                }
+            },
+            &context,
+            [root.path] as CFArray,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            0.2,
+            options
+        ) else { return nil }
+
+        FSEventStreamSetDispatchQueue(stream, .main)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            return nil
+        }
+        self.stream = stream
+    }
+
+    private func affectsApps(path: String?, flags: FSEventStreamEventFlags) -> Bool {
+        let rescanFlags = FSEventStreamEventFlags(
+            kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged
+        )
+        if flags & rescanFlags != 0 { return true }
+        guard let path else { return false }
+
+        if !includesSubdirectories {
+            if path == rootPath || path == rootPath + "/" { return true }
+            guard path.hasPrefix(rootPath + "/"),
+                  let child = path.dropFirst(rootPath.count + 1).split(separator: "/").first,
+                  child.lowercased().hasSuffix(".app")
+            else { return false }
+        }
+
+        // A bundle can become valid after its directory first appears.
+        // Ignore writes below Contents that cannot change discovery.
+        guard let bundleEnd = path.range(of: ".app/", options: .caseInsensitive)
+        else { return true }
+        let suffix = path[bundleEnd.upperBound...]
+        return suffix.isEmpty || suffix == "Contents" || suffix == "Contents/"
+    }
+
+    isolated deinit {
+        guard let stream else { return }
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
     }
 }
