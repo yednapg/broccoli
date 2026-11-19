@@ -15,6 +15,7 @@ private enum SearchFieldCommand {
     case cancel
     case dismiss
     case cycleCategory(forward: Bool)
+    case toggleFileTypes
 }
 
 /// Control-Tab and Control-Shift-Tab step through the category chips. Tab already enters
@@ -53,30 +54,13 @@ enum LauncherNumericShortcut {
         guard (0..<limit(visibleResultCount: visibleResultCount)).contains(row) else { return nil }
         return "⌘\(row + 1)"
     }
-}
 
-struct LauncherScrollAccumulator {
-    private(set) var accumulatedDeltaY: CGFloat = 0
-
-    mutating func consume(
-        deltaY: CGFloat,
-        precise: Bool,
-        began: Bool,
-        ended: Bool
-    ) -> [Bool] {
-        if began { accumulatedDeltaY = 0 }
-        accumulatedDeltaY += deltaY
-        let threshold: CGFloat = precise ? 12 : 1
-        let maximumSteps = 1
-        var moves: [Bool] = []
-        while abs(accumulatedDeltaY) >= threshold, moves.count < maximumSteps {
-            let movesUp = accumulatedDeltaY > 0
-            moves.append(movesUp)
-            accumulatedDeltaY += movesUp ? -threshold : threshold
-        }
-        accumulatedDeltaY = min(threshold * 2, max(-threshold * 2, accumulatedDeltaY))
-        if ended { accumulatedDeltaY = 0 }
-        return moves
+    /// The wheel can leave partial rows at either edge. Those rows get no shortcut.
+    static func fullyVisibleRows(offset: CGFloat, pitch: CGFloat, count: Int) -> Range<Int> {
+        guard pitch > 0, count > 0 else { return 0..<0 }
+        let first = max(0, Int(ceil((offset - 0.5) / pitch)))
+        let end = max(first, Int(floor((offset + 0.5) / pitch)) + count)
+        return first..<end
     }
 }
 
@@ -705,6 +689,13 @@ final class LauncherSearchScopeTokenView: NSView {
     static let cornerRadius: CGFloat = 8
 
     private let label = NSTextField(labelWithString: "")
+    var onPress: ((LauncherSearchScopeTokenView) -> Void)? {
+        didSet {
+            setAccessibilityElement(onPress != nil)
+            setAccessibilityRole(.menuButton)
+            setAccessibilityLabel("File Search Types")
+        }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -749,7 +740,19 @@ final class LauncherSearchScopeTokenView: NSView {
         layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.10).cgColor
     }
 
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        onPress != nil && super.hitTest(point) != nil ? self : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onPress?(self)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let onPress else { return false }
+        onPress(self)
+        return true
+    }
 }
 
 /// Draws the search field's magnifier and clear button in a layer of their own, so that ink
@@ -966,7 +969,8 @@ final class LauncherNativeSearchField: NSSearchField {
     private var inlineSuggestionAccessibilityLabel: String?
     private var inlineSuggestionAllowsTruncation = true
     private var selectedResult: LauncherSearchFieldResult?
-    var suppressCompletion = false { didSet { layoutCompletion() } }
+    private var lastEditedQuery = ""
+    private(set) var suppressCompletion = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -980,7 +984,14 @@ final class LauncherNativeSearchField: NSSearchField {
 
     /// Called from the text-change callback, so placeholder visibility follows the query
     /// without overriding `stringValue`, which AppKit reads on every keystroke.
-    func noteQueryChanged() {
+    func noteQueryChanged(isEditing: Bool = false) {
+        let query = stringValue
+        if !isEditing || query != lastEditedQuery {
+            // A completion can replace the deleted letter on screen and hide the caret,
+            // making a successful Backspace look like it did nothing.
+            suppressCompletion = isEditing && query.count < lastEditedQuery.count
+            lastEditedQuery = query
+        }
         updateCenteredPlaceholderVisibility()
         needsLayout = true
     }
@@ -1140,8 +1151,9 @@ final class LauncherNativeSearchField: NSSearchField {
     /// Shows a scope token after the magnifier, or removes it. The magnifier stays put.
     /// The cell reserves the token's width, so the text, caret, placeholder, and inline
     /// suggestion follow the token through the shared search geometry.
-    func setScope(_ title: String?) {
+    func setScope(_ title: String?, onPress: ((LauncherSearchScopeTokenView) -> Void)? = nil) {
         scopeTokenView.title = title ?? ""
+        scopeTokenView.onPress = onPress
         scopeTokenView.isHidden = title == nil
         (cell as? LauncherNativeSearchFieldCell)?.leadingAccessoryWidth = searchGeometry.leadingAccessoryWidth
         needsLayout = true
@@ -1697,6 +1709,7 @@ enum LauncherNativeSearchFieldStyle {
 
 private final class LauncherPanel: NSPanel {
     var onCommand: ((SearchFieldCommand) -> Void)?
+    var offersFileTypeShortcut = false
     var numericShortcutLimit = LauncherNumericShortcut.maximum
     /// Return `true` to consume the mouse-down and hand the move to Window Server.
     var onPotentialMove: ((NSEvent) -> Bool)?
@@ -1849,6 +1862,12 @@ private final class LauncherPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { onCommand?(.cancel) }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if offersFileTypeShortcut,
+           event.modifierFlags.intersection([.command, .shift, .option, .control]) == [.command, .shift],
+           event.charactersIgnoringModifiers?.lowercased() == "t" {
+            onCommand?(.toggleFileTypes)
+            return true
+        }
         if let forward = LauncherCategoryShortcut.direction(for: event) {
             onCommand?(.cycleCategory(forward: forward))
             return true
@@ -1877,26 +1896,15 @@ private final class LauncherPanel: NSPanel {
     }
 }
 
-/// Trackpad and mouse-wheel scrolling walks the selection the same way the arrow keys do.
-/// The highlight stays inside the visible rows. Once it is on the first or last visible row,
-/// another step scrolls the list so the next match takes that same slot.
 private final class LauncherResultsScrollView: NSScrollView {
-    var onSelectionStep: ((Bool) -> Void)?
-    private var accumulator = LauncherScrollAccumulator()
+    var onScroll: (() -> Void)?
+    private var lastOriginY: CGFloat = 0
 
-    override func scrollWheel(with event: NSEvent) {
-        // Momentum after the fingers lift is the system fling. Walking the highlight
-        // through that fling is what made one flick race down the list.
-        guard event.momentumPhase == [] else { return }
-        let moves = accumulator.consume(
-            deltaY: event.scrollingDeltaY,
-            precise: event.hasPreciseScrollingDeltas,
-            began: event.phase == .began,
-            ended: event.phase == .ended || event.momentumPhase == .ended
-        )
-        for movesUp in moves {
-            onSelectionStep?(movesUp)
-        }
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+        super.reflectScrolledClipView(clipView)
+        guard clipView === contentView, clipView.bounds.minY != lastOriginY else { return }
+        lastOriginY = clipView.bounds.minY
+        onScroll?()
     }
 }
 
@@ -1996,6 +2004,9 @@ final class ResultRowView: NSTableCellView {
     private var titleCenterConstraint: NSLayoutConstraint!
     private var shortcutCenterConstraint: NSLayoutConstraint!
     private var shortcutTrailingConstraint: NSLayoutConstraint!
+    private var fileHintWidth: NSLayoutConstraint!
+    private var fileHintFullWidth: CGFloat = 0
+    private var fileHintSymbolWidth: CGFloat = 0
     private var titleToShortcutConstraint: NSLayoutConstraint!
     private var subtitleToShortcutConstraint: NSLayoutConstraint!
     private var titleToEdgeConstraint: NSLayoutConstraint!
@@ -2106,6 +2117,8 @@ final class ResultRowView: NSTableCellView {
             equalTo: trailingAnchor,
             constant: -12
         )
+        fileHintWidth = shortcutLabel.widthAnchor.constraint(equalToConstant: LauncherThemeDescriptor.minimumShortcutWidth)
+        fileHintWidth.priority = .init(999)
         iconLeadingConstraint = iconSlot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4)
         iconWidthConstraint = iconSlot.widthAnchor.constraint(equalToConstant: 40)
         iconHeightConstraint = iconSlot.heightAnchor.constraint(equalToConstant: 40)
@@ -2143,9 +2156,31 @@ final class ResultRowView: NSTableCellView {
             subtitleToShortcutConstraint,
             shortcutTrailingConstraint,
             shortcutCenterConstraint,
-            shortcutLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 38),
+            shortcutLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: LauncherThemeDescriptor.minimumShortcutWidth),
         ])
         updateColors()
+    }
+
+    override func layout() {
+        updateFileHintWidth()
+        super.layout()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateFileHintWidth()
+    }
+
+    private func updateFileHintWidth() {
+        guard fileHintWidth?.isActive == true else { return }
+        let available = bounds.width - iconLeadingConstraint.constant - iconWidthConstraint.constant
+            - titleLeadingConstraint.constant + shortcutTrailingConstraint.constant
+            + titleToShortcutConstraint.constant - LauncherThemeDescriptor.minimumTitleWidthBesideFileHint
+        let fullHintFits = bounds.width == 0 || available >= fileHintFullWidth
+        let text = fullHintFits ? "↩ Open" : "↩"
+        let width = fullHintFits ? fileHintFullWidth : fileHintSymbolWidth
+        if shortcutLabel.stringValue != text { shortcutLabel.stringValue = text }
+        if fileHintWidth.constant != width { fileHintWidth.constant = width }
     }
 
     private func installedTabHint() -> LauncherTabHintView {
@@ -2473,20 +2508,20 @@ final class ResultRowView: NSTableCellView {
         resultIcon.contentTintColor = nil
         resultIcon.image = Self.displayedIcon(icon, for: result.entry, theme: theme)
         titleLabel.stringValue = theme.displayedTitle(for: result.entry)
-        let locationLine = usesLiquidGlassLayout
-            ? LauncherApplicationLocation.line(for: result.entry)
-            : nil
-        subtitleLabel.stringValue = confirmation
-            ? "Press Return again to confirm"
-            : (locationLine ?? result.entry.subtitle)
-        // Liquid Glass keeps one title for settings, actions, clipboard, and files.
-        // When subtitles are enabled, an application adds the location the catalog
-        // stored, stopping short of the shortcut column. Confirmation stays visible
-        // because it is required feedback rather than metadata.
-        let showsSubtitle = confirmation || {
-            if usesLiquidGlassLayout { return theme.showsSubtitles && locationLine != nil }
-            return theme.showsSubtitles && !result.entry.subtitle.isEmpty
-        }()
+        let kind = LauncherSubtitleKind(entry: result.entry)
+        let showsRequiredDetails = (result.entry.kind == .file && kind == nil)
+            || result.entry.kind == .status || result.entry.kind == .appContent
+            || result.entry.id == "app-search-status"
+            || result.entry.id.hasPrefix("calculator:choice:")
+        let subtitle = if confirmation {
+            "Press Return again to confirm"
+        } else if showsRequiredDetails || kind.map(theme.subtitleKinds.contains) == true {
+            LauncherApplicationLocation.line(for: result.entry) ?? result.entry.subtitle
+        } else {
+            ""
+        }
+        subtitleLabel.stringValue = subtitle
+        let showsSubtitle = !subtitle.isEmpty
         let shortcut = LauncherNumericShortcut.label(
             forRow: shortcutSlot ?? row,
             visibleResultCount: theme.visibleResultCount
@@ -2587,6 +2622,7 @@ final class ResultRowView: NSTableCellView {
 
     func setShortcutBadge(_ text: String?) {
         numericShortcut = text
+        if selected, case .file = returnHintTarget { return }
         shortcutLabel.stringValue = LauncherReturnHint.badge(
             for: returnHintTarget, selected: selected, numeric: text) ?? ""
     }
@@ -2638,13 +2674,23 @@ final class ResultRowView: NSTableCellView {
         shortcutLabel.stringValue = LauncherReturnHint.badge(
             for: returnHintTarget, selected: selected, numeric: numericShortcut) ?? ""
         let help = LauncherTabHint.accessibilityHelp(
-            subtitle: subtitleLabel.stringValue,
+            subtitle: subtitleLabel.isHidden ? "" : subtitleLabel.stringValue,
             phrase: returnPhrase == nil && selected ? tabHintPhrase : nil)
         var actionHelp = returnPhrase.map {
             help + (help.isEmpty ? "" : ". ") + "Press Return to " + $0.lowercased()
         } ?? help
         if selected, case .file = returnHintTarget {
             actionHelp += ". Press Command-Return to reveal in Finder"
+            shortcutLabel.stringValue = "↩"
+            fileHintSymbolWidth = max(LauncherThemeDescriptor.minimumShortcutWidth,
+                                      ceil(shortcutLabel.intrinsicContentSize.width))
+            shortcutLabel.stringValue = "↩ Open"
+            fileHintFullWidth = max(LauncherThemeDescriptor.minimumShortcutWidth,
+                                    ceil(shortcutLabel.intrinsicContentSize.width))
+            fileHintWidth.isActive = true
+            updateFileHintWidth()
+        } else {
+            fileHintWidth.isActive = false
         }
         setAccessibilityHelp(actionHelp)
         let next: TrailingContent = if selected, tabHintPhrase != nil, returnPhrase == nil {
@@ -2867,6 +2913,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     /// Reuse it when theme geometry changes so an answer can move between field and row.
     private var appliedSearchResults: [RankedResult] = []
     private var appliedCategoryChips = LauncherCategoryChips.none
+    private var appliedResizePolicy = LauncherResultResizePolicy.standard
     /// The chips above the rows. The coordinator owns the filter; this is what it last showed.
     private var categoryChips = LauncherCategoryChips.none
     private var inlineSuggestion: RankedResult?
@@ -2881,6 +2928,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     /// Replaces the bottom constraint while a growth reveals rows or a full collapse clips them.
     private var resultsMotionHeightConstraint: NSLayoutConstraint?
     private var currentMode: LauncherMode = .main
+    private var fileTypesUsesAll: Bool?
     private var presentationSessionActive = false
     /// Queued responder work belongs to one opening, never a later reopening or drag.
     private var presentationGeneration: UInt64 = 0
@@ -2892,8 +2940,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private var isApplyingSelection = false
     /// The newest committed geometry whose motion has not started yet. Result changes coalesce
     /// here so a burst of keystrokes schedules one transition instead of one per key.
-    private var pendingExpansionTarget: NSRect?
-    private var pendingExpansionStartTime: CFTimeInterval?
+    private var pendingResize: LauncherPendingResize?
     /// The rows already on screen stay mounted while a collapse clips them away. Clearing
     /// them first left an empty expanded surface, and only then did the window shrink.
     /// A shorter list keeps its surplus rows here until that clip finishes.
@@ -2936,6 +2983,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     var onQueryChanged: ((String) -> Void)?
     var onExecute: ((RankedResult) -> Void)?
+    var onEnterAppSearch: ((AppSearchScope) -> Void)?
     /// Runs for every completed launcher presentation, including dispatch paths that
     /// intentionally suppress `onDismiss` so the previous application is not reactivated.
     var onDidHide: (() -> Void)?
@@ -2953,6 +3001,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     var onOriginCommitted: ((Double, Double) -> Void)?
     var onCategorySelected: ((LauncherResultCategory) -> Void)?
     var onCycleCategory: ((Bool) -> Void)?
+    var onPrepareResultInteraction: (() -> Void)?
+    var onChangeFileTypes: ((Bool) -> Void)?
 
     init(
         environmentProvider: @escaping @MainActor () -> LauncherAppearanceEnvironment = { .current },
@@ -3014,7 +3064,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     var mountedResultRowCount: Int { tableView.numberOfRows }
     /// True while a sanctioned height transition is scheduled, coalescing, or in flight.
     var isExpansionAnimationInFlight: Bool {
-        resizeAnimation != nil || pendingExpansionTarget != nil || heightSpring != nil
+        resizeAnimation != nil || pendingResize != nil || heightSpring != nil
     }
     /// True while Liquid Glass's appearance pop is still moving the panel's sides.
     var isAppearMotionInFlight: Bool { appearMotion != nil }
@@ -3102,7 +3152,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         updateModeChrome()
         lastAppliedQuery = searchField.stringValue
         apply(appliedSearchResults, preservingSelection: true, categoryChips: appliedCategoryChips,
-              preservedSelectionID: selectedID)
+              preservedSelectionID: selectedID, resizePolicy: appliedResizePolicy)
         scrollView.contentView.scroll(to: scrollOrigin)
         scrollView.reflectScrolledClipView(scrollView.contentView)
         nativeSearchField.needsDisplay = true
@@ -3199,23 +3249,61 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         panel.setFrame(preparedFrame, display: false)
         syncWindowCornerMask()
         configureContent()
-        apply(appliedSearchResults, preservingSelection: true, categoryChips: appliedCategoryChips)
+        apply(appliedSearchResults, preservingSelection: true, categoryChips: appliedCategoryChips,
+              resizePolicy: appliedResizePolicy)
         if panel.isVisible { position(on: panel.screen) }
     }
 
+    /// Drop private result/query values after a scoped session has left the screen.
+    func discardAppSearchContent() {
+        guard case .appSearch = currentMode, !panel.isVisible else { return }
+        results = []
+        appliedSearchResults = []
+        rowsHeldForClip = []
+        inlineSuggestion = nil
+        searchField.stringValue = ""
+        tableView.reloadData()
+    }
+
     func setMode(_ mode: LauncherMode, initialQuery: String = "") {
+        if case .appSearch = currentMode {
+            // A mode transition must not retain private rows for collapse animation.
+            results = []
+            rowsHeldForClip = []
+            holdsRowsForCollapse = false
+            tableView.reloadData()
+        }
         currentMode = mode
+        switch mode {
+        case .fileSearch: break
+        case .main, .clipboard, .appSearch: fileTypesUsesAll = nil
+        }
         liquidResultsExpanded = false
         confirmationEntryID = nil
         searchField.stringValue = initialQuery
         appliedSearchResults = []
         appliedCategoryChips = .none
+        appliedResizePolicy = .standard
         nativeSearchField.noteQueryChanged()
         inlineSuggestion = nil
         updateInlineSuggestionPresentation()
         updateModeChrome()
         updateSearchFieldResult()
         focusSearchField()
+    }
+
+    func updateFileTypeOption(isAvailable: Bool, usesAllTypes: Bool) {
+        let option = isAvailable ? usesAllTypes : nil
+        guard fileTypesUsesAll != option else { return }
+        fileTypesUsesAll = option
+        updateModeChrome()
+    }
+
+    func mainResultsWouldShrink(_ results: [RankedResult]) -> Bool {
+        guard panel.isVisible else { return false }
+        let count = results.count { $0.entry.kind != .status }
+        let height = theme.panelHeight(resultCount: count, showsCategoryRow: theme.showsCategoryChips && count > 0)
+        return height + 1 < (activeResizeTarget ?? panel.frame.height)
     }
 
     func prepareIcons(for entries: [SearchEntry], resolveNativeSettings: Bool = true) {
@@ -3244,12 +3332,14 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         for row in preparedResultRows { row.discardClipboardContent(except: validIDs) }
         if searchFieldIconMemo?.kind == .clipboard { searchFieldIconMemo = nil }
         guard removedRows else { return }
+        let selectedID = selectedResultID
         // Deleted history must not be retained by the normal collapsing-row animation.
         cancelPendingPanelMotion()
         results.removeAll(where: wasRemoved)
         rowsHeldForClip.removeAll(where: wasRemoved)
         holdsRowsForCollapse = false
-        apply(appliedSearchResults, preservingSelection: true, categoryChips: appliedCategoryChips)
+        apply(appliedSearchResults, categoryChips: appliedCategoryChips, preservedSelectionID: selectedID,
+              resizePolicy: appliedResizePolicy)
         for row in preparedResultRows { row.discardClipboardContent(except: validIDs) }
     }
 
@@ -3296,6 +3386,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         results = []
         appliedSearchResults = []
         appliedCategoryChips = .none
+        appliedResizePolicy = .standard
         categoryChips = .none
         categoryBar.configure(categoryChips, theme: theme)
         lastAppliedQuery = nil
@@ -3444,7 +3535,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         _ results: [RankedResult],
         preservingSelection: Bool = false,
         categoryChips: LauncherCategoryChips = .none,
-        preservedSelectionID: String? = nil
+        preservedSelectionID: String? = nil,
+        resizePolicy: LauncherResultResizePolicy = .standard
     ) {
         // Search completions can arrive inside another AppKit animation context. All row,
         // glass, and window changes belong to one nonanimated update, including selection.
@@ -3454,15 +3546,18 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         defer { NSAnimationContext.endGrouping() }
         appliedSearchResults = results
         appliedCategoryChips = categoryChips
+        appliedResizePolicy = resizePolicy
         let query = searchField.stringValue
         let shouldResetScroll = query != lastAppliedQuery
         lastAppliedQuery = query
+        let selectionWasVisible = isResultRowFullyVisible(tableView.selectedRow)
         // A new query starts on its best match. Carrying the previous pick over let it land
         // below the visible rows while the list scrolled back to the top. Refreshes of the
         // same query, such as streamed file matches, keep the user's selection.
         let selectedEntryID: String? = if let preservedSelectionID { preservedSelectionID }
         else if preservingSelection,
                                           !shouldResetScroll,
+                                          !holdsRowsForCollapse,
                                           self.results.indices.contains(tableView.selectedRow) {
             self.results[tableView.selectedRow].entry.id
         } else {
@@ -3504,7 +3599,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let nextResults = suppressesEmptyMainResults ? [] : visibleResults
         let mountedResults = self.results + rowsHeldForClip
-        let canClipRows = panel.isVisible && cachedExpansionAnimationDuration > 0
+        // Ordinary search installs only the current result set, including when it is
+        // shorter. Surplus rows from the previous query must not appear below it.
+        let canClipRows = resizePolicy == .standard && panel.isVisible && cachedExpansionAnimationDuration > 0
         // A narrowed category with no rows keeps the chips over an empty list. It is not
         // a collapse, so the mounted rows are not held for the window edge to clip.
         let keepsEmptyCategory = theme.showsCategoryChips
@@ -3556,7 +3653,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             }
             if shouldResetScroll {
                 resetTableScrollPosition()
-            } else {
+            } else if selectionWasVisible {
                 scrollSelectedRowVisible()
             }
         }
@@ -3665,7 +3762,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             row: row,
             selected: !isHeldRow && tableView.selectedRow == row,
             theme: theme,
-            shortcutSlot: isHeldRow ? LauncherNumericShortcut.maximum : row - firstFullyVisibleResultRow()
+            shortcutSlot: isHeldRow ? LauncherNumericShortcut.maximum : shortcutSlot(for: row)
         )
         return view
     }
@@ -3680,7 +3777,8 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        let selectable = results.indices.contains(row) && results[row].entry.kind != .status
+        let selectable = !holdsRowsForCollapse && resultsBelongToQuery
+            && results.indices.contains(row) && results[row].entry.kind != .status
         guard selectable else { return false }
         noteUserDirectedSelection()
         if tableView.selectedRow == row {
@@ -3693,6 +3791,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         _ tableView: NSTableView,
         selectionIndexesForProposedSelection proposedSelectionIndexes: IndexSet
     ) -> IndexSet {
+        guard resultsBelongToQuery else { return tableView.selectedRowIndexes }
         guard let row = proposedSelectionIndexes.first,
               proposedSelectionIndexes.count == 1,
               results.indices.contains(row),
@@ -3707,7 +3806,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     func controlTextDidChange(_ obj: Notification) {
-        nativeSearchField.noteQueryChanged()
+        nativeSearchField.noteQueryChanged(isEditing: true)
         confirmationEntryID = nil
         if searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             liquidResultsExpanded = false
@@ -3909,17 +4008,17 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = tableView
         scrollView.drawsBackground = false
-        // Wheel and trackpad input walks the selection instead of pixel-scrolling. The scroll
-        // view still clips the result list and reveals the next row once the highlight is
-        // already on the first or last visible slot.
-        scrollView.hasVerticalScroller = false
+        scrollView.scrollerStyle = .overlay
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.verticalScrollElasticity = .none
         scrollView.hasHorizontalScroller = false
         scrollView.automaticallyAdjustsContentInsets = false
         // Bottom breathing room is already part of desiredPanelHeight. Applying it here too
         // makes the document slightly taller than the viewport and causes the visible jump.
         scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
-        scrollView.onSelectionStep = { [weak self] movesUp in
-            self?.handle(movesUp ? .up : .down)
+        scrollView.onScroll = { [weak self] in
+            self?.refreshShortcutBadges()
         }
         content.addSubview(scrollView)
         categoryBar.translatesAutoresizingMaskIntoConstraints = false
@@ -4019,6 +4118,23 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     private func handle(_ command: SearchFieldCommand) {
         switch command {
+        case .up, .down, .execute, .enterSelectedMode, .reveal, .executeIndex:
+            onPrepareResultInteraction?()
+            guard resultsBelongToQuery else { return }
+        default: break
+        }
+        if holdsRowsForCollapse {
+            switch command {
+            case .up, .down, .enterSelectedMode, .reveal, .executeIndex: return
+            case .execute:
+                if let inlineSuggestion, inlineSuggestion.entry.target != .none {
+                    onExecute?(inlineSuggestion)
+                }
+                return
+            default: break
+            }
+        }
+        switch command {
         case .up:
             revealCompactLiquidResultsIfNeeded()
             noteUserDirectedSelection()
@@ -4053,7 +4169,11 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             }
         case .enterSelectedMode:
             guard let selected = selectedModeResult() else { return }
-            onExecute?(selected)
+            if case .appSearch(let scope, _) = LauncherModeController.modeEnteredByTab(on: selected.entry) {
+                onEnterAppSearch?(scope)
+            } else {
+                onExecute?(selected)
+            }
         case .reveal:
             let row = max(0, tableView.selectedRow)
             guard results.indices.contains(row) else { return }
@@ -4064,6 +4184,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             let row = firstFullyVisibleResultRow() + slot
             guard slot < LauncherNumericShortcut.limit(visibleResultCount: theme.visibleResultCount),
                   results.indices.contains(row),
+                  shortcutSlot(for: row) == slot,
                   results[row].entry.kind != .status else { return }
             tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             refreshSelectionAppearance()
@@ -4074,7 +4195,13 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             if let onCancel { onCancel() } else { dismiss() }
         case .cycleCategory(let forward):
             onCycleCategory?(forward)
+        case .toggleFileTypes:
+            if let usesAll = fileTypesUsesAll { onChangeFileTypes?(!usesAll) }
         }
+    }
+
+    private var resultsBelongToQuery: Bool {
+        currentMode != .main || lastAppliedQuery == query
     }
 
     private func focusSearchField(movingCaretToEnd: Bool = true) {
@@ -4107,6 +4234,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     private func updateModeChrome() {
+        panel.offersFileTypeShortcut = fileTypesUsesAll != nil
         let placeholder: String
         switch currentMode {
         case .main:
@@ -4114,8 +4242,17 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             // Minimal's collapsed bar is only the caret. The words appear when typing.
             placeholder = LauncherNativeSearchFieldStyle.mainPlaceholderText(for: theme.design)
         case .fileSearch:
-            nativeSearchField.setScope("Files")
-            placeholder = "Search names and paths"
+            if let usesAll = fileTypesUsesAll {
+                nativeSearchField.setScope(usesAll ? "All Types ▾" : "Files ▾") { [weak self] token in
+                    self?.showFileTypeMenu(at: token)
+                }
+            } else {
+                nativeSearchField.setScope("Files")
+            }
+            placeholder = "Search files and document contents"
+        case .appSearch(let scope, _):
+            nativeSearchField.setScope(scope.title)
+            placeholder = "Search \(scope.title)"
         case .clipboard:
             nativeSearchField.setScope("Clipboard")
             placeholder = "Filter history"
@@ -4123,7 +4260,11 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         searchField.setAccessibilityLabel(currentMode.searchTitle)
         let help: String = switch currentMode {
         case .main: "Type to search applications, settings, and actions"
-        case .fileSearch: "Type to search file names and paths in your selected search locations"
+        case .fileSearch:
+            fileTypesUsesAll == nil
+                ? "Type to search file names and paths in your selected search locations"
+                : "Type to search file names and paths. Press Shift-Command-T to switch file types."
+        case .appSearch(let scope, _): "Type to search \(scope.title). Press Return to open a result. Escape returns to global search."
         case .clipboard: "Type to filter clipboard history. Press Return to copy the selected item"
         }
         searchField.setAccessibilityHelp(help)
@@ -4140,10 +4281,28 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         }
     }
 
+    private func showFileTypeMenu(at token: LauncherSearchScopeTokenView) {
+        guard let usesAll = fileTypesUsesAll else { return }
+        let menu = NSMenu()
+        for (title, allTypes) in [("Use File Type Settings", false), ("All Types", true)] {
+            let item = NSMenuItem(title: title, action: #selector(pickFileTypes(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = allTypes ? 1 : 0
+            item.state = usesAll == allTypes ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: token.bounds.minX, y: token.bounds.minY), in: token)
+    }
+
+    @objc private func pickFileTypes(_ item: NSMenuItem) {
+        onChangeFileTypes?(item.tag == 1)
+    }
+
     /// The search field shows the selected row's icon and completes its title. The table's
     /// selection stays the only selection; the field follows it.
     private func updateSearchFieldResult() {
-        let selected = results.indices.contains(tableView.selectedRow) ? results[tableView.selectedRow] : nil
+        let selected = !holdsRowsForCollapse && results.indices.contains(tableView.selectedRow)
+            ? results[tableView.selectedRow] : nil
         let result = LauncherSearchFieldAccessoryPolicy.accessoryResult(
             selected: selected,
             showsAccessories: theme.showsSearchResultAccessories,
@@ -4253,51 +4412,45 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
 
     private func scrollSelectedRowVisible() {
         let row = tableView.selectedRow
-        guard results.indices.contains(row) else { return }
-        let unit = theme.rowHeight + theme.rowSpacing
-        guard unit > 0 else { return }
-        let visibleCount = max(1, theme.visibleResultCount)
-        let currentFirst = alignedFirstVisibleRow(unit: unit)
-        let targetFirst: Int
-        if row < currentFirst {
-            targetFirst = row
-        } else if row > currentFirst + visibleCount - 1 {
-            targetFirst = row - visibleCount + 1
-        } else {
-            targetFirst = currentFirst
-        }
-        let maxFirst = max(0, results.count - visibleCount)
-        let originY = CGFloat(min(max(0, targetFirst), maxFirst)) * unit
-        if abs(scrollView.contentView.bounds.origin.y - originY) > 0.5 {
-            scrollView.contentView.scroll(to: NSPoint(x: 0, y: originY))
-            scrollView.reflectScrolledClipView(scrollView.contentView)
-        }
+        guard results.indices.contains(row), row < tableView.numberOfRows else { return }
+        tableView.scrollRowToVisible(row)
         refreshShortcutBadges()
+    }
+
+    private func isResultRowFullyVisible(_ row: Int) -> Bool {
+        guard results.indices.contains(row), row < tableView.numberOfRows else { return false }
+        let visible = scrollView.documentVisibleRect
+        let rect = tableView.rect(ofRow: row)
+        return rect.minY >= visible.minY - 0.5 && rect.maxY <= visible.maxY + 0.5
     }
 
     /// ⌘1 is whichever result is in the top slot. Only the badge text changes.
     private func refreshShortcutBadges() {
-        let first = firstFullyVisibleResultRow()
         for row in 0..<min(results.count, tableView.numberOfRows) {
             guard let view = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ResultRowView else { continue }
             let text = results[row].entry.kind == .status || !theme.showsShortcuts
                 ? nil
                 : LauncherNumericShortcut.label(
-                    forRow: row - first,
+                    forRow: shortcutSlot(for: row),
                     visibleResultCount: theme.visibleResultCount
                 )
             view.setShortcutBadge(text)
         }
     }
 
-    private func alignedFirstVisibleRow(unit: CGFloat) -> Int {
-        Int((scrollView.contentView.bounds.origin.y / unit).rounded())
+    private func firstFullyVisibleResultRow() -> Int {
+        fullyVisibleShortcutRows.lowerBound
     }
 
-    private func firstFullyVisibleResultRow() -> Int {
-        let unit = theme.rowHeight + theme.rowSpacing
-        guard unit > 0 else { return 0 }
-        return min(max(0, alignedFirstVisibleRow(unit: unit)), max(0, results.count - 1))
+    private func shortcutSlot(for row: Int) -> Int {
+        let visible = fullyVisibleShortcutRows
+        return visible.contains(row) ? row - visible.lowerBound : LauncherNumericShortcut.maximum
+    }
+
+    private var fullyVisibleShortcutRows: Range<Int> {
+        LauncherNumericShortcut.fullyVisibleRows(offset: resultsScrollOffset,
+                                                  pitch: theme.rowHeight + theme.rowSpacing,
+                                                  count: theme.visibleResultCount)
     }
 
     private func updateResultsGeometry() {
@@ -4371,26 +4524,41 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         if headerSeparator.alphaValue != alpha { headerSeparator.alphaValue = alpha }
     }
 
+    private var activeResizeTarget: CGFloat? {
+        heightSpring.map { CGFloat($0.target) } ?? resizeTargetHeight
+    }
+
     private func resizePanel(to height: CGFloat, display: Bool) {
-        // Catalog/icon refreshes can publish the same height while it is still growing.
-        // Keep that motion's original deadline instead of restarting its ease-out tail.
-        if theme.design == .minimal, display, panel.isVisible,
-           cachedExpansionAnimationDuration > 0,
-           (pendingExpansionTarget?.height ?? resizeTargetHeight) == height {
+        let activeTarget = activeResizeTarget
+        // A shorter ordinary list and its height commit together. Animating that
+        // reduction would expose empty glass below the new rows during the motion.
+        let fitsImmediately = appliedResizePolicy == .ordinarySearch
+            && height < max(panel.frame.height, activeTarget ?? 0)
+        let motionEnabled = display && panel.isVisible && cachedExpansionAnimationDuration > 0 && !fitsImmediately
+        // A file batch or catalog refresh can land without changing the viewport height.
+        // Keep the current animation instead of retargeting its spring to the same place.
+        if motionEnabled, activeTarget == height {
+            expansionFlush?.cancel()
+            expansionFlush = nil
+            pendingResize = nil
             return
         }
         let frame = LauncherPanelGeometry.resizing(panel.frame, toHeight: height)
         // A spring passing through the new height still has velocity to spend; retarget it
         // rather than stopping the window dead.
-        let shouldAnimate = display && panel.isVisible
-            && (frame.size != panel.frame.size || heightSpring != nil)
-            && max(0, cachedExpansionAnimationDuration) > 0
+        let shouldAnimate = motionEnabled && (frame.size != panel.frame.size || activeTarget != nil)
         if shouldAnimate {
             // Rows and text have already committed synchronously above this call. Only the
             // surface motion is deferred, so input and result delivery never wait for it.
             // Minimal starts its display clock now. A shrink waits briefly so a newer
             // keystroke can keep the panel open.
-            let isShrinking = frame.height < panel.frame.height
+            // A larger target must interrupt a running shrink immediately, even
+            // while the window is still taller than the new target.
+            let isShrinking = height < (activeTarget ?? panel.frame.height)
+            let delay = isShrinking ? LauncherMotionMetrics.shrinkDelay(for: theme.design) : 0
+            let now = motionTime()
+            let request = LauncherPendingResize(height: height, delay: delay, now: now, previous: pendingResize)
+            guard request != pendingResize else { return }
             if theme.design == .minimal {
                 // A newer result set owns the next target, including its shrink wait.
                 // The abandoned animation must not commit its endpoint during that wait.
@@ -4413,15 +4581,13 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
                     )
                 }
             }
-            pendingExpansionTarget = frame
-            let delay = isShrinking ? LauncherMotionMetrics.shrinkDelay(for: theme.design) : 0
-            pendingExpansionStartTime = motionTime() + delay
+            pendingResize = request
             if !isShrinking, theme.design == .minimal {
                 expansionFlush?.cancel()
                 expansionFlush = nil
                 flushPendingExpansion()
             } else {
-                scheduleExpansionFlush(after: delay)
+                scheduleExpansionFlush(after: max(0, request.startsAt - now))
             }
         } else {
             // Keep the viewport independent of the compact frame until the complete
@@ -4445,17 +4611,16 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
         expansionFlush = nil
         // Window Server owns the frame while the pointer drags the chrome; the drag's end
         // retargets from the dropped position.
-        guard !isNativeWindowDragActive, let target = pendingExpansionTarget else { return }
-        let startTime = pendingExpansionStartTime ?? motionTime()
-        pendingExpansionTarget = nil
-        pendingExpansionStartTime = nil
+        guard !isNativeWindowDragActive, let request = pendingResize else { return }
+        let startTime = request.startsAt
+        pendingResize = nil
         stopResizeAnimation()
         if theme.design == .liquidGlass {
-            springHeight(toward: target.height, startingAt: startTime)
+            springHeight(toward: request.height, startingAt: startTime)
             return
         }
         let startHeight = panel.frame.height
-        let targetHeight = target.height
+        let targetHeight = request.height
         // Use the native curve as a sampler, with frame delivery owned by the shared
         // display link. Input never waits for a blocking AppKit window animation.
         let animation = LauncherPanelResizeAnimation(
@@ -4619,7 +4784,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
             opacity = appearSettled ? 1 : motion.opacity(at: time)
         }
         let shapeChanged = frame.size != panel.frame.size
-        applyPanelGeometry(frame, display: true) { panel.alphaValue = opacity }
+        if shapeChanged || panel.alphaValue != opacity || frame != panel.frame {
+            applyPanelGeometry(frame, display: true) { panel.alphaValue = opacity }
+        }
         if shapeChanged, panel.hasShadow { panel.invalidateShadow() }
         if appearSettled { appearMotion = nil }
         if heightSettled {
@@ -4708,6 +4875,9 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     /// Applies the post-motion state: exact committed geometry, settled result-viewport
     /// visibility, and a shadow that matches the final outline.
     private func finishPanelMotion() {
+        // The previous spring can settle while a smaller search is still gathering files.
+        // Leave the viewport intact until the pending resize owns the frame.
+        guard pendingResize == nil else { return }
         releaseRowsHeldForClipping(clearResults: holdsRowsForCollapse)
         setResultsViewportMotionHeight(nil)
         let frame = LauncherPanelGeometry.resizing(panel.frame, toHeight: desiredPanelHeight)
@@ -4774,8 +4944,7 @@ final class LauncherPanelController: NSObject, NSTableViewDataSource, NSTableVie
     private func cancelPendingPanelMotion(preservingResultsViewportHeight: Bool = false) {
         expansionFlush?.cancel()
         expansionFlush = nil
-        pendingExpansionTarget = nil
-        pendingExpansionStartTime = nil
+        pendingResize = nil
         if !preservingResultsViewportHeight { setResultsViewportMotionHeight(nil) }
         stopResizeAnimation()
         heightSpring = nil

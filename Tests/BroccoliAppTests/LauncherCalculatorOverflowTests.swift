@@ -67,7 +67,7 @@ final class LauncherCalculatorOverflowTests: XCTestCase {
     }
 
     func testLongAnswerMovesToTheExistingCalculatorRowWithItsCopyPayload() throws {
-        try forEachAppearance { controller, theme, label in
+        try forEachAppearance(showCalculatorSubtitle: true) { controller, theme, label in
             let answer = calculation(
                 display: String(repeating: "1234567890", count: 12),
                 copy: "12345678901234567890.123456789",
@@ -319,6 +319,7 @@ final class LauncherCalculatorOverflowTests: XCTestCase {
     private var longQuery: String { String(repeating: "0 + ", count: 40) + "2" }
 
     private func forEachAppearance(
+        showCalculatorSubtitle: Bool = false,
         _ body: (LauncherPanelController, LauncherThemeDescriptor, String) throws -> Void
     ) rethrows {
         for design in LauncherDesign.allCases {
@@ -329,6 +330,7 @@ final class LauncherCalculatorOverflowTests: XCTestCase {
                 )
                 var preferences = LauncherAppearancePreferences.defaults(design: design)
                 preferences.mode = mode
+                if showCalculatorSubtitle { preferences.subtitleKinds.insert(.calculator) }
                 let theme = LauncherThemeController().descriptor(for: preferences, environment: environment)
                 let controller = LauncherPanelController(
                     environmentProvider: { environment }, expansionAnimationDuration: { 0 },

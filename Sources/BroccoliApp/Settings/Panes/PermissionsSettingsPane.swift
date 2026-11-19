@@ -36,7 +36,7 @@ struct PermissionsSettingsPane: View {
         Group {
             NativeSettingsCard() {
                 Button { onNavigate(.automation) } label: {
-                    NativeSettingsRow(symbol: "gearshape.2", title: "Automation", subtitle: "Required only for appearance and confirmed power actions") {
+                    NativeSettingsRow(symbol: "gearshape.2", title: "Automation", subtitle: "Required for app search, opening app results, appearance, and confirmed power actions") {
                         HStack(spacing: 6) {
                             SettingsStatusAccessory(
                                 title: automationPermission.shortTitle,
@@ -71,6 +71,20 @@ struct PermissionsSettingsPane: View {
                     subtitle: "Access and the system index are checked when a file search starts"
                 ) { onNavigate(.section(.files)) }
 
+            }
+            NativeSettingsCard("App Search") {
+                SettingsNavigationRow(title: "App Search Access", subtitle: "Enable sources in Search. Contacts, Calendar, and Reminders use separate system permissions; Mail and Notes use Automation.") {
+                    onNavigate(.section(.search))
+                }
+                Button {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") {
+                        NSWorkspace.shared.open(url)
+                    }
+                } label: {
+                    NativeSettingsRow(title: "Open Privacy & Security", subtitle: "Review Broccoli’s app search permissions") {
+                        Image(systemName: "arrow.up.right")
+                    }
+                }.buttonStyle(.plain)
             }
             NativeSettingsCard("Diagnostics") {
                 Button(action: onExportDiagnostics) {

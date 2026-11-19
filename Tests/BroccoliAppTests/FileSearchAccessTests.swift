@@ -141,6 +141,24 @@ final class FileSearchAccessTests: XCTestCase {
         await fulfillment(of: [completed], timeout: 2)
     }
 
+    func testAllTypesBypassesTypeFilterButKeepsTheEmptySelectedScope() async {
+        let service = FileSearchService()
+        var preferences = FileSearchPreferences(scope: .selectedFolders)
+        preferences.typeFilter = .init(mode: .selected, includesFolders: false)
+        service.configure(preferences)
+        let completed = expectation(description: "Selected folders remain required with All Types")
+        service.search(query: "notes.pdf", generation: 1, limit: 7, usesAllTypes: true) { _, outcome in
+            defer { completed.fulfill() }
+            guard case .restricted(let items, _, let needsFolders) = outcome else {
+                XCTFail("All Types must retain the selected-folder scope")
+                return
+            }
+            XCTAssertTrue(items.isEmpty)
+            XCTAssertTrue(needsFolders)
+        }
+        await fulfillment(of: [completed], timeout: 2)
+    }
+
     func testInvalidBookmarkRequestsAccessWithoutSearchingElsewhere() async {
         let service = FileSearchService()
         service.configure(.init(scope: .selectedFolders, folders: [.init(path: NSHomeDirectory() + "/Desktop", bookmark: Data([0, 1]))]))
@@ -185,9 +203,10 @@ final class FileSearchAccessTests: XCTestCase {
         let service = FileSearchService()
         service.configure(.init(scope: .selectedFolders))
         let completed = expectation(description: "Latest generation only")
-        service.search(query: "old", generation: 1, limit: 7) { _, _ in XCTFail("Stale query completed") }
-        service.search(query: "new", generation: 2, limit: 7) { generation, _ in
+        service.searchUpdates(query: "old", generation: 1, limit: 7) { _, _, _ in XCTFail("Stale query completed") }
+        service.searchUpdates(query: "new", generation: 2, limit: 7) { generation, _, finished in
             XCTAssertEqual(generation, 2)
+            XCTAssertTrue(finished)
             completed.fulfill()
         }
         await fulfillment(of: [completed], timeout: 2)

@@ -76,7 +76,7 @@ enum FileSearchFolderAccess {
     static func chooseFolders(startingAt url: URL? = nil) -> [FileSearchFolder] {
         let panel = NSOpenPanel()
         panel.title = "Choose Search Folders"
-        panel.message = "Allow Broccoli to search names and paths inside the folders you choose."
+        panel.message = "Allow Broccoli to search filenames, paths, and indexed document contents inside the folders you choose."
         panel.prompt = "Allow Search"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -120,6 +120,11 @@ enum FileSearchPresentation {
         case .results(let matches):
             items = matches
             recovery = []
+        case .incomplete(let matches):
+            items = matches
+            recovery = [RankedResult(entry: SearchEntry(id: "file:incomplete", kind: .file,
+                title: "Some results are unavailable", subtitle: "Open System Settings to check indexing and search privacy.",
+                target: .setting(route: nil)), score: 0)]
         case .restricted(let matches, let issues, let needsFolders):
             items = matches
             recovery = Array(recoveryResults(for: issues, needsFolders: needsFolders).prefix(max(1, min(3, limit))))

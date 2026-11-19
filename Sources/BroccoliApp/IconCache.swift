@@ -153,7 +153,7 @@ final class IconCache {
         if entry.kind == .file, let cached = cache.object(forKey: key.thumbnailKey) { return cached }
         if let cached = nativeCache.image(for: key) { return cached.image }
         switch entry.kind {
-        case .application:
+        case .application, .appContent:
             if readsPersistedApplicationIcons,
                let persisted = Self.persistedIcon(
                 at: URL(fileURLWithPath: entry.iconKey),

@@ -127,6 +127,9 @@ extension LauncherAppearancePreferences {
         lhs.originY = 0
         rhs.originX = 0
         rhs.originY = 0
+        lhs.subtitleKinds = rhs.subtitleKinds
+        lhs.includesFilesInMainSearch = rhs.includesFilesInMainSearch
+        lhs.includesClipboardInMainSearch = rhs.includesClipboardInMainSearch
         return lhs == rhs
     }
 }

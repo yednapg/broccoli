@@ -33,17 +33,23 @@
     <key>LSUIElement</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Broccoli uses System Events only for the Dark Mode and power actions you explicitly run.</string>
+    <string>Broccoli controls supported apps only when you enable app search or open a search result, and uses System Events for actions you explicitly run.</string>
+    <key>NSContactsUsageDescription</key>
+    <string>Search your contacts inside Broccoli when you enable Contacts search.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Search your events inside Broccoli when you enable Calendar search. Broccoli does not modify events.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Search your reminders inside Broccoli when you enable Reminders search. Broccoli does not modify reminders.</string>
     <key>NSDesktopFolderUsageDescription</key>
-    <string>Broccoli searches filenames and paths on your Desktop when you include it in file search.</string>
+    <string>Broccoli searches filenames, paths, and indexed document contents on your Desktop when you include it in file search.</string>
     <key>NSDocumentsFolderUsageDescription</key>
-    <string>Broccoli searches filenames and paths in Documents when you include it in file search.</string>
+    <string>Broccoli searches filenames, paths, and indexed document contents in Documents when you include it in file search.</string>
     <key>NSDownloadsFolderUsageDescription</key>
-    <string>Broccoli searches filenames and paths in Downloads when you include it in file search.</string>
+    <string>Broccoli searches filenames, paths, and indexed document contents in Downloads when you include it in file search.</string>
     <key>NSRemovableVolumesUsageDescription</key>
-    <string>Broccoli searches filenames and paths on removable volumes you include in file search.</string>
+    <string>Broccoli searches filenames, paths, and indexed document contents on removable volumes you include in file search.</string>
     <key>NSNetworkVolumesUsageDescription</key>
-    <string>Broccoli searches filenames and paths on network volumes you include in file search.</string>
+    <string>Broccoli searches filenames, paths, and indexed document contents on network volumes you include in file search.</string>
     <key>NSHumanReadableCopyright</key>
     <string>Copyright © 2026 Gaurav Pandey.</string>
 </dict>

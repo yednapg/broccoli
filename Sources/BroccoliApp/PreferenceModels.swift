@@ -1,3 +1,4 @@
+import BroccoliCore
 import Foundation
 
 enum LauncherDesign: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -68,6 +69,60 @@ struct LauncherGlassColourPreferences: Codable, Equatable, Sendable {
     }
 }
 
+enum LauncherSubtitleKind: String, CaseIterable, Identifiable, Sendable {
+    case apps, settings, files, folders, actions, calculator, clipboard
+
+    static let defaults: Set<Self> = [.files, .folders]
+    var id: String { rawValue }
+
+    var menuTitle: String {
+        switch self {
+        case .apps: "Apps"
+        case .settings: "System Settings"
+        case .files: "Files"
+        case .folders: "Folders"
+        case .actions: "Actions"
+        case .calculator: "Calculator"
+        case .clipboard: "Clipboard"
+        }
+    }
+
+    static func selectionSummary(for selection: Set<Self>) -> String {
+        switch selection.count {
+        case 0: "None"
+        case allCases.count: "All"
+        case 1...2: allCases.filter(selection.contains).map(\.menuTitle).joined(separator: ", ")
+        default: "\(selection.count) selected"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .apps: "App Subtitles"
+        case .settings: "System Settings Subtitles"
+        case .files: "File Subtitles"
+        case .folders: "Folder Subtitles"
+        case .actions: "Action Subtitles"
+        case .calculator: "Calculator Subtitles"
+        case .clipboard: "Clipboard Subtitles"
+        }
+    }
+
+    init?(entry: SearchEntry) {
+        switch entry.kind {
+        case .application: self = .apps
+        case .systemSetting: self = .settings
+        case .file:
+            guard case .file(_, let isDirectory) = entry.target else { return nil }
+            self = isDirectory ? .folders : .files
+        case .action: self = .actions
+        case .calculator: self = .calculator
+        case .clipboard: self = .clipboard
+        case .webSearch, .status, .appContent: return nil
+        }
+    }
+}
+
 struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
     var design: LauncherDesign
     var mode: LauncherAppearanceMode
@@ -77,7 +132,9 @@ struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
     var originX: Double
     /// Top-edge inset as a fraction of the visible frame height. Migrated from the retired `verticalPosition`.
     var originY: Double
-    var showsSubtitles: Bool
+    var subtitleKinds = LauncherSubtitleKind.defaults
+    var includesFilesInMainSearch = true
+    var includesClipboardInMainSearch = false
     var showsShortcuts: Bool
     var glassColour = LauncherGlassColourPreferences()
 
@@ -92,7 +149,6 @@ struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
             screen: .active,
             originX: defaultOriginX,
             originY: defaultOriginY,
-            showsSubtitles: true,
             showsShortcuts: true
         )
     }
@@ -112,7 +168,8 @@ struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case design, mode, visibleResultCount, screen
         case originX, originY, verticalPosition
-        case showsSubtitles, showsShortcuts, glassColour
+        case showsSubtitles, subtitleKinds, showsShortcuts, glassColour
+        case includesFilesInMainSearch, includesClipboardInMainSearch
     }
 
     init(
@@ -122,7 +179,6 @@ struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
         screen: LauncherScreenPreference,
         originX: Double,
         originY: Double,
-        showsSubtitles: Bool,
         showsShortcuts: Bool
     ) {
         self.design = design
@@ -131,7 +187,6 @@ struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
         self.screen = screen
         self.originX = originX
         self.originY = originY
-        self.showsSubtitles = showsSubtitles
         self.showsShortcuts = showsShortcuts
     }
 
@@ -141,7 +196,13 @@ struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
         mode = try container.decodeIfPresent(LauncherAppearanceMode.self, forKey: .mode) ?? .system
         visibleResultCount = try container.decodeIfPresent(Int.self, forKey: .visibleResultCount) ?? 7
         screen = try container.decodeIfPresent(LauncherScreenPreference.self, forKey: .screen) ?? .active
-        showsSubtitles = try container.decodeIfPresent(Bool.self, forKey: .showsSubtitles) ?? true
+        if let kinds = try? container.decode([String].self, forKey: .subtitleKinds) {
+            subtitleKinds = Set(kinds.compactMap(LauncherSubtitleKind.init(rawValue:)))
+        } else if (try? container.decode(Bool.self, forKey: .showsSubtitles)) == false {
+            subtitleKinds = []
+        }
+        includesFilesInMainSearch = (try? container.decode(Bool.self, forKey: .includesFilesInMainSearch)) ?? true
+        includesClipboardInMainSearch = (try? container.decode(Bool.self, forKey: .includesClipboardInMainSearch)) ?? false
         showsShortcuts = try container.decodeIfPresent(Bool.self, forKey: .showsShortcuts) ?? true
         // A damaged optional customization must not reset unrelated appearance choices.
         glassColour = (try? container.decode(LauncherGlassColourPreferences.self, forKey: .glassColour))
@@ -162,7 +223,9 @@ struct LauncherAppearancePreferences: Codable, Equatable, Sendable {
         try container.encode(screen, forKey: .screen)
         try container.encode(originX, forKey: .originX)
         try container.encode(originY, forKey: .originY)
-        try container.encode(showsSubtitles, forKey: .showsSubtitles)
+        try container.encode(subtitleKinds.map(\.rawValue).sorted(), forKey: .subtitleKinds)
+        try container.encode(includesFilesInMainSearch, forKey: .includesFilesInMainSearch)
+        try container.encode(includesClipboardInMainSearch, forKey: .includesClipboardInMainSearch)
         try container.encode(showsShortcuts, forKey: .showsShortcuts)
         try container.encode(glassColour, forKey: .glassColour)
     }
@@ -172,6 +235,7 @@ struct FileSearchPreferences: Codable, Equatable, Sendable {
     var enabled = true
     var scope: FileSearchScope = .allLocations
     var folders: [FileSearchFolder] = []
+    var typeFilter = FileSearchTypeFilter()
 
     init(enabled: Bool = true, scope: FileSearchScope = .allLocations, folders: [FileSearchFolder] = []) {
         self.enabled = enabled
@@ -180,7 +244,7 @@ struct FileSearchPreferences: Codable, Equatable, Sendable {
         sanitize()
     }
 
-    private enum CodingKeys: String, CodingKey { case enabled, scope, folders }
+    private enum CodingKeys: String, CodingKey { case enabled, scope, folders, typeFilter }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -189,10 +253,12 @@ struct FileSearchPreferences: Codable, Equatable, Sendable {
         // An invalid restricted scope must never widen a search to the whole home folder.
         scope = values.contains(.scope) ? rawScope.flatMap(FileSearchScope.init(rawValue:)) ?? .selectedFolders : .allLocations
         folders = (try? values.decode([FileSearchFolder].self, forKey: .folders)) ?? []
+        typeFilter = (try? values.decode(FileSearchTypeFilter.self, forKey: .typeFilter)) ?? .init()
         sanitize()
     }
 
     mutating func sanitize() {
+        typeFilter.extensions = FileSearchTypeFilter.normalized(typeFilter.extensions)
         var seen = Set<String>()
         folders = folders.compactMap { folder in
             guard folder.path.hasPrefix("/"), !folder.bookmark.isEmpty else { return nil }
@@ -206,6 +272,42 @@ struct FileSearchPreferences: Codable, Equatable, Sendable {
         folders.removeAll { $0.path == folder.path }
         folders.append(folder)
         sanitize()
+    }
+}
+
+struct FileSearchTypeFilter: Codable, Equatable, Sendable {
+    var mode: Mode = .all
+    var extensions: [String] = []
+    var includesFolders = true
+    var isRestricted: Bool { mode == .selected || !includesFolders }
+
+    enum Mode: String, Codable, CaseIterable, Identifiable, Sendable {
+        case all, selected
+        var id: String { rawValue }
+        var title: String { self == .all ? "All file types" : "Selected extensions" }
+    }
+
+    static func normalized(_ entries: [String]) -> [String] {
+        var seen = Set<String>()
+        for entry in entries {
+            let token = entry.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let value = token.hasPrefix(".") ? String(token.dropFirst()) : token
+            guard (1...24).contains(value.utf8.count),
+                  value.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 })
+            else { continue }
+            seen.insert(value)
+            if seen.count == 40 { break }
+        }
+        return seen.sorted()
+    }
+
+    static func parse(_ text: String) -> [String] {
+        normalized(text.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init))
+    }
+
+    func includes(fileExtension: String, isDirectory: Bool) -> Bool {
+        if isDirectory { return includesFolders }
+        return mode == .all || extensions.contains(fileExtension.lowercased())
     }
 }
 
@@ -380,5 +482,6 @@ struct ClipboardPreferences: Codable, Equatable, Sendable {
 enum LauncherMode: Equatable, Sendable {
     case main
     case fileSearch(query: String)
+    case appSearch(scope: AppSearchScope, query: String)
     case clipboard(query: String)
 }

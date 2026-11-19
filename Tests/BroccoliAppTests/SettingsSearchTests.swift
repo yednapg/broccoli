@@ -22,7 +22,12 @@ final class SettingsSearchTests: XCTestCase {
             ("Version", .about, "Version"),
             ("GitHub", .about, "GitHub"),
             ("Launch at Login", .general, "Launch at Login"),
-            ("Show Subtitles", .appearance, "Show Subtitles"),
+            ("Main Search Results", .appearance, "Main Search Results"),
+            ("Files and Folders", .appearance, "Files and Folders"),
+            ("Clipboard Items", .appearance, "Clipboard Items"),
+            ("Show Subtitles For", .appearance, "Show Subtitles For"),
+            ("App Subtitles", .appearance, "Show Subtitles For"),
+            ("Folder Subtitles", .appearance, "Show Subtitles For"),
             ("Spotlight Shortcut Setup", .general, "Spotlight Shortcut Setup"),
         ] {
             let result = SettingsSearchItem.results(for: query).first

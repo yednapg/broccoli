@@ -7,6 +7,7 @@ struct FilesSettingsPane: View {
     let onNavigate: (SettingsDestination) -> Void
     @State private var selectedFolderID: String?
     @State private var folderIssues: [String: FileSearchAccessIssue] = [:]
+    @State private var extensionDraft = ""
 
     @ViewBuilder
     var body: some View {
@@ -14,7 +15,10 @@ struct FilesSettingsPane: View {
             excludedLocationsDestination
         } else {
             files
-                .task(id: preferences.fileSearch) { await refreshFolderAccess() }
+                .task(id: preferences.fileSearch.folders) { await refreshFolderAccess() }
+                .onChange(of: preferences.fileSearch.typeFilter.extensions, initial: true) { _, extensions in
+                    extensionDraft = extensions.joined(separator: ", ")
+                }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     Task { await refreshFolderAccess() }
                 }
@@ -24,7 +28,7 @@ struct FilesSettingsPane: View {
     private var files: some View {
         Group {
             NativeSettingsCard("File Search") {
-                NativeSettingsRow(symbol: "magnifyingglass", title: "Enable File Search", subtitle: "Search filenames and paths only") {
+                NativeSettingsRow(symbol: "magnifyingglass", title: "Enable File Search", subtitle: "Search filenames, paths, and indexed document contents") {
                     Toggle("", isOn: Binding(
                         get: { preferences.fileSearch.enabled },
                         set: { var value = preferences.fileSearch; value.enabled = $0; preferences.fileSearch = value }
@@ -40,6 +44,8 @@ struct FilesSettingsPane: View {
                 }
                 .disabled(!preferences.fileSearch.enabled)
             }
+            fileTypes
+                .disabled(!preferences.fileSearch.enabled)
             NativeSettingsCard("Search Locations") {
                 NativeSettingsRow(symbol: "folder", title: "Search Scope", subtitle: FileSearchSettingsPresentation.scopeDescription(preferences.fileSearch.scope)) {
                     Picker("Search Scope", selection: Binding(
@@ -70,6 +76,58 @@ struct FilesSettingsPane: View {
             .id("Search Folders")
             .disabled(!preferences.fileSearch.enabled)
         }
+    }
+
+    private var fileTypes: some View {
+        NativeSettingsCard("File Types") {
+            NativeSettingsRow(
+                symbol: "doc", title: "File Types", subtitle: "Applies to the launcher and Files search"
+            ) {
+                Picker("File Types", selection: fileTypeBinding(\.mode)) {
+                    ForEach(FileSearchTypeFilter.Mode.allCases) { mode in Text(mode.title).tag(mode) }
+                }
+                .labelsHidden()
+                .accessibilityLabel("File Types")
+            }
+            if preferences.fileSearch.typeFilter.mode == .selected {
+                NativeSettingsRow(
+                    symbol: "textformat", title: "File Extensions",
+                    subtitle: "Separate extensions with commas. Leave empty to search only folders."
+                ) {
+                    HStack {
+                        TextField("png, jpg, pdf, docx", text: $extensionDraft)
+                            .accessibilityLabel("File Extensions")
+                            .frame(width: 160)
+                            .onSubmit(saveExtensions)
+                        Button("Apply", action: saveExtensions)
+                            .disabled(FileSearchTypeFilter.parse(extensionDraft)
+                                      == preferences.fileSearch.typeFilter.extensions)
+                    }
+                }
+            }
+            NativeSettingsRow(symbol: "folder", title: "Include Folders") {
+                Toggle("", isOn: fileTypeBinding(\.includesFolders))
+                    .labelsHidden()
+                    .settingsToggleAccessibility("Include Folders", isOn: preferences.fileSearch.typeFilter.includesFolders)
+            }
+        }
+    }
+
+    private func fileTypeBinding<Value>(_ keyPath: WritableKeyPath<FileSearchTypeFilter, Value>) -> Binding<Value> {
+        Binding(
+            get: { preferences.fileSearch.typeFilter[keyPath: keyPath] },
+            set: { value in
+                var search = preferences.fileSearch
+                search.typeFilter[keyPath: keyPath] = value
+                preferences.fileSearch = search
+            }
+        )
+    }
+
+    private func saveExtensions() {
+        let extensions = FileSearchTypeFilter.parse(extensionDraft)
+        fileTypeBinding(\.extensions).wrappedValue = extensions
+        extensionDraft = extensions.joined(separator: ", ")
     }
 
     private var folderList: some View {

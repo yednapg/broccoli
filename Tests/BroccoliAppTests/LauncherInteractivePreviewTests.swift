@@ -92,8 +92,10 @@ final class LauncherInteractivePreviewTests: XCTestCase {
 
     func testMinimalSelectionUsesTheFullSquareTableRowBackground() throws {
         _ = NSApplication.shared
+        var preferences = LauncherAppearancePreferences.defaults(design: .minimal)
+        preferences.subtitleKinds.insert(.apps)
         let descriptor = LauncherThemeController().descriptor(
-            for: .defaults(design: .minimal),
+            for: preferences,
             reducedTransparency: false,
             increasedContrast: false
         )

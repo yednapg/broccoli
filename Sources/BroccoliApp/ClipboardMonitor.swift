@@ -115,12 +115,13 @@ final class ClipboardMonitor {
         ownedKeyboardFocus = false
     }
 
-    func filteredSummaries(query: String) -> [ClipboardItemSummary] {
+    func filteredSummaries(query: String, limit: Int = .max) -> [ClipboardItemSummary] {
         let normalized = SearchNormalizer.normalize(query)
-        guard !normalized.isEmpty else { return summaries }
-        return normalizedSummaries.lazy
+        guard !normalized.isEmpty else { return Array(summaries.prefix(limit)) }
+        return Array(normalizedSummaries.lazy
             .filter { $0.preview.contains(normalized) }
             .map(\.summary)
+            .prefix(limit))
     }
 
     func imageRepresentation(id: String) async -> ClipboardRepresentation? {

@@ -2,6 +2,7 @@ import Foundation
 
 public enum SearchKind: String, Codable, CaseIterable, Sendable {
     case application
+    case appContent
     case systemSetting
     case action
     case file
@@ -20,6 +21,7 @@ public enum ExecutableTarget: Codable, Hashable, Sendable {
     case clipboardCommand
     case clipboardItem(id: String)
     case webSearch(url: URL)
+    case appContent(providerID: String, itemID: String)
     case none
 }
 
@@ -257,6 +259,7 @@ public struct SearchPreferences: Sendable {
 
     public func includes(_ kind: SearchKind) -> Bool {
         switch kind {
+        case .appContent: false
         case .application: applicationsEnabled
         case .systemSetting: settingsEnabled
         case .action: actionsEnabled

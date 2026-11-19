@@ -240,7 +240,7 @@ final class LauncherPanelPreparedViewTests: XCTestCase {
         XCTAssertEqual(controller.selectedResultID, "fixture:0")
     }
 
-    func testTrackpadScrollMovesSelectionAndThenTheList() throws {
+    func testScrollingTheViewportDoesNotChangeSelection() throws {
         _ = NSApplication.shared
         let controller = LauncherPanelController(expansionAnimationDuration: { 0 })
         var appearance = LauncherAppearancePreferences.defaults(design: .minimal)
@@ -264,46 +264,19 @@ final class LauncherPanelPreparedViewTests: XCTestCase {
         controller.visibilityIsolationWindow.contentView?.layoutSubtreeIfNeeded()
         let root = try XCTUnwrap(controller.visibilityIsolationWindow.contentView)
         let scrollView = try XCTUnwrap(descendants(root).compactMap { $0 as? NSScrollView }.first)
-        let down = try XCTUnwrap(CGEvent(
-            scrollWheelEvent2Source: nil,
-            units: .pixel,
-            wheelCount: 1,
-            wheel1: -20,
-            wheel2: 0,
-            wheel3: 0
-        ).flatMap { NSEvent(cgEvent: $0) })
-
         XCTAssertEqual(controller.selectedResultID, "fixture:0")
-        var steps = 0
-        while controller.selectedResultRow < 3, steps < 8 {
-            let before = controller.selectedResultRow
-            scrollView.scrollWheel(with: down)
-            XCTAssertGreaterThan(
-                controller.selectedResultRow,
-                before,
-                "Scrolling down must move the highlight like the Down arrow"
-            )
-            if controller.selectedResultRow < 3 {
-                XCTAssertEqual(
-                    controller.resultsScrollOffset,
-                    0,
-                    accuracy: 0.5,
-                    "The list stays still while the highlight is inside the visible rows"
-                )
-            }
-            steps += 1
-        }
-        XCTAssertGreaterThanOrEqual(controller.selectedResultRow, 3)
-        XCTAssertGreaterThan(
-            controller.resultsScrollOffset,
-            0,
-            "Once the highlight reaches the last visible row, further scrolling moves the list"
-        )
-        let shortcuts = descendants(root)
-            .compactMap { $0 as? NSTextField }
-            .map(\.stringValue)
-            .filter { $0.hasPrefix("⌘") }
-        XCTAssertEqual(shortcuts.sorted(), ["⌘1", "⌘2", "⌘3"])
+        // Exercise the native scroll notification without relying on OS gesture routing for
+        // an offscreen window.
+        let clipView = scrollView.contentView
+        let initialOffset = clipView.bounds.minY
+        clipView.scroll(to: NSPoint(x: clipView.bounds.minX, y: initialOffset + 20))
+        scrollView.reflectScrolledClipView(clipView)
+        XCTAssertGreaterThan(controller.resultsScrollOffset, initialOffset)
+        XCTAssertEqual(controller.selectedResultID, "fixture:0", "Scrolling must not change selection")
+
+        let offset = controller.resultsScrollOffset
+        controller.apply(fixtures, preservingSelection: true)
+        XCTAssertEqual(controller.resultsScrollOffset, offset, accuracy: 0.5)
     }
 
     func testLauncherSearchAndResultsExposeVoiceOverLabels() {

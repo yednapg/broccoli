@@ -4,13 +4,34 @@ import Foundation
 @MainActor
 final class LauncherModeController {
     private(set) var mode: LauncherMode = .main
+    private(set) var usesAllFileTypes = false
 
-    func reset() { mode = .main }
+    func reset() {
+        mode = .main
+        usesAllFileTypes = false
+    }
 
-    func enterClipboard() { mode = .clipboard(query: "") }
+    func enterApp(_ scope: AppSearchScope) {
+        mode = .appSearch(scope: scope, query: "")
+        usesAllFileTypes = false
+    }
+
+    func enterClipboard() {
+        mode = .clipboard(query: "")
+        usesAllFileTypes = false
+    }
+
+    @discardableResult
+    func changeFileTypes(_ usesAllTypes: Bool) -> Bool {
+        guard case .fileSearch = mode, usesAllFileTypes != usesAllTypes else { return false }
+        usesAllFileTypes = usesAllTypes
+        return true
+    }
 
     func update(query: String, fileSearchEnabled: Bool) -> LauncherMode {
         switch mode {
+        case .appSearch(let scope, _):
+            mode = .appSearch(scope: scope, query: query)
         case .clipboard:
             mode = .clipboard(query: query)
         case .fileSearch:
@@ -26,7 +47,7 @@ final class LauncherModeController {
     @discardableResult
     func exitSubmode() -> Bool {
         guard mode != .main else { return false }
-        mode = .main
+        reset()
         return true
     }
 
@@ -43,7 +64,9 @@ final class LauncherModeController {
         switch entry.target {
         case .clipboardCommand:
             .clipboard(query: "")
-        case .application, .setting, .action, .file, .calculator, .clipboardItem, .webSearch, .none:
+        case .application:
+            AppSearchRegistry.scope(for: entry).map { .appSearch(scope: $0, query: "") }
+        case .setting, .action, .file, .calculator, .clipboardItem, .webSearch, .appContent, .none:
             nil
         }
     }
@@ -57,6 +80,7 @@ extension LauncherMode {
         case .main: "Search Broccoli"
         case .fileSearch: "Search Files"
         case .clipboard: "Search Clipboard History"
+        case .appSearch(let scope, _): "Search \(scope.title)"
         }
     }
 }

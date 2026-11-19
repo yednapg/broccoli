@@ -5,6 +5,58 @@ import XCTest
 
 @MainActor
 final class LauncherSubtitlePreferenceTests: XCTestCase {
+    func testSubtitleMenuSummarizesItsSelectionInMenuOrder() {
+        XCTAssertEqual(LauncherSubtitleKind.selectionSummary(for: []), "None")
+        XCTAssertEqual(LauncherSubtitleKind.selectionSummary(for: [.settings]), "System Settings")
+        XCTAssertEqual(LauncherSubtitleKind.selectionSummary(for: [.folders, .files]), "Files, Folders")
+        XCTAssertEqual(LauncherSubtitleKind.selectionSummary(for: [.apps, .files, .folders, .clipboard]), "4 selected")
+        XCTAssertEqual(LauncherSubtitleKind.selectionSummary(for: Set(LauncherSubtitleKind.allCases)), "All")
+    }
+
+    func testSubtitleDefaultsAndFileFolderOverridesUseTheSameRowsInBothDesigns() throws {
+        let application = try XCTUnwrap(LauncherPreviewFixture.standard.results.first?.entry)
+        let file = SearchEntry(id: "file", kind: .file, title: "File", subtitle: "/parent",
+                               target: .file(path: "/parent/file", isDirectory: false))
+        let folder = SearchEntry(id: "folder", kind: .file, title: "Folder", subtitle: "/parent",
+                                 target: .file(path: "/parent/folder", isDirectory: true))
+        let recovery = try XCTUnwrap(FileSearchPresentation.recoveryResults(for: [], needsFolders: true).first?.entry)
+        for design in LauncherDesign.allCases {
+            var preferences = LauncherAppearancePreferences.defaults(design: design)
+            for (choices, entries) in [
+                (preferences.subtitleKinds, [(application, false), (file, true), (folder, true), (recovery, true)]),
+                ([.apps, .folders], [(application, true), (file, false), (folder, true), (recovery, true)])
+            ] {
+                preferences.subtitleKinds = choices
+                let theme = LauncherThemeController().descriptor(for: preferences)
+                for (entry, visible) in entries {
+                    let host = NSView(frame: .init(x: 0, y: 0, width: theme.width, height: theme.rowHeight))
+                    let row = ResultRowView()
+                    row.translatesAutoresizingMaskIntoConstraints = false
+                    host.addSubview(row)
+                    NSLayoutConstraint.activate([
+                        row.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+                        row.topAnchor.constraint(equalTo: host.topAnchor),
+                        row.widthAnchor.constraint(equalToConstant: theme.width),
+                        row.heightAnchor.constraint(equalToConstant: theme.rowHeight),
+                    ])
+                    row.configure(result: .init(entry: entry, score: 1), icon: NSImage(size: NSSize(width: 32, height: 32)), confirmation: false,
+                                  row: 0, selected: true, theme: theme)
+                    host.layoutSubtreeIfNeeded()
+                    let fields = row.subviews.compactMap { $0 as? NSTextField }
+                    let detail = LauncherApplicationLocation.line(for: entry) ?? entry.subtitle
+                    let subtitle = try XCTUnwrap(fields.dropFirst().first)
+                    XCTAssertEqual(subtitle.isHidden, !visible, entry.id)
+                    XCTAssertEqual(subtitle.stringValue, visible ? detail : "", entry.id)
+                    if !visible {
+                        let title = try XCTUnwrap(fields.first { $0.stringValue == theme.displayedTitle(for: entry) })
+                        XCTAssertEqual(title.alignmentRect(forFrame: title.frame).midY,
+                                       row.bounds.midY, accuracy: 2)
+                    }
+                }
+            }
+        }
+    }
+
     func testLiquidGlassSubtitleToggleUpdatesLiveLauncherAndPreview() throws {
         _ = NSApplication.shared
         let fixture = LauncherPreviewFixture.standard
@@ -27,13 +79,8 @@ final class LauncherSubtitlePreferenceTests: XCTestCase {
             let originalHeight = controller.currentPanelHeight
 
             for showsSubtitles in [false, true, false] {
-                preferences.showsSubtitles = showsSubtitles
-                // Layout preferences take effect when the launcher next opens.
-                controller.dismiss(notify: false)
+                preferences.subtitleKinds = showsSubtitles ? [.apps] : []
                 controller.applyAppearance(preferences)
-                controller.showForAutomatedTests()
-                controller.setMode(.main, initialQuery: fixture.query)
-                controller.apply(fixture.results)
                 let theme = LauncherThemeController().descriptor(for: preferences)
                 preview.updateAppearance(theme)
                 let live = try XCTUnwrap(controller.visibilityIsolationWindow.contentView)
@@ -44,8 +91,9 @@ final class LauncherSubtitlePreferenceTests: XCTestCase {
                     let row = try XCTUnwrap(table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? ResultRowView)
                     row.layoutSubtreeIfNeeded()
                     let fields = row.subviews.compactMap { $0 as? NSTextField }
-                    let subtitle = try XCTUnwrap(fields.first { $0.stringValue == location })
+                    let subtitle = try XCTUnwrap(fields.dropFirst().first)
                     XCTAssertEqual(subtitle.isHidden, !showsSubtitles, "\(name), \(mode), subtitles \(showsSubtitles)")
+                    XCTAssertEqual(subtitle.stringValue, showsSubtitles ? location : "")
                     let title = try XCTUnwrap(fields.first { $0.stringValue == theme.displayedTitle(for: application.entry) })
                     XCTAssertFalse(title.isHidden)
                     if !showsSubtitles {
@@ -64,7 +112,7 @@ final class LauncherSubtitlePreferenceTests: XCTestCase {
         let result = try XCTUnwrap(LauncherPreviewFixture.standard.results.first { $0.entry.kind == .action })
         for design in [LauncherDesign.liquidGlass, .minimal] {
             var preferences = LauncherAppearancePreferences.defaults(design: design)
-            preferences.showsSubtitles = false
+            preferences.subtitleKinds = []
             let theme = LauncherThemeController().descriptor(for: preferences)
             let row = ResultRowView(frame: NSRect(x: 0, y: 0, width: theme.width, height: theme.rowHeight))
             row.configure(

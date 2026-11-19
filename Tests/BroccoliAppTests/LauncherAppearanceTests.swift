@@ -324,7 +324,7 @@ final class LauncherAppearanceTests: XCTestCase {
         func caretX() throws -> CGFloat { try caretRect().minX }
 
         /// Leading ink and trailing gap, in points, for a horizontal band of the panel.
-        func inkEdges(top: CGFloat, height: CGFloat) throws -> (leading: CGFloat, trailingGap: CGFloat) {
+        func inkEdges(top: CGFloat, height: CGFloat) throws -> (leading: CGFloat, trailingGap: CGFloat, pixel: CGFloat) {
             content.layoutSubtreeIfNeeded()
             let rep = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
             content.cacheDisplay(in: content.bounds, to: rep)
@@ -341,7 +341,7 @@ final class LauncherAppearanceTests: XCTestCase {
                 }
             }
             XCTAssertLessThan(minX, maxX, "No ink in the measured band")
-            return (CGFloat(minX) / scale, content.bounds.width - CGFloat(maxX) / scale)
+            return (CGFloat(minX) / scale, content.bounds.width - CGFloat(maxX) / scale, 1 / scale)
         }
 
         controller.setMode(.main, initialQuery: "")
@@ -364,7 +364,8 @@ final class LauncherAppearanceTests: XCTestCase {
         controller.apply(LauncherPreviewFixture.standard.results)
         XCTAssertEqual(try caretX(), queryLine, accuracy: pixel + 0.01, "Typing must not move the caret")
         let search = try inkEdges(top: 2, height: theme.searchHeight - 4)
-        XCTAssertEqual(search.leading, queryLine, accuracy: max(0.75, pixel + 0.01), "Typed query")
+        // The rasterized S has a side bearing and the capture scale can differ from the editor's.
+        XCTAssertEqual(search.leading, queryLine, accuracy: max(1, search.pixel) + 0.01, "Typed query")
         XCTAssertEqual(search.trailingGap, inset, accuracy: 0.5, "Clear button")
 
         // The third fixture row is an action, drawn on the shared symbol plate.
@@ -1691,14 +1692,16 @@ final class LauncherAppearanceTests: XCTestCase {
 
     func testMinimalRowsCenterVisibleLettersOnTheFirstAndLastRow() throws {
         _ = NSApplication.shared
-        let theme = LauncherThemeController().descriptor(for: .defaults(design: .minimal))
+        var preferences = LauncherAppearancePreferences.defaults(design: .minimal)
+        preferences.subtitleKinds.insert(.actions)
+        let theme = LauncherThemeController().descriptor(for: preferences)
         let entry = SearchEntry(
             id: "centered-row",
-            kind: .application,
+            kind: .action,
             title: "Alert",
             subtitle: "System Settings",
             iconKey: "app",
-            target: .application(path: "/Applications/Alert.app", bundleIdentifier: nil)
+            target: .none
         )
         let result = RankedResult(entry: entry, score: 1)
         let window = BroccoliAppTestWindows.window(
@@ -1738,7 +1741,8 @@ final class LauncherAppearanceTests: XCTestCase {
                 !$0.isHidden && $0.alignment != .right && !$0.stringValue.isEmpty
             }
             XCTAssertEqual(labels.count, 2)
-            var probe = labels[0].convert(labels[0].bounds, to: content)
+            let title = try XCTUnwrap(labels.first)
+            var probe = title.convert(title.bounds, to: content)
             for label in labels.dropFirst() {
                 probe = probe.union(label.convert(label.bounds, to: content))
             }
@@ -2456,6 +2460,9 @@ final class LauncherAppearanceTests: XCTestCase {
         changed.design = .minimal
         changed.mode = .dark
         changed.visibleResultCount = 10
+        changed.subtitleKinds = [.apps, .folders]
+        changed.includesFilesInMainSearch = false
+        changed.includesClipboardInMainSearch = true
         preferences.appearance = changed
 
         let reloaded = AppPreferences(defaults: defaults)
@@ -2488,7 +2495,7 @@ final class LauncherAppearanceTests: XCTestCase {
         XCTAssertEqual(preferences.appearance.screen, .pointer)
         XCTAssertEqual(preferences.appearance.originX, LauncherAppearancePreferences.defaultOriginX)
         XCTAssertEqual(preferences.appearance.originY, 0.25)
-        XCTAssertFalse(preferences.appearance.showsSubtitles)
+        XCTAssertTrue(preferences.appearance.subtitleKinds.isEmpty)
         XCTAssertFalse(preferences.appearance.showsShortcuts)
     }
 
@@ -2513,6 +2520,9 @@ final class LauncherAppearanceTests: XCTestCase {
         let preferences = AppPreferences(defaults: defaults)
         XCTAssertEqual(preferences.appearance.originX, 0.5)
         XCTAssertEqual(preferences.appearance.originY, 0.32)
+        XCTAssertEqual(preferences.appearance.subtitleKinds, [.files, .folders])
+        XCTAssertTrue(preferences.appearance.includesFilesInMainSearch)
+        XCTAssertFalse(preferences.appearance.includesClipboardInMainSearch)
     }
 
     func testAppearancePersistsNormalizedOriginWithoutWritingVerticalPosition() throws {

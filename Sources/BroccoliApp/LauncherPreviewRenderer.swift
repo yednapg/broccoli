@@ -376,7 +376,6 @@ final class LauncherPreviewContentView: NSView,
     private var displayedResults: [RankedResult]
     private var inlineSuggestion: RankedResult?
     private var selectedRow = 0
-    private var previousEditedQuery: String?
     private var contentWidthConstraint: NSLayoutConstraint?
     private var contentHeightConstraint: NSLayoutConstraint?
     private var resultsTopConstraint: NSLayoutConstraint?
@@ -908,19 +907,14 @@ final class LauncherPreviewContentView: NSView,
 
     func controlTextDidChange(_ obj: Notification) {
         guard isInteractive else { return }
-        let query = searchField.stringValue
-        let field = searchField as? LauncherNativeSearchField
-        if let previous = previousEditedQuery {
-            field?.suppressCompletion = query.count < previous.count
-        }
-        previousEditedQuery = query
-        field?.noteQueryChanged()
+        (searchField as? LauncherNativeSearchField)?.noteQueryChanged(isEditing: true)
         updateInteractiveResults()
     }
 
     func controlTextDidBeginEditing(_ obj: Notification) {
-        previousEditedQuery = searchField.stringValue
-        (searchField as? LauncherNativeSearchField)?.configureCurrentFieldEditor()
+        let field = searchField as? LauncherNativeSearchField
+        field?.noteQueryChanged()
+        field?.configureCurrentFieldEditor()
     }
 
     func control(
