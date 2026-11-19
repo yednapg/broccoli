@@ -45,6 +45,20 @@ final class PersistenceTests: XCTestCase {
         ))
     }
 
+    func testDiscoveryIncludesSystemUtilitiesButRejectsTheirHelpers() {
+        for name in ["Keychain Access", "Directory Utility", "Screen Sharing"] {
+            let path = "/System/Library/CoreServices/Applications/\(name).app"
+            XCTAssertTrue(ApplicationDiscoveryPolicy.isCandidatePath(path))
+            XCTAssertTrue(ApplicationDiscoveryPolicy.isUserFacingLocation(path))
+            XCTAssertFalse(ApplicationDiscoveryPolicy.isCandidatePath(
+                path + "/Contents/Helpers/Helper.app"
+            ))
+        }
+        XCTAssertFalse(ApplicationDiscoveryPolicy.isCandidatePath(
+            "/System/Library/CoreServices/ApplicationsOther/Helper.app"
+        ))
+    }
+
     func testDiscoveryPolicyAllowsPasswordsPackageType() {
         XCTAssertTrue(ApplicationDiscoveryPolicy.isCandidatePath(
             "/System/Applications/Passwords.app"

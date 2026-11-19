@@ -2,11 +2,13 @@ import Foundation
 
 public enum ApplicationDiscoveryPolicy {
     private static let finderPath = "/System/Library/CoreServices/Finder.app"
+    public static let systemUtilitiesPath = "/System/Library/CoreServices/Applications"
     private static let explicitlyAllowedSystemApplications: Set<String> = [finderPath]
 
     public static func isCandidatePath(_ path: String) -> Bool {
         let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
-        if explicitlyAllowedSystemApplications.contains(standardized) {
+        if explicitlyAllowedSystemApplications.contains(standardized)
+            || isSystemUtility(standardized) {
             return true
         }
         if standardized.hasPrefix("/System/Library/")
@@ -26,6 +28,12 @@ public enum ApplicationDiscoveryPolicy {
             ".framework/",
         ]
         return !embeddedHelperLocations.contains { standardized.contains($0) }
+    }
+
+    private static func isSystemUtility(_ path: String) -> Bool {
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        return url.pathExtension.lowercased() == "app"
+            && url.deletingLastPathComponent().path == systemUtilitiesPath
     }
 
     public static func isSupportedApplicationBundle(
@@ -49,7 +57,8 @@ public enum ApplicationDiscoveryPolicy {
         let homeApplications = homeDirectory
             .appendingPathComponent("Applications")
             .standardizedFileURL.path
-        return path.hasPrefix("/Applications/")
+        return isSystemUtility(path)
+            || path.hasPrefix("/Applications/")
             || path.hasPrefix("/System/Applications/")
             || path == homeApplications
             || path.hasPrefix(homeApplications + "/")
