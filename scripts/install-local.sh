@@ -71,7 +71,6 @@ if [[ -e "${INSTALLED_APP}" ]]; then
 fi
 mv "${STAGING_APP}" "${INSTALLED_APP}"
 codesign --verify --deep --strict "${INSTALLED_APP}"
-[[ ! -e "${BACKUP_APP}" ]] || rm -rf -- "${BACKUP_APP}"
 
 print "==> Relaunching ${BROCCOLI_APP_NAME}"
 if [[ "${BACKGROUND_INSTALL}" == "1" ]]; then
@@ -79,12 +78,34 @@ if [[ "${BACKGROUND_INSTALL}" == "1" ]]; then
 else
   open "${INSTALLED_APP}"
 fi
-for _ in {1..50}; do
-  pgrep -f "${INSTALLED_PROCESS_PATTERN}" >/dev/null 2>&1 && break
+# Launch Services may report success before dyld or application initialization fails.
+# Require the same installed process to stay alive through repeated checks.
+INSTALLED_PID=""
+STEADY_CHECKS=0
+for _ in {1..100}; do
+  if FOUND_PID="$(pgrep -f "${INSTALLED_PROCESS_PATTERN}")"; then
+    if [[ "${FOUND_PID}" == *$'\n'* ]]; then
+      print -u2 "More than one ${BROCCOLI_APP_NAME} instance is running from ${INSTALLED_APP}."
+      exit 1
+    fi
+    if [[ "${FOUND_PID}" == "${INSTALLED_PID}" ]]; then
+      (( ++STEADY_CHECKS ))
+    else
+      INSTALLED_PID="${FOUND_PID}"
+      STEADY_CHECKS=1
+    fi
+    (( STEADY_CHECKS >= 30 )) && break
+  elif [[ "$?" == 1 ]]; then
+    INSTALLED_PID=""
+    STEADY_CHECKS=0
+  else
+    print -u2 "Could not verify the running ${BROCCOLI_APP_NAME} process."
+    exit 1
+  fi
   sleep 0.1
 done
-pgrep -f "${INSTALLED_PROCESS_PATTERN}" >/dev/null 2>&1 || {
-  print -u2 "${BROCCOLI_APP_NAME} did not relaunch from ${INSTALLED_APP}."
+(( STEADY_CHECKS >= 30 )) || {
+  print -u2 "${BROCCOLI_APP_NAME} did not stay running after relaunch from ${INSTALLED_APP}."
   exit 1
 }
 pgrep -f "${SOURCE_PROCESS_PATTERN}" >/dev/null 2>&1 && {
@@ -96,6 +117,7 @@ if [[ "$(shasum -a 256 "${SOURCE_EXECUTABLE}" | cut -d ' ' -f 1)" != "$(shasum -
   print -u2 "Installed and verified build executable hashes differ."
   exit 1
 fi
+[[ ! -e "${BACKUP_APP}" ]] || rm -rf -- "${BACKUP_APP}"
 
 if [[ -f "${PROJECT_DIR}/.broccoli-source.json" ]]; then
   print "Installed ${INSTALLED_APP} from an isolated branch snapshot with local channel support."
