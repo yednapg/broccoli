@@ -82,7 +82,45 @@ enum WindowManagementError: LocalizedError {
     }
 }
 
+/// The Dock settings that decide whether it permanently takes screen space, read fresh from
+/// the Dock's own preferences. `NSScreen.visibleFrame` is cached per process and a
+/// long-running accessory app can keep a Dock inset after the Dock went back to hiding.
+struct DockPlacement: Equatable {
+    enum Edge: Equatable { case bottom, left, right }
+
+    var autohides: Bool
+    var edge: Edge
+
+    static func current() -> DockPlacement? {
+        let domain = "com.apple.dock" as CFString
+        CFPreferencesAppSynchronize(domain)
+        guard let autohides = CFPreferencesCopyAppValue("autohide" as CFString, domain) as? Bool else {
+            return nil
+        }
+        let orientation = CFPreferencesCopyAppValue("orientation" as CFString, domain) as? String
+        let edge: Edge = switch orientation {
+        case "left": .left
+        case "right": .right
+        default: .bottom
+        }
+        return DockPlacement(autohides: autohides, edge: edge)
+    }
+}
+
 enum WindowScreenGeometry {
+    /// The space windows may use on one display, in AppKit coordinates. A hiding Dock takes no
+    /// space, so its edge reaches the display edge even when AppKit still reports an inset.
+    static func usableFrame(visible: CGRect, display: CGRect, dock: DockPlacement?) -> CGRect {
+        guard let dock, dock.autohides else { return visible }
+        var minX = visible.minX, minY = visible.minY, maxX = visible.maxX
+        switch dock.edge {
+        case .bottom: minY = display.minY
+        case .left: minX = display.minX
+        case .right: maxX = display.maxX
+        }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: visible.maxY - minY)
+    }
+
     static func accessibilityFrame(
         for appKitFrame: CGRect,
         primaryScreenFrame: CGRect
@@ -1428,9 +1466,14 @@ final class WindowManager {
     func screenFrames() -> [CGRect] {
         let screens = NSScreen.screens
         guard let primary = screens.first else { return [] }
+        let dock = DockPlacement.current()
         return screens.map { screen in
             WindowScreenGeometry.accessibilityFrame(
-                for: screen.visibleFrame,
+                for: WindowScreenGeometry.usableFrame(
+                    visible: screen.visibleFrame,
+                    display: screen.frame,
+                    dock: dock
+                ),
                 primaryScreenFrame: primary.frame
             )
         }
