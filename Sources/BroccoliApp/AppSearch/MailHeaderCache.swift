@@ -91,6 +91,8 @@ actor MailHeaderCache {
         generation = token
         let loader = loader
         refresh = Task { [weak self] in
+            // A refresh cancelled before it starts (shutdown, invalidate) must not launch a Mail fetch.
+            guard !Task.isCancelled else { return }
             var started = false
             do {
                 for try await batch in loader() {
