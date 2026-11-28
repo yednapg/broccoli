@@ -43,6 +43,64 @@ final class ApplicationLifecycleTests: XCTestCase {
         )
     }
 
+    func testSpotlightSetupOnlyRecognizesInstalledAppBundles() {
+        let home = URL(fileURLWithPath: "/Users/tester", isDirectory: true)
+        let directories = [URL(fileURLWithPath: "/Applications", isDirectory: true),
+                           home.appendingPathComponent("Applications")]
+        for (path, expected) in [
+            ("/Applications/Broccoli Develop.app", true),
+            ("/Applications/Utilities/Broccoli Develop.app", true),
+            ("/Users/tester/Applications/Broccoli Develop.app", true),
+            ("/Applications Preview/Broccoli Develop.app", false),
+            ("/Users/tester/Downloads/Broccoli Develop.app", false),
+            ("/Applications/Broccoli Develop.app/Contents/MacOS/Broccoli", false),
+        ] {
+            XCTAssertEqual(ApplicationLaunchRouter.isInstalled(
+                bundleURL: URL(fileURLWithPath: path), applicationsDirectories: directories
+            ), expected, path)
+        }
+    }
+
+    func testSpotlightOfferIsRememberedWithoutSavingTheDefaultShortcut() throws {
+        let suite = "Broccoli.SpotlightOffer.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fresh = AppPreferences(defaults: defaults, distribution: .develop)
+        XCTAssertTrue(fresh.shouldOfferSpotlightShortcutSetup)
+        fresh.markSpotlightShortcutSetupPresented()
+        XCTAssertFalse(fresh.shouldOfferSpotlightShortcutSetup)
+        let reopened = AppPreferences(defaults: defaults, distribution: .develop)
+        XCTAssertFalse(reopened.shouldOfferSpotlightShortcutSetup)
+        XCTAssertEqual(reopened.hotKey, AppDistribution.develop.defaultLauncherShortcut)
+        XCTAssertNil(defaults.object(forKey: "shortcut.configuration"))
+    }
+
+    func testSavedShortcutSkipsTheAutomaticSpotlightOffer() throws {
+        let suite = "Broccoli.SavedSpotlightShortcut.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = AppPreferences(defaults: defaults, distribution: .develop)
+        preferences.hotKey = .commandShiftSpace
+        let reopened = AppPreferences(defaults: defaults, distribution: .develop)
+        XCTAssertEqual(reopened.hotKey, .commandShiftSpace)
+        XCTAssertFalse(reopened.shouldOfferSpotlightShortcutSetup)
+    }
+
+    func testLauncherCommandSpaceRequiresAnExclusiveBindingAndAFreeSystemShortcut() throws {
+        let reserved = MacOSReservedShortcuts.resolve(symbolicHotKeys: nil)
+        XCTAssertThrowsError(try GlobalHotKey.launcherRegistrationOptions(for: .commandSpace, reserved: reserved)) {
+            XCTAssertEqual($0.localizedDescription, "macOS uses Command-Space for System Search.")
+        }
+        XCTAssertEqual(try GlobalHotKey.launcherRegistrationOptions(for: .commandShiftSpace, reserved: reserved),
+                       OptionBits(kEventHotKeyNoOptions))
+
+        let reassigned = MacOSReservedShortcuts.resolve(symbolicHotKeys: [
+            "64": ["enabled": true, "value": ["parameters": [32, Int(kVK_Space), 1 << 19]]],
+        ])
+        XCTAssertEqual(try GlobalHotKey.launcherRegistrationOptions(for: .commandSpace, reserved: reassigned),
+                       OptionBits(kEventHotKeyExclusive))
+    }
+
     func testLoginItemLaunchIsTheOpenEventThatCarriesTheLoginParameter() {
         let launch = NSAppleEventDescriptor(
             eventClass: AEEventClass(kCoreEventClass),

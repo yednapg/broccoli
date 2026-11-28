@@ -91,7 +91,7 @@ final class SettingsSidebarRestorationTests: XCTestCase {
         }
     }
 
-    func testPublicAndBetaRestoredWidthsUseTheSharedThicknessContract() {
+    func testPublicAndDevelopRestoredWidthsUseTheSharedThicknessContract() {
         for restoredWidth in [CGFloat(217.5), 208.5, 300] {
             let split = NSSplitViewController()
             let sidebar = NSViewController()

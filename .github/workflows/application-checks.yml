@@ -1,0 +1,46 @@
+name: Application checks
+on:
+  pull_request:
+    branches: [main, develop]
+permissions:
+  contents: read
+concurrency:
+  group: application-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  application-checks:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: ${{ vars.BROCCOLI_XCODE_PATH || '/Applications/Xcode_27.app/Contents/Developer' }}
+      CODE_SIGN_IDENTITY: '-'
+      VERIFY_UNIVERSAL: '1'
+      BROCCOLI_BACKGROUND_INSTALL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Resolve the pull request's preview version and channel
+        env:
+          BASE_BRANCH: ${{ github.base_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/versioning.py --branch "$BASE_BRANCH" --json > "$RUNNER_TEMP/preview-version.json"
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, os
+          from pathlib import Path
+          version = json.loads((Path(os.environ['RUNNER_TEMP']) / 'preview-version.json').read_text())
+          print('BROCCOLI_VERSION=' + version['version'])
+          print('BROCCOLI_DISPLAY_VERSION=' + version['display_version'])
+          print('BROCCOLI_CHANNEL=' + version['channel'])
+          PY
+      - name: Check release decisions and appcast identity
+        run: |
+          python3 -B scripts/tests/test_versioning.py
+          python3 -B scripts/tests/test_release_eligibility.py
+          python3 -B scripts/tests/test_appcast.py
+      - name: Test, benchmark and verify the universal application
+        # Full native tests run only on this disposable hosted Mac, without signing secrets.
+        run: zsh scripts/verify.sh
