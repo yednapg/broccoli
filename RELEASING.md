@@ -10,8 +10,9 @@ built, tested, signed, notarized and published to this repository's
 | `develop` | Broccoli Develop | `dev.gauravpandey.broccoli.dev` | Purple | Prerelease |
 | `ai` | Broccoli AI | `dev.gauravpandey.broccoli.ai` | Yellow | Never published |
 
-Work lands on `develop` through pull requests. When it is ready, a `develop` → `main`
-pull request ships it as Stable. Fixes made on `main` are merged back into `develop`.
+Work is committed directly to `develop`. When it is ready, a `develop` → `main`
+pull request ships it as Stable; nobody commits to `main` directly. Fixes that reach
+`main` are merged back into `develop`.
 Broccoli Develop keeps the former Dev bundle ID, so existing Dev data and
 permissions carry over. Each app has its own preferences, Application Support data,
 caches, clipboard keys, permissions and launcher shortcut. Nothing is migrated
@@ -33,7 +34,7 @@ Versions come from this repository's Git tags and `Support/VersionPolicy.json`:
 | After a Stable release | Develop restarts its counter on the following patch |
 
 To start a new minor or major version, change `series` (for example to `"0.2"` or
-`"1.0"`) in a pull request. A series lower than the latest Stable release is rejected.
+`"1.0"`) in a commit to `develop`. A series lower than the latest Stable release is rejected.
 Major versions follow major macOS releases by deliberate choice, not by date.
 
 The internal build number (`CFBundleVersion`, used by Sparkle) is the branch's
@@ -118,8 +119,9 @@ in Downloads.
 
 The runner Xcode defaults to Xcode 27 on the `xcode-27` image. Override it with the
 `BROCCOLI_XCODE_PATH` Actions variable. Swift 6.3.3 in Xcode 26.6 crashes compiling
-Settings. Protect `main` and `develop`: require pull requests and the
-`application-checks` and `version` checks, and block force pushes and deletion.
+Settings. Protect `main`: require pull requests and the `application-checks` and `version`
+checks, and block force pushes and deletion. On `develop`, allow direct pushes but
+block force pushes and deletion.
 
 ## Recovery
 

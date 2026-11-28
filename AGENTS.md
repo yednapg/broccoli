@@ -38,26 +38,29 @@ feeds, lives in this one repository. See `RELEASING.md` for the full procedure.
 | Branch | Role | App | Icon | Release |
 | --- | --- | --- | --- | --- |
 | `main` | Stable product | Broccoli | Green | Automatic Stable release on every product change |
-| `develop` | Integration branch; open PRs here | Broccoli Develop | Purple | Automatic prerelease on every product change |
+| `develop` | Integration branch; commit directly | Broccoli Develop | Purple | Automatic prerelease on every product change |
 | `ai` | Experimental AI and Ask prototype | Broccoli AI | Yellow | Never published |
 
-- Work lands on `develop` through reviewed pull requests. A `develop` → `main` pull
-  request ships it as Stable. Fixes made directly on `main` must be merged back
-  into `develop` so a later release cannot lose them. An AI feature stays on `ai`
+- Work is committed **directly to `develop`**; do not open pull requests into it.
+  A `develop` → `main` pull request ships it as Stable. Any fix that reaches `main`
+  must be merged back into `develop` so a later release cannot lose it. An AI feature stays on `ai`
   until explicitly selected for integration into `develop`.
 - Merges, backports, tags, and publishing still require the user's Git approval.
   The owner has authorized CI to publish automatically after its checks pass;
   that standing approval does not authorize agents to merge.
-- `main` and `develop` accept pull requests only, with `application-checks` and
-  `version` required. No direct pushes, force pushes, or branch deletion; do not
-  bypass these protections.
+- **Nobody commits directly to `main`.** It accepts pull requests only, with
+  `application-checks` and `version` required. No direct pushes, force pushes, or
+  branch deletion on `main`; do not bypass these protections.
+- `develop` accepts direct pushes but never force pushes or deletion. Every product
+  push to `develop` publishes a prerelease, so run the relevant tests locally before
+  pushing; the release job's full test suite is the last gate.
 - A push publishes when `Sources/`, `Support/`, `Package.swift`, or
   `Package.resolved` changed since that channel's last release tag. Docs, tests,
   and tooling alone don't. A manual workflow dispatch is an explicit release request.
 - Versions come from this repository's tags and `Support/VersionPolicy.json`
   (schema 3, `series`). Stable takes the next patch (`v0.1.0`, `v0.1.1`, …).
   Develop takes the next Stable version plus a counter (`v0.1.2-develop.1`). Change
-  `series` in a reviewed PR to start a new minor or major version; majors follow
+  `series` in a commit to `develop` to start a new minor or major version; majors follow
   major macOS releases by choice. Keep the `-develop.N` label visible. The internal
   build (first-parent commit count) stays out of version labels.
 - Version resolution (`scripts/versioning.py`) is read-only, needs full history
@@ -120,11 +123,11 @@ Agents handle, unprompted, whenever work is heading for users:
   - **Major** (`series` `0.x` → `1.0`, or aligned with a macOS generation): propose
     it only for a deliberate milestone, such as "ready for everyone" or a major macOS
     release. Never because of a date, a count, or a large patch number.
-  Bump `series` in a reviewed PR to `develop` before the work ships, so Develop
+  Bump `series` in a commit to `develop` before the work ships, so Develop
   prereleases already carry the upcoming number.
 - Prepare the `develop` → `main` release PR (`RELEASE (main): Ship vX.Y.Z`) with a
-  short, user-facing summary of what changed. Prepare `SYNC: Align develop with main`
-  after any fix that landed on `main` directly.
+  short, user-facing summary of what changed. After any fix lands on
+  `main`, merge `main` back into `develop` directly (`chore: Merge main`).
 - After a release run, confirm the release, tag, ZIP, and update feed exist and match.
   On failure, find the cause and propose the fix; don't just rerun.
 - Keep `RELEASING.md` and this file accurate when the process changes.
@@ -133,7 +136,8 @@ Always ask first, with one short question that names the version and the reason,
 before you:
 
 - change `series` in `Support/VersionPolicy.json`;
-- open or merge a release or sync PR;
+- commit or push to `develop`, or merge `main` back into it;
+- open or merge a `develop` → `main` release PR;
 - run, rerun, enable, or disable the release workflow;
 - create, move, or delete a tag or GitHub release.
 
