@@ -64,6 +64,10 @@ if otool -L "${MACOS_DIR}/Broccoli" | grep -q '@rpath/Sparkle.framework/'; then
   mkdir -p "${RESOURCES_DIR}/ThirdParty"
   cp "${PROJECT_DIR}/Support/ThirdParty/Sparkle-LICENSE.txt" "${RESOURCES_DIR}/ThirdParty/Sparkle-LICENSE.txt"
 fi
+# Broccoli is GPL-3.0; ship the license with every binary.
+if [[ -f "${PROJECT_DIR}/LICENSE" ]]; then
+  cp "${PROJECT_DIR}/LICENSE" "${RESOURCES_DIR}/LICENSE"
+fi
 cp "${PROJECT_DIR}/Support/Info.plist" "${CONTENTS_DIR}/Info.plist"
 mkdir -p "${RESOURCES_DIR}/en.lproj"
 cp "${PROJECT_DIR}/Support/en.lproj/InfoPlist.strings" "${RESOURCES_DIR}/en.lproj/InfoPlist.strings"
@@ -75,7 +79,7 @@ import base64,sys
 assert len(base64.b64decode(sys.argv[1], validate=True)) == 32, 'Invalid Sparkle public key'
 PY
   /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string ${SPARKLE_PUBLIC_KEY}" "${CONTENTS_DIR}/Info.plist"
-  /usr/libexec/PlistBuddy -c "Add :SUFeedURL string https://github.com/yednapg/broccoli-releases/releases/download/updates-${BROCCOLI_CHANNEL}/appcast.xml" "${CONTENTS_DIR}/Info.plist"
+  /usr/libexec/PlistBuddy -c "Add :SUFeedURL string ${BROCCOLI_FEED_URL}" "${CONTENTS_DIR}/Info.plist"
   /usr/libexec/PlistBuddy -c 'Add :SUEnableAutomaticChecks bool true' "${CONTENTS_DIR}/Info.plist"
   /usr/libexec/PlistBuddy -c 'Add :SUAutomaticallyUpdate bool false' "${CONTENTS_DIR}/Info.plist"
   /usr/libexec/PlistBuddy -c 'Add :SUAllowsAutomaticUpdates bool false' "${CONTENTS_DIR}/Info.plist"

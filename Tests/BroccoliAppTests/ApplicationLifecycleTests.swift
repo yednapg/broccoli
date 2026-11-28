@@ -48,12 +48,12 @@ final class ApplicationLifecycleTests: XCTestCase {
         let directories = [URL(fileURLWithPath: "/Applications", isDirectory: true),
                            home.appendingPathComponent("Applications")]
         for (path, expected) in [
-            ("/Applications/Broccoli Dev.app", true),
-            ("/Applications/Utilities/Broccoli Dev.app", true),
-            ("/Users/tester/Applications/Broccoli Dev.app", true),
-            ("/Applications Preview/Broccoli Dev.app", false),
-            ("/Users/tester/Downloads/Broccoli Dev.app", false),
-            ("/Applications/Broccoli Dev.app/Contents/MacOS/Broccoli", false),
+            ("/Applications/Broccoli Develop.app", true),
+            ("/Applications/Utilities/Broccoli Develop.app", true),
+            ("/Users/tester/Applications/Broccoli Develop.app", true),
+            ("/Applications Preview/Broccoli Develop.app", false),
+            ("/Users/tester/Downloads/Broccoli Develop.app", false),
+            ("/Applications/Broccoli Develop.app/Contents/MacOS/Broccoli", false),
         ] {
             XCTAssertEqual(ApplicationLaunchRouter.isInstalled(
                 bundleURL: URL(fileURLWithPath: path), applicationsDirectories: directories
@@ -65,13 +65,13 @@ final class ApplicationLifecycleTests: XCTestCase {
         let suite = "Broccoli.SpotlightOffer.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let fresh = AppPreferences(defaults: defaults, distribution: .dev)
+        let fresh = AppPreferences(defaults: defaults, distribution: .develop)
         XCTAssertTrue(fresh.shouldOfferSpotlightShortcutSetup)
         fresh.markSpotlightShortcutSetupPresented()
         XCTAssertFalse(fresh.shouldOfferSpotlightShortcutSetup)
-        let reopened = AppPreferences(defaults: defaults, distribution: .dev)
+        let reopened = AppPreferences(defaults: defaults, distribution: .develop)
         XCTAssertFalse(reopened.shouldOfferSpotlightShortcutSetup)
-        XCTAssertEqual(reopened.hotKey, AppDistribution.dev.defaultLauncherShortcut)
+        XCTAssertEqual(reopened.hotKey, AppDistribution.develop.defaultLauncherShortcut)
         XCTAssertNil(defaults.object(forKey: "shortcut.configuration"))
     }
 
@@ -79,9 +79,9 @@ final class ApplicationLifecycleTests: XCTestCase {
         let suite = "Broccoli.SavedSpotlightShortcut.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let preferences = AppPreferences(defaults: defaults, distribution: .dev)
+        let preferences = AppPreferences(defaults: defaults, distribution: .develop)
         preferences.hotKey = .commandShiftSpace
-        let reopened = AppPreferences(defaults: defaults, distribution: .dev)
+        let reopened = AppPreferences(defaults: defaults, distribution: .develop)
         XCTAssertEqual(reopened.hotKey, .commandShiftSpace)
         XCTAssertFalse(reopened.shouldOfferSpotlightShortcutSetup)
     }

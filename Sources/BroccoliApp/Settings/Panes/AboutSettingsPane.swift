@@ -72,5 +72,5 @@ struct AboutSettingsPane: View {
 }
 
 private enum AboutSettingsLinks {
-    static let github = URL(string: "https://github.com/yednapg/broccoli-releases")!
+    static let github = URL(string: "https://github.com/yednapg/broccoli")!
 }

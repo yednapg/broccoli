@@ -145,7 +145,7 @@ final class LauncherScopeAndBadgeTests: XCTestCase {
             controller.setMode(.fileSearch(query: ""))
             controller.apply([])
 
-            XCTAssertEqual(controller.searchPlaceholder, "Search names and paths")
+            XCTAssertEqual(controller.searchPlaceholder, "Search files and document contents")
             XCTAssertEqual(controller.searchAccessibilityLabel, "Search Files")
             XCTAssertTrue(controller.listedResultIDs.isEmpty)
             XCTAssertEqual(

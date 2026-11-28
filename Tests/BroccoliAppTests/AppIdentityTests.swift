@@ -6,29 +6,29 @@ final class AppIdentityTests: XCTestCase {
     func testDisplayNameUsesBundleBrandingBeforeInternalName() {
         XCTAssertEqual(
             AppIdentity.displayName(in: [
-                "CFBundleDisplayName": "Broccoli Beta",
+                "CFBundleDisplayName": "Broccoli Develop",
                 "CFBundleName": "Broccoli",
                 "CFBundleExecutable": "Broccoli",
             ]),
-            "Broccoli Beta"
+            "Broccoli Develop"
         )
     }
 
     func testMissingOrInvalidDisplayNameUsesBundleNameThenDistributionFallback() {
         XCTAssertEqual(
-            AppIdentity.displayName(in: ["CFBundleDisplayName": " \n", "CFBundleName": "Broccoli Beta"]),
-            "Broccoli Beta"
+            AppIdentity.displayName(in: ["CFBundleDisplayName": " \n", "CFBundleName": "Broccoli Develop"]),
+            "Broccoli Develop"
         )
         XCTAssertEqual(AppIdentity.displayName(in: ["CFBundleName": 42]), "Broccoli")
         XCTAssertEqual(AppIdentity.displayName(in: [:]), "Broccoli")
         XCTAssertEqual(
-            AppIdentity.displayName(in: ["CFBundleIdentifier": AppDistribution.beta.bundleIdentifier]),
-            "Broccoli Beta"
+            AppIdentity.displayName(in: ["CFBundleIdentifier": AppDistribution.develop.bundleIdentifier]),
+            "Broccoli Develop"
         )
     }
 
     func testDisplayVersionUsesThePackagedChannelLabel() {
-        for version in ["0.1.0", "0.1.0-beta", "0.1.0-dev"] {
+        for version in ["0.1.0", "0.1.1-develop.3"] {
             XCTAssertEqual(AppIdentity.displayVersion(in: [
                 "CFBundleShortVersionString": "0.1.0", "BroccoliDisplayVersion": version
             ]), version)

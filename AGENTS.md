@@ -4,9 +4,9 @@ Broccoli is a native Mac launcher for macOS 26 and later. Release builds support
 
 Read `DESIGN.md` before changing anything a user can see or interact with.
 
-This file applies to the whole repository and all four long-lived branches.
-Keep shared repository guidance consistent across those branches without merging
-unrelated application changes just to synchronize this document.
+This file applies to the whole repository and its long-lived branches (`main`,
+`develop`, `ai`). Keep shared repository guidance consistent across those branches
+without merging unrelated application changes just to synchronize this document.
 
 ## Keep the development Mac usable
 
@@ -30,96 +30,68 @@ ownership throughout development.
 - Report deferred visual and keyboard checks honestly. Passing background tests
   does not establish visual readiness.
 
-## Branches, releases, and promotion
+## Branches, releases, and channels
 
-| Branch | Role | Intended app | Icon | Release cadence |
+Broccoli is open source (GPL-3.0) and everything, including releases and update
+feeds, lives in this one repository. See `RELEASING.md` for the full procedure.
+
+| Branch | Role | App | Icon | Release |
 | --- | --- | --- | --- | --- |
-| `main` | Approved stable product | Broccoli | Green | As needed |
-| `beta` | Testing candidate | Broccoli Beta | Purple | Product promotions, after checks pass |
-| `dev` | Development candidate | Broccoli Dev | Yellow | Product pushes, after checks pass |
-| `ai` | Experimental AI and Ask development | Broccoli AI | Yellow | No scheduled release |
+| `main` | Stable product | Broccoli | Green | Automatic Stable release on every product change |
+| `develop` | Integration branch; open PRs here | Broccoli Develop | Purple | Automatic prerelease on every product change |
+| `ai` | Experimental AI and Ask prototype | Broccoli AI | Yellow | Never published |
 
-- The promotion direction is `ai` features into `dev` when ready, then
-  `dev` into `beta`, then `beta` into `main`. An AI feature can stay on `ai`
-  until explicitly selected for integration. Ordinary development can start on
-  `dev` without involving `ai`.
-- A cadence is a release opportunity, not an instruction to publish broken or
-  unchanged builds. Branch creation does not schedule daily or weekly jobs.
-- Creating `dev` and `beta` from `main` initially gives them identical code.
-  After that, promote reviewed changes deliberately; do not silently copy all
-  branches over each other or treat `ai` as the latest product baseline.
-- Promotion, merges, backports, tags, and publishing require the user's Git
-  approval. Building one channel does not promote its source to another branch.
-- Stable hotfixes should also reach the development and testing branches through
-  reviewed follow-up integration, so a later promotion cannot lose the fix.
-- Preserve the tested revision, version/build number, channel identity, and
-  verification evidence for every release candidate.
-- Compare branch contents as well as commit ancestry. Rewritten history can make
-  equivalent code appear as many unique commits; do not merge duplicate work
+- Work lands on `develop` through reviewed pull requests. A `develop` → `main` pull
+  request ships it as Stable. Fixes made directly on `main` must be merged back
+  into `develop` so a later release cannot lose them. An AI feature stays on `ai`
+  until explicitly selected for integration into `develop`.
+- Merges, backports, tags, and publishing still require the user's Git approval.
+  The owner has authorized CI to publish automatically after its checks pass;
+  that standing approval does not authorize agents to merge.
+- `main` and `develop` accept pull requests only, with `application-checks` and
+  `version` required. No direct pushes, force pushes, or branch deletion; do not
+  bypass these protections.
+- Only pushes that change `Sources/`, `Support/`, `Package.swift`, or
+  `Package.resolved` publish. Docs, tests, and tooling don't. A manual workflow
+  dispatch is an explicit release request.
+- Versions come from this repository's tags and `Support/VersionPolicy.json`
+  (schema 3, `series`). Stable takes the next patch (`v0.1.0`, `v0.1.1`, …).
+  Develop takes the next Stable version plus a counter (`v0.1.2-develop.1`). Change
+  `series` in a reviewed PR to start a new minor or major version; majors follow
+  major macOS releases by choice. Keep the `-develop.N` label visible. The internal
+  build (first-parent commit count) stays out of version labels.
+- Version resolution (`scripts/versioning.py`) is read-only, needs full history
+  with tags, and fails closed on malformed tags or policy.
+- Preserve the tested revision, version, build, channel identity, and
+  verification evidence for every release.
+- Compare branch contents as well as commit ancestry; do not merge duplicate work
   merely to make an ahead/behind counter disappear.
 
-### Current channel implementation
+### Channel implementation
 
 Channel selection happens at build time, never at app runtime. Without an explicit
-`BROCCOLI_CHANNEL`, `main` selects public, `beta` selects beta, `ai` selects AI,
-and `dev`, other branches, detached sources, or non-Git sources select dev.
-Use explicit selectors for verification and installation. Merging does not rebuild
-or update installed apps; rebuild the destination channel after approved promotion.
+`BROCCOLI_CHANNEL`, `main` selects public, `ai` selects AI, and `develop`, other
+branches, detached sources, or non-Git sources select develop. Use explicit
+selectors for verification and installation. Merging does not rebuild or update
+installed apps.
 
 | Channel | Selector | Bundle identifier | Installed app |
 | --- | --- | --- | --- |
 | Stable | `public` | `dev.gauravpandey.broccoli` | `/Applications/Broccoli.app` |
-| Beta | `beta` | `dev.gauravpandey.broccoli.beta` | `/Applications/Broccoli Beta.app` |
-| Dev | `dev` | `dev.gauravpandey.broccoli.dev` | `/Applications/Broccoli Dev.app` |
+| Develop | `develop` | `dev.gauravpandey.broccoli.dev` | `/Applications/Broccoli Develop.app` |
 | AI | `ai` | `dev.gauravpandey.broccoli.ai` | `/Applications/Broccoli AI.app` |
 
-- The owner authorizes automatic Dev/Beta prereleases and channel-feed updates
-  after full release gates pass. Main builds may prepare Stable drafts only;
-  publishing Stable remains a separate explicit owner decision. AI never publishes.
-- Beta and Main accept PR merge commits only, including for administrators. Both
-  `version` and `application-checks` must pass before promotion. No direct pushes,
-  force pushes, or branch deletion; do not bypass these protections.
-- Backport actual Beta/Main fixes through reviewed PRs when Dev lacks them. Do not
-  create routine reverse merges just to tidy ahead/behind counters. Main → Beta,
-  Beta → Dev, and Main → Dev merge commits are synchronization: no version bump
-  and no automatic release solely from synchronization. Normal Git/GitHub merge
-  subjects identify the source; custom subjects may use `Broccoli-Sync: main|beta`.
-- Automatic publishing requires product changes outside synchronization merges.
-  Documentation, tests, and repository tooling alone do not publish. Manual
-  release dispatch is an explicit release request. Version/check workflows alone
-  never publish. Standing CI publication approval does not authorize agent merges.
-- Candidate numbering uses `Support/VersionPolicy.json` schema 2 and verified
-  published release metadata. Dev begins from `0.0.101-dev` (internal build 1);
-  each new successful Dev publication advances patch once. Failed attempts do not.
-- Promotions preserve the selected published candidate: `0.0.102-dev` →
-  `0.0.102-beta` → `0.0.102`. Require matching upstream product contents and ancestry;
-  integrate Beta-only fixes through Dev before publishing a new candidate.
-- Actual Stable publication completes its major/minor cycle. The first new Dev
-  publication afterward increments minor and resets patch. Drafts, repeated old-cycle
-  maintenance publications, and synchronization do not repeatedly advance cycles.
-  Only schema-2 Stable metadata closes a cycle; historical releases stay unchanged.
-- Major generations align with major macOS releases and are explicitly started
-  through the Dev-only major action. No date or numeric rollover chooses a major.
-  Its first candidate is `.0.0`, preserved through Beta and Main.
-- Keep `-dev` and `-beta` visible. Internal builds increase separately per channel
-  for Sparkle and diagnostics, without appearing in About or update version labels.
-  Tags/ZIPs contain no build suffix. Do not reset an existing channel's build counter.
-- Local schema-2 previews read the publication ledger through `gh`; use
-  `BROCCOLI_RELEASE_INDEX` with a frozen release/metadata index for offline checks.
-  Historical schema-1 revisions keep their old preview calculation. Version
-  resolution is read-only and must fail closed on unavailable or invalid metadata.
-  AI keeps its existing version path. See `RELEASING.md` for the migration rules.
-- Public remains green, beta purple, and Dev and AI share yellow artwork.
+- Develop deliberately keeps the former Dev bundle ID so its data and permissions
+  carry over. The retired Beta identity (`….beta`) is no longer built.
 - Every channel has separate preferences, Application Support data, caches,
   clipboard keys and storage, permissions, and signing/provisioning identity.
 - Never migrate private data or borrow another channel's permissions automatically.
 - Preserve saved shortcuts. Fresh installations have distinct launcher defaults;
   report conflicts rather than silently replacing the user's choices.
 - Only one channel should control desktop window automation at a time.
-- On branches containing the release automation, Dev/Beta pushes publish after
-  checks pass; Main prepares a draft. Sparkle uses separate public/Beta/Dev feeds.
-  AI has no updater or release job. No daily/weekly schedule is configured.
-- `scripts/install-branch.sh main|beta|dev|ai` exports an isolated branch snapshot
+- Sparkle feeds: Stable uses `releases/latest/download/appcast.xml`; Develop uses
+  the rolling `updates-develop` prerelease. AI has no updater or release job.
+- `scripts/install-branch.sh main|develop|ai` exports an isolated branch snapshot
   and applies the current channel compatibility support before using the supported
   installer. It performs no checkout, merge, or Git mutation. The old AI prototype
   has checked adapters for its data, cache, clipboard, and connection namespaces.
@@ -189,18 +161,17 @@ The table below describes branches with the current channel-aware scripts.
 | Build or run Broccoli for the user | `zsh scripts/install-local.sh` |
 
 Build and install the channel the user requested. For current channel-aware
-scripts, `main` maps to `public`, `beta` to `beta`, `ai` to `ai`, and other branches to `dev`. Do not refresh the stable app with experimental code
+scripts, `main` maps to `public`, `ai` to `ai`, and other branches to `develop`. Do not refresh the stable app with experimental code
 merely because another channel received a fix. When the user requests multiple
 channels, run the supported installer separately for each authorized channel.
 Keep channel identities, data, permissions, and icon assets separate. Consult
-`RELEASING.md` when present; it documents all four channel identities.
+`RELEASING.md` when present; it documents every channel identity.
 
 Background verification examples for supported channels:
 
 ```sh
 BROCCOLI_CHANNEL=public BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/verify.sh
-BROCCOLI_CHANNEL=beta BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/verify.sh
-BROCCOLI_CHANNEL=dev BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/verify.sh
+BROCCOLI_CHANNEL=develop BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/verify.sh
 BROCCOLI_CHANNEL=ai BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/verify.sh
 ```
 
@@ -214,8 +185,8 @@ The installer must stop only the selected channel's processes launched from its 
 
 ## Release acceptance
 
-- Dev, beta, and stable releases all require passing relevant tests and
-  performance gates. Daily dev cadence does not waive permission, privacy,
+- Develop and Stable releases both require passing relevant tests and
+  performance gates. Automatic publishing does not waive permission, privacy,
   persistence, or signing checks.
 - For external distribution, verify the selected channel's Developer ID signing,
   provisioning, notarization, stapled ticket, downloaded artifact, and Gatekeeper
@@ -227,8 +198,8 @@ The installer must stop only the selected channel's processes launched from its 
   development Mac's privacy permissions.
 - Record visual and keyboard acceptance in an agreed desktop window. List any
   incomplete gate explicitly instead of declaring the candidate release-ready.
-- Publish only the authorized channel and revision. Keep the last approved stable
-  download available while dev and beta development continues.
+- Publish only the authorized channel and revision. Never delete published
+  Stable downloads.
 
 ## Make changes without creating new problems
 
@@ -318,15 +289,14 @@ both operations. Existing authorization in the conversation persists.
 ### Pull request titles
 
 - Use uppercase categories and a short, plain-language description:
-  `CATEGORY (scope): Description`. Scope is optional except for release promotions.
+  `CATEGORY (scope): Description`. Scope is optional except for releases.
 - Categories: `RELEASE`, `FIX`, `FEATURE`, `SYNC`, `BUILD`, and `DOCS`.
   Do not use a `PERFORMANCE` category. Use `FIX` for bug fixes; `BUG` is for issue reports.
-- Keep branch names lowercase (`dev`, `beta`, `main`), descriptions in sentence
+- Keep branch names lowercase (`develop`, `main`), descriptions in sentence
   case, and omit a trailing period. Avoid Conventional Commit prefixes in PR titles.
-- Release promotions name the destination branch and both versioned candidates:
-  `RELEASE (beta): Promote v0.0.102-dev to v0.0.102-beta`.
-  For stable: `RELEASE (main): Promote v0.0.102-beta to v0.0.102`.
-- Keep synchronization titles simple, such as `SYNC: Align beta with main`.
+- A `develop` → `main` pull request names the destination and the Stable version
+  it will publish: `RELEASE (main): Ship v0.1.3`.
+- Keep synchronization titles simple, such as `SYNC: Align develop with main`.
 - Show proposed titles and obtain approval before bulk renaming existing PRs,
   unless the user has already approved the replacements in the conversation.
 - These are PR metadata conventions only. Preserve the Conventional Commit and

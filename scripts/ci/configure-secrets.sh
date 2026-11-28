@@ -14,7 +14,8 @@ RELEASE_API_ISSUER_ID="$5"
   print -u2 'Certificate or API key file is missing.'; exit 1
 }
 RELEASE_PROFILE_DIR="$HOME/Downloads"
-for label in Broccoli Broccoli_Beta Broccoli_Dev; do
+# Broccoli Develop keeps the .dev bundle ID, so it uses the Broccoli_Dev profile.
+for label in Broccoli Broccoli_Dev; do
   [[ -r "${RELEASE_PROFILE_DIR}/${label}_Developer_ID.provisionprofile" ]] || {
     print -u2 "Missing ${label} Developer ID profile in Downloads."; exit 1
   }
@@ -32,7 +33,6 @@ print -rn -- "${RELEASE_CERTIFICATE_PASSWORD}" | set_secret APPLE_CERTIFICATE_PA
 unset RELEASE_CERTIFICATE_PASSWORD
 print -rn -- "${RELEASE_SIGNING_IDENTITY}" | set_secret APPLE_SIGNING_IDENTITY
 base64 < "${RELEASE_PROFILE_DIR}/Broccoli_Developer_ID.provisionprofile" | set_secret APPLE_PROFILE_PUBLIC_BASE64
-base64 < "${RELEASE_PROFILE_DIR}/Broccoli_Beta_Developer_ID.provisionprofile" | set_secret APPLE_PROFILE_BETA_BASE64
 base64 < "${RELEASE_PROFILE_DIR}/Broccoli_Dev_Developer_ID.provisionprofile" | set_secret APPLE_PROFILE_DEV_BASE64
 base64 < "${RELEASE_API_KEY}" | set_secret APPLE_API_KEY_BASE64
 print -rn -- "${RELEASE_API_KEY_ID}" | set_secret APPLE_API_KEY_ID

@@ -17,7 +17,7 @@ final class ApplicationIconAssetTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        for asset in ["Broccoli", "BroccoliBeta", "BroccoliDev"] {
+        for asset in ["Broccoli", "BroccoliDevelop", "BroccoliAI"] {
             for rendition in ["Default", "Dark"] {
                 let output = directory.appendingPathComponent("\(asset)-\(rendition).png")
                 let process = Process()
@@ -39,14 +39,14 @@ final class ApplicationIconAssetTests: XCTestCase {
                 } else if asset == "Broccoli" {
                     XCTAssertGreaterThan(color.greenComponent, color.redComponent + 0.06)
                     XCTAssertGreaterThan(color.greenComponent, color.blueComponent + 0.02)
-                } else if asset == "BroccoliDev" {
+                } else if asset == "BroccoliAI" {
                     XCTAssertGreaterThan(color.redComponent, color.blueComponent + 0.2)
                     XCTAssertGreaterThan(color.greenComponent, color.blueComponent + 0.1)
                 } else {
                     XCTAssertGreaterThan(color.blueComponent, color.greenComponent + 0.06)
                     XCTAssertGreaterThan(color.redComponent, color.greenComponent + 0.06)
                 }
-                if asset == "BroccoliBeta" {
+                if asset == "BroccoliDevelop" {
                     var violetSamples = 0
                     for x in stride(from: 32, to: 224, by: 4) {
                         for y in stride(from: 32, to: 224, by: 4) {
@@ -57,9 +57,9 @@ final class ApplicationIconAssetTests: XCTestCase {
                             }
                         }
                     }
-                    XCTAssertGreaterThan(violetSamples, 20, "Beta retains violet artwork in both appearances.")
+                    XCTAssertGreaterThan(violetSamples, 20, "Develop retains violet artwork in both appearances.")
                 }
-                if asset == "BroccoliDev" {
+                if asset == "BroccoliAI" {
                     var yellowSamples = 0
                     for x in stride(from: 32, to: 224, by: 4) {
                         for y in stride(from: 32, to: 224, by: 4) {
@@ -70,7 +70,7 @@ final class ApplicationIconAssetTests: XCTestCase {
                             }
                         }
                     }
-                    XCTAssertGreaterThan(yellowSamples, 20, "Dev and AI retain yellow artwork in both appearances.")
+                    XCTAssertGreaterThan(yellowSamples, 20, "AI retains yellow artwork in both appearances.")
                 }
             }
         }

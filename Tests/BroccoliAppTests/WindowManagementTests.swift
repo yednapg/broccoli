@@ -61,6 +61,45 @@ final class WindowManagementTests: XCTestCase {
         )
     }
 
+    func testHiddenDockIgnoresStaleDockInset() {
+        let display = CGRect(x: 0, y: 0, width: 1_680, height: 1_050)
+        let staleBottom = CGRect(x: 0, y: 90, width: 1_680, height: 930)
+        let staleLeft = CGRect(x: 80, y: 0, width: 1_600, height: 1_020)
+        let staleRight = CGRect(x: 0, y: 0, width: 1_600, height: 1_020)
+
+        XCTAssertEqual(
+            WindowScreenGeometry.usableFrame(
+                visible: staleBottom, display: display, dock: DockPlacement(autohides: true, edge: .bottom)
+            ),
+            CGRect(x: 0, y: 0, width: 1_680, height: 1_020)
+        )
+        XCTAssertEqual(
+            WindowScreenGeometry.usableFrame(
+                visible: staleLeft, display: display, dock: DockPlacement(autohides: true, edge: .left)
+            ),
+            CGRect(x: 0, y: 0, width: 1_680, height: 1_020)
+        )
+        XCTAssertEqual(
+            WindowScreenGeometry.usableFrame(
+                visible: staleRight, display: display, dock: DockPlacement(autohides: true, edge: .right)
+            ),
+            CGRect(x: 0, y: 0, width: 1_680, height: 1_020)
+        )
+    }
+
+    func testVisibleDockKeepsReportedInset() {
+        let display = CGRect(x: 0, y: 0, width: 1_680, height: 1_050)
+        let visible = CGRect(x: 0, y: 90, width: 1_680, height: 930)
+
+        XCTAssertEqual(
+            WindowScreenGeometry.usableFrame(
+                visible: visible, display: display, dock: DockPlacement(autohides: false, edge: .bottom)
+            ),
+            visible
+        )
+        XCTAssertEqual(WindowScreenGeometry.usableFrame(visible: visible, display: display, dock: nil), visible)
+    }
+
     func testScreenFrameConvertsFromAppKitToAccessibilityCoordinates() {
         XCTAssertEqual(
             WindowScreenGeometry.accessibilityFrame(

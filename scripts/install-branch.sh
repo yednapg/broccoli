@@ -2,13 +2,12 @@
 # Build a named source branch without a checkout, merge, or worktree mutation.
 set -euo pipefail
 SCRIPT_DIR="${0:A:h}"
-SOURCE_REF="${1:?Usage: install-branch.sh main|beta|dev|ai}"
+SOURCE_REF="${1:?Usage: install-branch.sh main|develop|ai}"
 case "${SOURCE_REF}" in
   main) CHANNEL=public ;;
-  beta) CHANNEL=beta ;;
-  dev) CHANNEL=dev ;;
+  develop) CHANNEL=develop ;;
   ai) CHANNEL=ai ;;
-  *) print -u2 "Use main, beta, dev, or ai; use install-local.sh for the current working directory."; exit 2 ;;
+  *) print -u2 "Use main, develop, or ai; use install-local.sh for the current working directory."; exit 2 ;;
 esac
 SNAPSHOT_PARENT="$(mktemp -d "${TMPDIR:-/tmp}/broccoli-${CHANNEL}-source.XXXXXX")"
 SNAPSHOT="${SNAPSHOT_PARENT}/source"

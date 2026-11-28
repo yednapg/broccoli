@@ -36,23 +36,29 @@ def prepare(ref, destination):
 
     import sys
     sys.path.insert(0, str(ROOT / "scripts"))
-    from versioning import resolve_version
-    channel = {"main": "public", "beta": "beta", "ai": "ai"}.get(ref, "dev")
-    resolved = resolve_version(ROOT, ref, revision)
+    from versioning import channel_for_branch, resolve
+    channel = channel_for_branch(ref)
+    if channel == "ai":
+        # The prototype keeps the version in its own Info.plist and never publishes.
+        version = plistlib.loads((destination / "Support/Info.plist").read_bytes())["CFBundleShortVersionString"]
+        resolved = {"channel": "ai", "version": version, "display_version": version, "build": "1"}
+    else:
+        resolved = resolve(ROOT, channel, revision)
     original_hashes = {
         str(path.relative_to(destination)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in destination.rglob("*") if path.is_file()
     }
     (destination / ".broccoli-version.json").write_text(json.dumps({
-        "revision": revision, "channel": channel, "version": resolved["version"]
+        "revision": revision, "channel": channel, "version": resolved["version"],
+        "display_version": resolved["display_version"], "build": resolved["build"],
     }, indent=2) + "\n")
 
     # Packaging and its tests are shared; application features remain from ref.
     overlays = [
         "scripts/release-channel.sh", "scripts/select-xcode.sh", "scripts/build-app.sh",
         "scripts/install-local.sh", "scripts/verify.sh", "scripts/verify-signing.sh",
-        "scripts/signing-profile.py", "scripts/versioning.py", "scripts/release_versions.py",
-        "scripts/tests/test_versioning.py", "scripts/tests/test_release_versions.py",
+        "scripts/signing-profile.py", "scripts/versioning.py",
+        "scripts/tests/test_versioning.py",
         "scripts/tests/test_release_channel.py",
         "scripts/tests/test_signing_profile.py", "Sources/BroccoliApp/AppIdentity.swift",
         "Support/SparklePublicKey.txt", "Support/ThirdParty/Sparkle-LICENSE.txt",
@@ -64,7 +70,7 @@ def prepare(ref, destination):
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, target)
-    for icon in ("Broccoli", "BroccoliBeta", "BroccoliDev"):
+    for icon in ("Broccoli", "BroccoliDevelop", "BroccoliAI"):
         target = destination / f"Support/{icon}.icon"
         if not target.exists():
             shutil.copytree(ROOT / f"Support/{icon}.icon", target)

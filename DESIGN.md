@@ -95,7 +95,7 @@ Keep the sidebar in this order: General, Appearance, Search, Files, Calculator, 
 
 Use the existing `NativeSettingsPane`, `NativeSettingsCard`, `NativeSettingsRow`, and `NativeSettingsDivider` components and the existing button styles. Sidebar rows use 22-point content height with native row padding and selection corners. The sidebar retains the native searchable field at the large control size; do not substitute a custom field. If a layout decision belongs everywhere, fix the shared component instead of nudging one pane until it looks right.
 
-Group controls that belong together. Do not put every option in its own card. Cards sit in a centered 660-point content column with 28 points of horizontal padding on each side, leaving 604 points for the cards. Keep these measurements in `SettingsShellLayout`. Section headings sit outside and above the rounded settings group; only the controls belong inside its material, border, and clip. Headings add meaningful grouping instead of repeating the pane title, use normal capitalization, share the rows' leading edge, and expose the accessibility heading trait. Keep their font size and gap in `SettingsShellLayout`. Row labels use regular weight, accessories take their natural width, and dividers have matching leading and trailing insets. Keep borders and corner treatments subtle, align titles and trailing controls, and leave enough room for explanations to read naturally. Most rows do not need a leading icon; the card, typography, and sidebar already provide structure.
+Group controls that belong together. Do not put every option in its own card. Cards sit in a centered 660-point content column with 28 points of horizontal padding on each side, leaving 604 points for the cards. Keep these measurements in `SettingsShellLayout`. Section headings sit outside and above the rounded settings group; only the controls belong inside its material, border, and clip. Headings add meaningful grouping instead of repeating the pane title, use normal capitalization, share the rows' leading edge, and expose the accessibility heading trait. Keep their font size and gap in `SettingsShellLayout`. Every group in a pane with more than one group has a heading; the launcher preview in Appearance is not a group. Row labels use regular weight, accessories take their natural width, and dividers have matching leading and trailing insets. Do not wrap a menu picker, segmented control, or stepper in a fixed-width frame: the native control sits centered inside it, so its trailing edge drifts away from the toggles and buttons in the same card. Fixed widths remain only for controls that fill the space they are given, such as sliders, text fields, and the shortcut recorder. Keep borders and corner treatments subtle, align titles and trailing controls, and leave enough room for explanations to read naturally. Most rows do not need a leading icon; the card, typography, and sidebar already provide structure.
 
 Prefer the native toggle, picker, slider, button, stepper, or text field unless it genuinely cannot express the interaction.
 
@@ -116,6 +116,7 @@ Do not move a control to another pane as cleanup. New controls should join the p
 
 General presents one Global Shortcut row; clicking the displayed shortcut or focusing it and pressing Space or Return starts recording, and live registration status is that row’s subtitle. Idle key presses cannot change a shortcut; Escape cancels recording and Tab moves focus. Shortcut troubleshooting is an error-only path. The Calculator Supported card keeps capabilities and the example in one padded child. Capability symbols share the leading edge of one column, so every title in a column starts on the same line. Grouped Settings surfaces clip to the 12-point rounded rect. The Clipboard History toggle shows its current status directly, without an additional off banner. Secure-storage recovery appears in that same row only when history is paused or unavailable, with a short explanation and a noninteractive Try Again action; never request a Keychain password. Provisioned builds retain encrypted history through the data protection Keychain. Ad hoc development builds keep encrypted history only in memory until the app exits, and the row states that lifetime; do not add a separate Unlock card. Power actions describe a second return in sentence case beside each command, without repeating the warning below the Power card. Permissions does not include a Local Data summary or learned-usage clearing controls. About shows identity, the channel version, update controls, diagnostics, and the copyright line. The support link is titled GitHub and opens the public downloads repository. It has no Your Data card or license link. Permission and service summaries distinguish a saved enabled preference from actual ready, locked, unavailable, or denied state. Login and Automation status refresh after returning from System Settings. Currency settings show the rate provider date and update outcome; enabling downloads takes effect immediately, and background refresh and retries remain bounded during long sessions and after wake.
 
+General groups the Global Shortcut and Spotlight Shortcut Setup rows under Shortcut and Launch at Login under Startup. Spotlight Shortcut Setup is an ordinary row with a Set Up… button.
 On the first manual open of an installed copy, General can offer Spotlight Shortcut Setup
 beside the Global Shortcut row. The callout briefly emphasizes that row without starting
 the recorder or moving focus. Reduce Motion shows the callout immediately. Let users
@@ -164,22 +165,20 @@ Apple's guidance is the reference when the project does not already have a clear
 
 ### Dock artwork
 
-Dev and AI use the yellow/gold artwork in `Support/BroccoliDev.icon`, with white
-engraving in Light and gold engraving on black in Dark. Both retain the same
-unbadged layout and Icon Composer transform as Beta. Their separate app names
-identify them while intentionally sharing the artwork. The channel selected at
-build time owns the icon; changing Git branches never changes a running app.
-
-The public app uses the original green artwork in `Support/Broccoli.icon`. The separate
-beta app uses `Support/BroccoliBeta.icon`: violet in Light, and a deep plum-to-dark-violet
-broccoli gradient on the original black background in Dark, without a badge. Each adaptive bundle asset
+The public app uses the original green artwork in `Support/Broccoli.icon`. Broccoli
+Develop uses `Support/BroccoliDevelop.icon`: violet in Light, and a deep plum-to-dark-violet
+broccoli gradient on the original black background in Dark, without a badge. The AI
+prototype uses the yellow/gold artwork in `Support/BroccoliAI.icon`, with white
+engraving in Light and gold engraving on black in Dark, keeping the same unbadged
+layout and Icon Composer transform. The channel selected at build time owns the icon;
+changing Git branches never changes a running app. Each adaptive bundle asset
 owns its app's Dock icon in both appearances, whether the app is running or stopped. Do not override it with a flattened
 `applicationIconImage`. The existing source PNGs include a 64-point export margin; the
 Icon Composer layer transform removes that margin so the artwork fills the system mask
 instead of sitting inside a second light/dark frame. Preserve the original brand PNGs.
 
 The Settings sidebar stays fixed at SettingsShellLayout.sidebarWidth through content
-constraints and public NSSplitViewItem thickness limits, including restored beta windows.
+constraints and public NSSplitViewItem thickness limits, including restored Develop windows.
 Appearance's editable preview searches the coordinator's existing immutable search
 snapshot for real application and System Settings results. It does not execute results,
 persist preview queries, or create a second discovery/indexing service.

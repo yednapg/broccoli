@@ -40,15 +40,25 @@ final class AppUpdater: ObservableObject {
 
     func checkForUpdates() { controller?.checkForUpdates(nil) }
 
+    /// Releases and feeds live in the app's own repository. Stable follows GitHub's
+    /// latest (non-prerelease) release; Develop follows a rolling prerelease.
+    static func feed(for distribution: AppDistribution) -> String? {
+        switch distribution {
+        case .publicRelease: "https://github.com/yednapg/broccoli/releases/latest/download/appcast.xml"
+        case .develop: "https://github.com/yednapg/broccoli/releases/download/updates-develop/appcast.xml"
+        case .ai: nil
+        }
+    }
+
     static func configuration(in info: [String: Any]) -> (channel: String, feed: URL)? {
         guard let channel = info["BroccoliReleaseChannel"] as? String,
-              ["public", "beta", "dev"].contains(channel),
-              info["CFBundleIdentifier"] as? String == (channel == "public"
-                ? "dev.gauravpandey.broccoli" : "dev.gauravpandey.broccoli.\(channel)"),
+              let distribution = AppDistribution(rawValue: channel),
+              let expectedFeed = feed(for: distribution),
+              info["CFBundleIdentifier"] as? String == distribution.bundleIdentifier,
               let key = info["SUPublicEDKey"] as? String,
               Data(base64Encoded: key)?.count == 32,
               let feed = info["SUFeedURL"] as? String,
-              feed == "https://github.com/yednapg/broccoli-releases/releases/download/updates-\(channel)/appcast.xml",
+              feed == expectedFeed,
               let url = URL(string: feed) else { return nil }
         return (channel, url)
     }

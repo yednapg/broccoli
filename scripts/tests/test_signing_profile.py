@@ -57,7 +57,7 @@ class SigningProfileTests(unittest.TestCase):
         self.assertEqual(self.resolve(value)["keychain-access-groups"], [APP_ID])
 
     def test_prereleases_require_their_own_provisioned_identity_and_private_group(self):
-        for channel in ("beta", "dev", "ai"):
+        for channel in ("dev", "ai"):  # Develop uses the .dev bundle ID.
             with self.subTest(channel=channel):
                 bundle_id = BUNDLE_ID + "." + channel
                 with self.assertRaises(signing.ProfileError):

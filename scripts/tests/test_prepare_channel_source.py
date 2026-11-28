@@ -9,7 +9,6 @@ import plistlib
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("channel_source", ROOT / "scripts/prepare-channel-source.py")
@@ -32,10 +31,7 @@ class ChannelSourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             directory = pathlib.Path(directory)
             destination = directory / "source"
-            release_index = directory / "releases.json"
-            release_index.write_text("[]\n")
-            with (patch.dict(os.environ, BROCCOLI_RELEASE_INDEX=str(release_index)),
-                  contextlib.redirect_stdout(io.StringIO())):
+            with contextlib.redirect_stdout(io.StringIO()):
                 adapter.prepare(ref, destination)
             metadata = json.loads((destination / ".broccoli-source.json").read_text())
             for path in metadata["adaptedFiles"]:
@@ -54,6 +50,9 @@ class ChannelSourceTests(unittest.TestCase):
             for key, value in before.items():
                 self.assertEqual(after[key], value, key)
             self.assertEqual(metadata["sourceRef"], ref)
+            version = json.loads((destination / ".broccoli-version.json").read_text())
+            self.assertIn(version["channel"], ("public", "develop", "ai"))
+            self.assertTrue(version["display_version"].startswith(version["version"]))
             return metadata
 
     def test_current_branch_preserves_product_code_and_bundle_metadata(self):

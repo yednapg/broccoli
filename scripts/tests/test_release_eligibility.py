@@ -1,86 +1,67 @@
-"""Use isolated real histories to distinguish releases from bookkeeping."""
+"""Use isolated real histories to tell product releases from repository maintenance."""
 import importlib.util
 from pathlib import Path
 import unittest
-import test_versioning
+from test_versioning import Repository
 
-spec = importlib.util.spec_from_file_location('eligibility', Path(__file__).resolve().parents[1]/'ci/release-eligibility.py')
+spec = importlib.util.spec_from_file_location('eligibility', Path(__file__).resolve().parents[1] / 'ci/release-eligibility.py')
 policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
 
 
 class EligibilityTests(unittest.TestCase):
     def setUp(self):
-        self.fixture = test_versioning.VersionTests()
-        self.fixture.setUp()
-        self.addCleanup(self.fixture.doCleanups)
-        self.git = self.fixture.git
-        self.commit = self.fixture.commit
-        self.root = self.fixture.root
+        self.repo = Repository(self)
+        self.repo.git('switch', 'develop')
 
-    def decision(self, branch='dev', before=None, event='push'):
-        return policy.release_decision(self.root, branch, before=before, event=event)['release']
+    def head(self):
+        return self.repo.git('rev-parse', 'HEAD')
 
-    def product_commit(self, subject='feat(search): Add product change'):
-        (self.root/'Sources').mkdir(exist_ok=True)
-        return self.commit(subject, name='Sources/product')
+    def decision(self, branch='develop', before=None, event='push'):
+        return policy.release_decision(self.repo.root, branch, before=before, event=event)['release']
 
-    def test_tooling_and_docs_do_not_publish(self):
-        self.git('switch','dev'); before=self.git('rev-parse','HEAD')
-        self.commit('docs: Clarify workflow',name='README.md')
+    def test_docs_tests_and_tooling_do_not_publish(self):
+        before = self.head()
+        self.repo.commit('docs: Clarify workflow', name='README.md')
+        self.repo.commit('test: Cover search', name='Tests/SearchTests.swift')
+        self.repo.commit('build: Tidy script', name='scripts/build-app.sh')
         self.assertFalse(self.decision(before=before))
 
-    def test_product_changes_and_batch_push_publish(self):
-        self.git('switch','dev'); before=self.git('rev-parse','HEAD')
-        self.product_commit(); self.commit('docs: Clarify product')
+    def test_product_changes_publish_on_main_and_develop(self):
+        before = self.head()
+        self.repo.commit('docs: Clarify product', name='README.md')
+        self.repo.commit()
         self.assertTrue(self.decision(before=before))
+        self.repo.git('switch', 'main')
+        main = self.head()
+        self.repo.git('merge', '--no-ff', 'develop', '-m', 'chore: Merge develop')
+        self.assertTrue(self.decision('main', main))
 
-    def test_change_followed_by_revert_does_not_publish_unchanged_product(self):
-        self.git('switch','dev'); before=self.git('rev-parse','HEAD')
-        self.product_commit()
-        (self.root/'Sources/product').unlink()
-        self.commit('fix(search): Revert product change')
+    def test_change_followed_by_revert_does_not_publish(self):
+        before = self.head()
+        product = self.repo.root / 'Sources/product'
+        original = product.read_text()
+        self.repo.commit()
+        product.write_text(original)
+        self.repo.commit('fix(search): Revert product change', name='README.md')
         self.assertFalse(self.decision(before=before))
 
-    def test_back_sync_with_a_real_fix_does_not_publish(self):
-        self.product_commit('fix(search): Apply stable fix')
-        self.git('switch','beta'); beta=self.git('rev-parse','HEAD')
-        self.git('merge','--no-ff','main','-m','chore: Merge main')
-        self.assertFalse(self.decision('beta',beta))
-        self.git('switch','dev'); dev=self.git('rev-parse','HEAD')
-        self.git('merge','--no-ff','beta','-m','chore: Merge beta')
-        self.assertFalse(self.decision(before=dev))
-        self.product_commit()
-        self.assertTrue(self.decision(before=dev))
-
-    def test_product_promotion_publishes(self):
-        self.git('switch','dev'); self.product_commit()
-        self.git('switch','beta'); before=self.git('rev-parse','HEAD')
-        self.git('merge','--no-ff','dev','-m','chore: Merge dev')
-        self.assertTrue(self.decision('beta',before))
-
-    def test_forward_merge_cannot_claim_sync(self):
-        self.git('switch','dev'); self.product_commit()
-        self.git('switch','beta'); before=self.git('rev-parse','HEAD')
-        self.git('merge','--no-ff','dev','-m','chore: Merge dev\n\nBroccoli-Sync: dev')
-        with self.assertRaises(ValueError): self.decision('beta',before)
-
-    def test_manual_release_is_explicit_and_ai_stays_excluded(self):
+    def test_manual_release_is_explicit_and_other_branches_never_publish(self):
         self.assertTrue(self.decision(event='workflow_dispatch'))
-        self.assertFalse(self.decision('ai',event='workflow_dispatch'))
+        for branch in ('ai', 'beta', 'dev', 'feature/search'):
+            self.assertFalse(self.decision(branch, event='workflow_dispatch'))
 
     def test_history_replacement_does_not_publish(self):
-        self.git('switch','dev'); before=self.product_commit()
-        self.git('switch','main'); self.commit('docs: Separate history')
+        before = self.repo.commit()
+        self.repo.git('reset', '--hard', 'HEAD~1')
+        self.repo.commit('docs: Separate history', name='README.md')
         self.assertFalse(self.decision(before=before))
 
-    def test_push_requires_a_base_and_major_policy_is_product_change(self):
-        self.git('switch','dev')
-        with self.assertRaises(ValueError): self.decision()
-        before=self.git('rev-parse','HEAD')
-        self.commit('build(version): Start next major',name='Support/VersionPolicy.json')
-        self.assertTrue(self.decision(before=before))
-        self.assertTrue(self.decision(before='0'*40))
+    def test_push_requires_a_base_and_new_branches_publish_the_product(self):
+        with self.assertRaises(ValueError):
+            self.decision()
+        self.assertTrue(self.decision(before='0' * 40))
 
 
-if __name__ == '__main__': unittest.main()
+if __name__ == '__main__':
+    unittest.main()

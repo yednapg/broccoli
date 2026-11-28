@@ -5,33 +5,32 @@ if [[ -z "${BROCCOLI_CHANNEL+x}" ]]; then
   BROCCOLI_SOURCE_BRANCH="$(git -C "${${(%):-%x}:A:h:h}" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
   case "${BROCCOLI_SOURCE_BRANCH}" in
     main) BROCCOLI_CHANNEL=public ;;
-    beta) BROCCOLI_CHANNEL=beta ;;
     ai) BROCCOLI_CHANNEL=ai ;;
-    *) BROCCOLI_CHANNEL=dev ;;
+    *) BROCCOLI_CHANNEL=develop ;;
   esac
 fi
 case "${BROCCOLI_CHANNEL}" in
-  dev|ai)
-    if [[ "${BROCCOLI_CHANNEL}" == dev ]]; then
-      BROCCOLI_APP_NAME="Broccoli Dev"
-    else
-      BROCCOLI_APP_NAME="Broccoli AI"
-    fi
-    BROCCOLI_BUNDLE_IDENTIFIER="dev.gauravpandey.broccoli.${BROCCOLI_CHANNEL}"
-    BROCCOLI_ICON_NAME="BroccoliDev"
-    ;;
-  beta)
-    BROCCOLI_APP_NAME="Broccoli Beta"
-    BROCCOLI_BUNDLE_IDENTIFIER="dev.gauravpandey.broccoli.beta"
-    BROCCOLI_ICON_NAME="BroccoliBeta"
-    ;;
   public)
     BROCCOLI_APP_NAME="Broccoli"
     BROCCOLI_BUNDLE_IDENTIFIER="dev.gauravpandey.broccoli"
     BROCCOLI_ICON_NAME="Broccoli"
+    BROCCOLI_FEED_URL="https://github.com/yednapg/broccoli/releases/latest/download/appcast.xml"
+    ;;
+  develop)
+    # Develop keeps the former Dev bundle ID so its data and permissions carry over.
+    BROCCOLI_APP_NAME="Broccoli Develop"
+    BROCCOLI_BUNDLE_IDENTIFIER="dev.gauravpandey.broccoli.dev"
+    BROCCOLI_ICON_NAME="BroccoliDevelop"
+    BROCCOLI_FEED_URL="https://github.com/yednapg/broccoli/releases/download/updates-develop/appcast.xml"
+    ;;
+  ai)
+    BROCCOLI_APP_NAME="Broccoli AI"
+    BROCCOLI_BUNDLE_IDENTIFIER="dev.gauravpandey.broccoli.ai"
+    BROCCOLI_ICON_NAME="BroccoliAI"
+    BROCCOLI_FEED_URL=""
     ;;
   *)
-    print -u2 "BROCCOLI_CHANNEL must be public, beta, dev, or ai."
+    print -u2 "BROCCOLI_CHANNEL must be public, develop, or ai."
     return 2
     ;;
 esac
@@ -48,20 +47,30 @@ broccoli_configure_channel_metadata() {
   /usr/libexec/PlistBuddy -c "Set :CFBundleIconName ${BROCCOLI_ICON_NAME}" "${info_path}"
   /usr/libexec/PlistBuddy -c "Set :BroccoliReleaseChannel ${BROCCOLI_CHANNEL}" "${info_path}"
   local resolved_version="${BROCCOLI_VERSION:-}"
+  local resolved_display="${BROCCOLI_DISPLAY_VERSION:-}"
   if [[ -z "${resolved_version}" ]]; then
     local version_root="${${(%):-%x}:A:h:h}"
-    resolved_version="$(python3 -B "${version_root}/scripts/versioning.py" --root "${version_root}" --channel "${BROCCOLI_CHANNEL}" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')" || return 1
+    local resolved
+    resolved="$(python3 -B "${version_root}/scripts/versioning.py" --root "${version_root}" --channel "${BROCCOLI_CHANNEL}" --json)" || return 1
+    resolved_version="$(print -r -- "${resolved}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+    resolved_display="$(print -r -- "${resolved}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["display_version"])')"
   fi
-  python3 - "${info_path}" "${BROCCOLI_CHANNEL}" "${resolved_version}" <<'PYTHON'
+  python3 - "${info_path}" "${BROCCOLI_CHANNEL}" "${resolved_version}" "${resolved_display}" <<'PYTHON'
 from pathlib import Path
 import plistlib, re, sys
 path = Path(sys.argv[1])
 info = plistlib.loads(path.read_bytes())
-version = sys.argv[3] or info["CFBundleShortVersionString"]
+channel, version, display = sys.argv[2], sys.argv[3], sys.argv[4]
 if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
     raise ValueError("Use a numeric base version, such as 0.1.0; the channel adds its display suffix.")
+if channel == "develop":
+    # Keep Develop visibly a prerelease: 0.1.0-develop.3.
+    if not re.fullmatch(re.escape(version) + r"-develop\.[1-9][0-9]*", display):
+        raise ValueError("Develop builds need BROCCOLI_DISPLAY_VERSION such as " + version + "-develop.1")
+elif display not in ("", version):
+    raise ValueError("Stable and AI builds display their numeric version only.")
 info["CFBundleShortVersionString"] = version
-info["BroccoliDisplayVersion"] = version + ({"dev": "-dev", "beta": "-beta"}.get(sys.argv[2], ""))
+info["BroccoliDisplayVersion"] = display or version
 path.write_bytes(plistlib.dumps(info))
 PYTHON
   plutil -convert binary1 "${localized_info}"

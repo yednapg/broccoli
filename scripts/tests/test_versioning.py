@@ -1,4 +1,4 @@
-"""Exercise real Git histories in isolated temporary repositories, without app/UI activity."""
+"""Exercise tag-based versioning in isolated temporary Git repositories, without app/UI activity."""
 import importlib.util
 import json
 import os
@@ -7,220 +7,158 @@ import plistlib
 import subprocess
 import tempfile
 import unittest
-import warnings
 
 SPEC = importlib.util.spec_from_file_location('versioning', Path(__file__).resolve().parents[1] / 'versioning.py')
 versioning = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(versioning)
 
 
-class VersionTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name) / 'repo'
+class Repository:
+    """A throwaway repository with main and develop branches and a schema-3 policy."""
+
+    def __init__(self, test):
+        temp = tempfile.TemporaryDirectory()
+        test.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / 'repo'
         self.root.mkdir()
-        self.env = {**os.environ, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
-        for key in list(self.env):
-            if key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_CONFIG_COUNT') or key.startswith(('GIT_CONFIG_KEY_', 'GIT_CONFIG_VALUE_')):
-                self.env.pop(key)
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith('GIT_')}
+        self.env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null')
         self.git('init', '-b', 'main')
         self.git('config', 'user.name', 'Version test')
         self.git('config', 'user.email', 'version@example.invalid')
-        (self.root/'Support').mkdir()
-        (self.root/'Support/Info.plist').write_bytes(plistlib.dumps({'CFBundleShortVersionString':'0.0.1'}))
-        (self.root/versioning.POLICY).write_text(json.dumps({'schema':1,'initial_version':'0.0.1','major':0}))
+        (self.root / 'Support').mkdir()
+        (self.root / 'Support/Info.plist').write_bytes(plistlib.dumps({'CFBundleShortVersionString': '0.0.1'}))
+        self.set_series('0.1')
         self.commit('build(version): Initialize version policy')
-        self.git('branch', 'beta')
-        self.git('branch', 'dev')
+        self.git('branch', 'develop')
 
     def git(self, *args):
-        return subprocess.check_output(['git','-C',str(self.root),*args],env=self.env,text=True,stderr=subprocess.DEVNULL).strip()
+        return subprocess.check_output(['git', '-C', str(self.root), *args], env=self.env,
+                                       text=True, stderr=subprocess.DEVNULL).strip()
 
-    def commit(self, message, name='work'):
-        path=self.root/name
-        path.write_text(path.read_text()+'x' if path.exists() else 'x')
-        self.git('add','.')
-        self.git('commit','-m',message)
-        return self.git('rev-parse','HEAD')
+    def set_series(self, series):
+        (self.root / versioning.POLICY).write_text(json.dumps({'schema': 3, 'series': series}))
 
-    def version(self, branch, revision='HEAD'):
-        return versioning.resolve_version(self.root,branch,revision)['version']
+    def commit(self, message='feat(search): Change', name='Sources/product'):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(path.read_text() + 'x' if path.exists() else 'x')
+        self.git('add', '.')
+        self.git('commit', '-m', message)
+        return self.git('rev-parse', 'HEAD')
 
-    def promote(self, source, destination):
-        self.git('switch',destination)
-        self.git('merge','--no-ff',source,'-m',f'chore: Merge {source}')
+    def resolve(self, channel):
+        return versioning.resolve(self.root, channel)
 
-    def test_initialization_and_each_ordinary_commit(self):
-        self.git('switch','dev')
-        self.assertEqual(self.version('dev'),'0.0.1')
-        first=self.commit('feat(search): Add first change')
-        self.assertEqual(self.version('dev'),'0.0.2')
-        self.commit('fix(search): Improve the change')
-        self.assertEqual(self.version('dev'),'0.0.3')
-        self.assertEqual(self.version('dev',first),'0.0.2')
-
-    def test_promotions_reset_patch_and_stable_preserves_beta(self):
-        self.git('switch','dev')
-        self.commit('feat(search): Add a change')
-        self.promote('dev','beta')
-        self.assertEqual(self.version('beta'),'0.1.0')
-        self.commit('fix(search): Fix beta detail')
-        self.assertEqual(self.version('beta'),'0.1.1')
-        self.promote('beta','main')
-        self.assertEqual(self.version('main'),'0.1.1')
-        self.git('switch','dev')
-        self.commit('feat(search): Add another change')
-        self.promote('dev','beta')
-        self.assertEqual(self.version('beta'),'0.2.0')
-        self.promote('beta','main')
-        self.assertEqual(self.version('main'),'0.2.0')
-
-    def test_major_action_and_first_promotion_preserve_new_cycle(self):
-        self.git('switch','dev')
-        self.commit('feat(search): Add a change')
-        self.assertTrue(versioning.start_major(self.root,1))
-        self.commit('chore(version): Start next major cycle')
-        self.assertEqual(self.version('dev'),'1.0.0')
-        self.assertFalse(versioning.start_major(self.root,1))
-        with self.assertRaises(ValueError): versioning.start_major(self.root,3)
-        self.promote('dev','beta')
-        self.assertEqual(self.version('beta'),'1.0.0')
-        self.promote('beta','main')
-        self.assertEqual(self.version('main'),'1.0.0')
-        self.git('switch','dev')
-        self.commit('feat(search): Continue development')
-        self.promote('dev','beta')
-        self.assertEqual(self.version('beta'),'1.1.0')
-
-    def test_fix_synchronization_preserves_versions_and_fixes(self):
-        self.git('switch','dev'); self.commit('feat(search): Add change')
-        self.promote('dev','beta'); self.promote('beta','main')
-        self.commit('fix(search): Apply stable fix',name='hotfix')
-        self.git('switch','beta'); beta=self.version('beta')
-        self.git('merge','--no-ff','main','-m','chore: Merge main')
-        self.assertEqual(self.version('beta'),beta)
-        self.assertTrue((self.root/'hotfix').exists())
-        self.git('switch','dev'); dev=self.version('dev')
-        self.git('merge','--no-ff','beta','-m','chore: Merge beta')
-        self.assertEqual(self.version('dev'),dev)
-        self.assertTrue((self.root/'hotfix').exists())
-        self.commit('feat(search): Continue normal development')
-        self.assertEqual(self.version('dev'),'0.0.3')
-        self.promote('dev','beta')
-        self.assertEqual(self.version('beta'),'0.2.0')
-
-    def test_explicit_sync_marker_is_neutral_only_on_back_merges(self):
-        self.git('switch','main'); self.commit('fix(search): Apply stable fix',name='hotfix')
-        self.git('switch','beta')
-        self.git('merge','--no-ff','main','-m','chore: Bring in stable fix\n\nBroccoli-Sync: main')
-        self.assertEqual(self.version('beta'),'0.0.1')
-        self.git('switch','dev'); self.commit('feat(search): Add feature')
-        self.git('switch','beta')
-        self.git('merge','--no-ff','dev','-m','chore: Merge dev\n\nBroccoli-Sync: dev')
-        with self.assertRaisesRegex(ValueError,'Synchronization is limited'):
-            self.version('beta')
-
-    def test_single_commit_cannot_claim_to_be_synchronization(self):
-        self.git('switch','dev'); self.commit('chore: Merge beta')
-        with self.assertRaisesRegex(ValueError,'two-parent'):
-            self.version('dev')
-
-    def test_major_action_cannot_modify_beta_or_stable(self):
-        for branch in ['main','beta']:
-            self.git('switch',branch)
-            before=(self.root/versioning.POLICY).read_bytes()
-            with self.assertRaisesRegex(ValueError,'checked-out dev'):
-                versioning.start_major(self.root,1)
-            self.assertEqual((self.root/versioning.POLICY).read_bytes(),before)
-
-    def test_feature_merge_counts_each_new_commit_once(self):
-        self.git('switch','dev')
-        self.git('switch','-c','feature/search')
-        self.commit('feat(search): First change')
-        self.commit('feat(search): Second change')
-        self.git('switch','dev')
-        self.git('merge','--no-ff','feature/search','-m','chore: Merge feature/search')
-        self.assertEqual(self.version('dev'),'0.0.4')
-
-    def test_packaging_another_channel_does_not_promote_source(self):
-        self.git('switch','dev'); self.commit('feat(search): Add change')
-        self.promote('dev','beta')
-        output=subprocess.check_output(['python3',str(Path(versioning.__file__)), '--root',str(self.root),'--channel','public','--json'],text=True)
-        self.assertEqual(json.loads(output)['display_version'],'0.1.0')
-        self.assertEqual(self.version('beta'),'0.1.0')
-
-    def test_normal_local_and_github_merge_messages(self):
-        for message, source in [
-            ('chore: Merge dev','dev'),
-            ("Merge branch 'dev' into beta",'dev'),
-            ("Merge remote-tracking branch 'origin/beta'",'beta'),
-            ('Merge pull request #12 from yednapg/dev','dev'),
-            ('Merge pull request #12 from yednapg/feature/ui\n\nchore: Merge dev','feature/ui'),
-            ('Custom subject\n\nBroccoli-Promotion: beta','beta')]:
-            self.assertEqual(versioning.promotion_source(message),source)
-
-    def test_unmarked_channel_merge_fails_closed(self):
-        self.git('switch','dev'); self.commit('feat(search): Add change')
-        self.git('switch','beta'); self.git('merge','--no-ff','dev','-m','Custom message without source')
-        with self.assertRaisesRegex(ValueError,'Unrecognized merge'):
-            self.version('beta')
-        head=self.git('rev-parse','HEAD')
-        result=versioning.resolve_version(self.root,'beta',promotion_override=(head,'dev'))
-        self.assertEqual(result['version'],'0.1.0')
-
-    def test_stable_hotfix_cannot_be_lost_by_lower_version_promotion(self):
-        self.git('switch','dev'); self.commit('feat(search): Add change')
-        self.promote('dev','beta'); self.promote('beta','main')
-        self.commit('fix(search): Apply stable hotfix',name='hotfix')
-        self.commit('fix(search): Apply another hotfix',name='hotfix')
-        self.git('switch','beta'); self.commit('docs: Clarify beta',name='detail')
-        self.promote('beta','main')
-        with self.assertRaisesRegex(ValueError, 'lower the version'):
-            self.version('main')
-
-    def test_direct_dev_to_main_promotion_is_rejected(self):
-        self.git('switch','dev'); self.commit('feat(search): Add change')
-        self.promote('dev','main')
-        with self.assertRaisesRegex(ValueError,'through Beta'):
-            self.version('main')
-
-    def test_fixed_followup_can_recover_without_history_rewrite(self):
-        self.git('switch','dev'); self.commit('feat(search): Add change')
-        self.git('switch','beta'); self.git('merge','--no-ff','dev','-m','Unrecognized custom merge')
-        bad=self.git('rev-parse','HEAD')
-        with self.assertRaises(ValueError): self.version('beta',bad)
-        self.commit('docs: Repair the development flow',name='repair')
-        with warnings.catch_warnings(record=True) as notices:
-            self.assertEqual(self.version('beta'),'0.0.4')
-            self.assertTrue(notices)
-
-    def test_removed_policy_cannot_silently_reset_version(self):
-        (self.root/versioning.POLICY).unlink()
-        self.commit('chore: Remove policy accidentally')
-        with self.assertRaisesRegex(ValueError,'policy was removed'):
-            self.version('main')
-        (self.root/versioning.POLICY).write_text(json.dumps({'schema':1,'initial_version':'0.0.1','major':0}))
-        self.commit('fix(version): Restore the policy')
-        with warnings.catch_warnings(record=True):
-            self.assertEqual(self.version('main'),'0.0.3')
-
-    def test_shallow_history_is_rejected(self):
-        self.commit('docs: Add detail')
-        clone=Path(self.temp.name)/'shallow'
-        subprocess.run(['git','clone','--depth','1',self.root.as_uri(),str(clone)],env=self.env,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        with self.assertRaisesRegex(ValueError,'full Git history'):
-            versioning.resolve_version(clone,'main')
-
-    def test_snapshot_version_must_match_channel_and_source(self):
-        snapshot=Path(self.temp.name)/'snapshot'; snapshot.mkdir()
-        (snapshot/'.broccoli-source.json').write_text(json.dumps({'sourceRevision':'abc'}))
-        path=snapshot/'.broccoli-version.json'
-        path.write_text(json.dumps({'revision':'abc','channel':'beta','version':'0.2.0'}))
-        self.assertEqual(versioning.resolve_version(snapshot,'beta')['display_version'],'0.2.0-beta')
-        with self.assertRaises(ValueError): versioning.resolve_version(snapshot,'dev')
-        path.write_text(json.dumps({'revision':'wrong','channel':'beta','version':'0.2.0'}))
-        with self.assertRaises(ValueError): versioning.resolve_version(snapshot,'beta')
+    def publish(self, channel):
+        """Tag HEAD the way the release workflow does and return the identity."""
+        result = self.resolve(channel)
+        self.git('tag', result['tag'])
+        return result
 
 
-if __name__=='__main__': unittest.main()
+class VersionTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repository(self)
+
+    def test_first_stable_and_develop_releases(self):
+        self.assertEqual(self.repo.resolve('public')['display_version'], '0.1.0')
+        self.repo.git('switch', 'develop')
+        self.repo.commit()
+        first = self.repo.publish('develop')
+        self.assertEqual((first['version'], first['display_version'], first['tag']),
+                         ('0.1.0', '0.1.0-develop.1', 'v0.1.0-develop.1'))
+        self.repo.commit()
+        self.assertEqual(self.repo.resolve('develop')['display_version'], '0.1.0-develop.2')
+
+    def test_stable_releases_bump_the_patch_and_reset_develop_numbering(self):
+        self.repo.git('switch', 'develop')
+        self.repo.commit()
+        self.repo.publish('develop')
+        self.repo.git('switch', 'main')
+        self.repo.git('merge', '--no-ff', 'develop', '-m', 'chore: Merge develop')
+        self.assertEqual(self.repo.publish('public')['tag'], 'v0.1.0')
+        self.repo.commit()
+        self.assertEqual(self.repo.publish('public')['tag'], 'v0.1.1')
+        self.repo.git('switch', 'develop')
+        self.repo.commit()
+        self.assertEqual(self.repo.resolve('develop')['display_version'], '0.1.2-develop.1')
+
+    def test_series_change_starts_a_new_minor_or_major(self):
+        self.repo.publish('public')
+        self.repo.set_series('0.2')
+        self.repo.commit('build(version): Start 0.2')
+        self.assertEqual(self.repo.resolve('public')['version'], '0.2.0')
+        self.repo.set_series('1.0')
+        self.repo.commit('build(version): Start 1.0')
+        self.assertEqual(self.repo.resolve('public')['version'], '1.0.0')
+
+    def test_series_cannot_fall_behind_published_stable(self):
+        self.repo.set_series('0.2')
+        self.repo.commit()
+        self.repo.publish('public')
+        self.repo.set_series('0.1')
+        self.repo.commit()
+        with self.assertRaisesRegex(ValueError, 'behind'):
+            self.repo.resolve('public')
+
+    def test_rerunning_a_tagged_commit_keeps_its_identity(self):
+        self.repo.git('switch', 'develop')
+        self.repo.commit()
+        published = self.repo.publish('develop')
+        again = self.repo.resolve('develop')
+        self.assertTrue(again['already_published'])
+        self.assertEqual(again['tag'], published['tag'])
+        self.repo.git('switch', 'main')
+        stable = self.repo.publish('public')
+        self.assertTrue(self.repo.resolve('public')['already_published'])
+        self.assertEqual(self.repo.resolve('public')['tag'], stable['tag'])
+
+    def test_build_number_is_the_first_parent_count_and_only_grows(self):
+        self.repo.git('switch', 'develop')
+        builds = []
+        for _ in range(3):
+            self.repo.commit()
+            builds.append(int(self.repo.resolve('develop')['build']))
+        self.assertEqual(builds, sorted(set(builds)))
+        self.assertEqual(builds[-1], int(self.repo.git('rev-list', '--first-parent', '--count', 'HEAD')))
+
+    def test_malformed_tags_and_policies_fail_closed(self):
+        self.repo.git('tag', 'v0.1.0-beta')
+        with self.assertRaisesRegex(ValueError, 'Malformed release tag'):
+            self.repo.resolve('public')
+        self.repo.git('tag', '-d', 'v0.1.0-beta')
+        self.repo.git('tag', 'updates-develop')  # Feed tags are not versions.
+        self.assertEqual(self.repo.resolve('public')['version'], '0.1.0')
+        (self.repo.root / versioning.POLICY).write_text(json.dumps({'schema': 2, 'series': '0.1'}))
+        with self.assertRaisesRegex(ValueError, 'schema'):
+            self.repo.resolve('public')
+
+    def test_shallow_clones_are_rejected(self):
+        self.repo.commit()
+        clone = self.repo.root.parent / 'shallow'
+        subprocess.run(['git', 'clone', '-q', '--depth', '1', f'file://{self.repo.root}', str(clone)],
+                       env=self.repo.env, check=True)
+        with self.assertRaisesRegex(ValueError, 'full Git history'):
+            versioning.resolve(clone, 'public')
+
+    def test_branch_mapping_and_ai(self):
+        self.assertEqual(versioning.channel_for_branch('main'), 'public')
+        self.assertEqual(versioning.channel_for_branch('ai'), 'ai')
+        for branch in ('develop', 'feature/search', '', None):
+            self.assertEqual(versioning.channel_for_branch(branch), 'develop')
+        ai = self.repo.resolve('ai')
+        self.assertEqual((ai['version'], ai['display_version'], ai['tag']), ('0.0.1', '0.0.1', None))
+
+    def test_command_line_prints_the_display_version(self):
+        self.repo.git('switch', 'develop')
+        self.repo.commit()
+        script = Path(versioning.__file__)
+        output = subprocess.check_output(['python3', '-B', str(script), '--root', str(self.repo.root)],
+                                         env=self.repo.env, text=True).strip()
+        self.assertEqual(output, '0.1.0-develop.1')
+
+
+if __name__ == '__main__':
+    unittest.main()
