@@ -482,11 +482,21 @@ final class LauncherCategoryChipTests: XCTestCase {
         let expanded = theme.panelHeight(resultCount: results.count, showsCategoryRow: true)
 
         func barTop() -> CGFloat { window.frame.height - bar.convert(bar.bounds, to: nil).maxY }
-        func run(until deadline: Date, _ sample: () -> Void) -> Int {
+        // Sample until the motion finishes. The timeout is generous because hosted CI
+        // runners can render far fewer frames than a desktop Mac in the same wall time.
+        func run(timeout: TimeInterval, _ sample: () -> Void) -> Int {
+            let deadline = Date().addingTimeInterval(timeout)
             var samples = 0
             while Date() < deadline {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.001))
-                guard controller.isExpansionAnimationInFlight else { continue }
+                guard controller.isExpansionAnimationInFlight else {
+                    if samples > 0 {
+                        // Let completion handlers settle, as the old fixed window did.
+                        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                        break
+                    }
+                    continue
+                }
                 samples += 1
                 root.layoutSubtreeIfNeeded()
                 sample()
@@ -498,7 +508,7 @@ final class LauncherCategoryChipTests: XCTestCase {
         controller.apply(results, categoryChips: chips)
         XCTAssertTrue(controller.isExpansionAnimationInFlight)
         XCTAssertTrue(controller.isCategoryRowVisible, "Chips commit with the rows, before the motion")
-        let growth = run(until: Date().addingTimeInterval(0.6)) {
+        let growth = run(timeout: 5) {
             XCTAssertFalse(bar.isHidden)
             XCTAssertEqual(barTop(), theme.searchHeight, accuracy: 0.5, "The chips stay under the rule")
             XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5, "Growth is downward only")
@@ -511,7 +521,7 @@ final class LauncherCategoryChipTests: XCTestCase {
         controller.apply([], categoryChips: .none)
         XCTAssertEqual(controller.displayedCategoryChips, chips, "The chips stay while the edge clips them")
         var previousAlpha: CGFloat = 1
-        let collapse = run(until: Date().addingTimeInterval(0.7)) {
+        let collapse = run(timeout: 5) {
             XCTAssertFalse(bar.isHidden, "At height \(window.frame.height) the chips must not vanish early")
             XCTAssertEqual(barTop(), theme.searchHeight, accuracy: 0.5)
             XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5)
