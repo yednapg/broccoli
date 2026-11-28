@@ -51,9 +51,9 @@ feeds, lives in this one repository. See `RELEASING.md` for the full procedure.
 - `main` and `develop` accept pull requests only, with `application-checks` and
   `version` required. No direct pushes, force pushes, or branch deletion; do not
   bypass these protections.
-- Only pushes that change `Sources/`, `Support/`, `Package.swift`, or
-  `Package.resolved` publish. Docs, tests, and tooling don't. A manual workflow
-  dispatch is an explicit release request.
+- A push publishes when `Sources/`, `Support/`, `Package.swift`, or
+  `Package.resolved` changed since that channel's last release tag. Docs, tests,
+  and tooling alone don't. A manual workflow dispatch is an explicit release request.
 - Versions come from this repository's tags and `Support/VersionPolicy.json`
   (schema 3, `series`). Stable takes the next patch (`v0.1.0`, `v0.1.1`, …).
   Develop takes the next Stable version plus a counter (`v0.1.2-develop.1`). Change
@@ -98,6 +98,49 @@ installed apps.
   Such builds include a local overlay, recorded in `BroccoliSource.json`; they must
   not be described as unmodified remote commits. Keep adapters narrow and fail closed
   when source patterns change. Do not copy product features between branches.
+
+## Versioning and releases are the agent's job
+
+The owner builds features and ships them to users. Agents own the version and
+release bookkeeping so the owner never has to track it, but **agents propose and
+the owner approves**: nothing below happens without a clear yes for that action.
+
+Agents handle, unprompted, whenever work is heading for users:
+
+- Know what each channel will ship next. Compare against the channel's last release
+  tag and preview the version with `python3 -B scripts/versioning.py --branch develop`
+  or `--branch main`. When a release is coming, tell the owner what it contains and
+  what number it will get.
+- Choose the bump and say why in one or two sentences:
+  - **Patch** (`0.1.4` → `0.1.5`): the default for fixes and ordinary improvements.
+    It is automatic and needs no policy change.
+  - **Minor** (`series` `0.1` → `0.2`): propose it when a release adds a notable
+    user-facing feature or set of features, changes behavior or defaults users will
+    notice, or removes something.
+  - **Major** (`series` `0.x` → `1.0`, or aligned with a macOS generation): propose
+    it only for a deliberate milestone, such as "ready for everyone" or a major macOS
+    release. Never because of a date, a count, or a large patch number.
+  Bump `series` in a reviewed PR to `develop` before the work ships, so Develop
+  prereleases already carry the upcoming number.
+- Prepare the `develop` → `main` release PR (`RELEASE (main): Ship vX.Y.Z`) with a
+  short, user-facing summary of what changed. Prepare `SYNC: Align develop with main`
+  after any fix that landed on `main` directly.
+- After a release run, confirm the release, tag, ZIP, and update feed exist and match.
+  On failure, find the cause and propose the fix; don't just rerun.
+- Keep `RELEASING.md` and this file accurate when the process changes.
+
+Always ask first, with one short question that names the version and the reason,
+before you:
+
+- change `series` in `Support/VersionPolicy.json`;
+- open or merge a release or sync PR;
+- run, rerun, enable, or disable the release workflow;
+- create, move, or delete a tag or GitHub release.
+
+Approval covers that one action; a yes for one release does not cover the next.
+Never set versions by hand in `Info.plist`, create release tags manually, lower
+`series`, or delete published releases unless the owner explicitly asks. Deleted
+tags let a version label be reused.
 
 ## Where things live
 
