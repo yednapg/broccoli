@@ -50,4 +50,4 @@ Open pull requests against `develop`. [`DESIGN.md`](DESIGN.md) describes how the
 
 ## License
 
-[GPL-3.0](LICENSE). Bundled [Sparkle](https://sparkle-project.org) is MIT-licensed (`Support/ThirdParty/Sparkle-LICENSE.txt`).
+Copyright © 2026 Gaurav Pandey. Licensed under [GPL-3.0](LICENSE). Bundled [Sparkle](https://sparkle-project.org) is MIT-licensed (`Support/ThirdParty/Sparkle-LICENSE.txt`).

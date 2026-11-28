@@ -4,6 +4,137 @@ Broccoli is a native Mac launcher for macOS 26 and later. Release builds support
 
 Read `DESIGN.md` before changing anything a user can see or interact with.
 
+This file applies to the whole repository and its long-lived branches (`main`
+and `develop`). Keep shared repository guidance consistent across those branches
+without merging unrelated application changes just to synchronize this document.
+
+## Keep the development Mac usable
+
+The user works on this Mac while agents run. Preserve their keyboard and mouse
+ownership throughout development.
+
+- Default to background file edits, compilation, log inspection, and tests that
+  do not activate windows or capture input.
+- Do not use desktop control, simulated keyboard or mouse input, AppleScript UI
+  scripting, or foreground activation during routine development.
+- Inspect native test commands before running them. AppKit and SwiftUI tests can
+  take focus even when started from a terminal. Defer tests that activate apps,
+  install input hooks, or drive Xcode or Simulator on this desktop.
+- Do not launch, relaunch, or repeatedly reinstall apps for visual checking.
+  An explicit request to install or run authorizes that requested action, not
+  repeated desktop interaction for the rest of development.
+- Finish independent background checks before arranging an agreed desktop
+  testing window. Stop desktop testing when the user resumes using the Mac.
+- If input interference occurs, stop only the responsible process started by
+  this task. Do not kill unrelated apps or reset privacy permissions.
+- Report deferred visual and keyboard checks honestly. Passing background tests
+  does not establish visual readiness.
+
+## Branches, releases, and channels
+
+Broccoli is open source (GPL-3.0) and everything, including releases and update
+feeds, lives in this one repository. See `RELEASING.md` for the full procedure.
+
+| Branch | Role | App | Icon | Release |
+| --- | --- | --- | --- | --- |
+| `main` | Stable product | Broccoli | Green | Automatic Stable release on every product change |
+| `develop` | Integration branch; commit directly | Broccoli Develop | Purple | Automatic prerelease on every product change |
+
+- Work is committed **directly to `develop`**; do not open pull requests into it.
+  A `develop` → `main` pull request ships it as Stable. Any fix that reaches `main`
+  must be merged back into `develop` so a later release cannot lose it.
+- Merges, backports, tags, and publishing still require the user's Git approval.
+  The owner has authorized CI to publish automatically after its checks pass;
+  that standing approval does not authorize agents to merge.
+- **Nobody commits directly to `main`.** It accepts pull requests only, with
+  `application-checks` and `version` required. No direct pushes, force pushes, or
+  branch deletion on `main`; do not bypass these protections.
+- `develop` accepts direct pushes but never force pushes or deletion. Every product
+  push to `develop` publishes a prerelease, so run the relevant tests locally before
+  pushing; the release job's full test suite is the last gate.
+- A push publishes when `Sources/`, `Support/`, `Package.swift`, or
+  `Package.resolved` changed since that channel's last release tag. Docs, tests,
+  and tooling alone don't. A manual workflow dispatch is an explicit release request.
+- Versions come from this repository's tags and `Support/VersionPolicy.json`
+  (schema 3, `series`). Stable takes the next patch (`v0.1.0`, `v0.1.1`, …).
+  Develop takes the next Stable version plus a counter (`v0.1.2-develop.1`). Change
+  `series` in a commit to `develop` to start a new minor or major version; majors follow
+  major macOS releases by choice. Keep the `-develop.N` label visible. The internal
+  build (first-parent commit count) stays out of version labels.
+- Version resolution (`scripts/versioning.py`) is read-only, needs full history
+  with tags, and fails closed on malformed tags or policy.
+- Preserve the tested revision, version, build, channel identity, and
+  verification evidence for every release.
+- Compare branch contents as well as commit ancestry; do not merge duplicate work
+  merely to make an ahead/behind counter disappear.
+
+### Channel implementation
+
+Channel selection happens at build time, never at app runtime. Without an explicit
+`BROCCOLI_CHANNEL`, `main` selects public, and `develop`, other
+branches, detached sources, or non-Git sources select develop. Use explicit
+selectors for verification and installation. Merging does not rebuild or update
+installed apps.
+
+| Channel | Selector | Bundle identifier | Installed app |
+| --- | --- | --- | --- |
+| Stable | `public` | `dev.gauravpandey.broccoli` | `/Applications/Broccoli.app` |
+| Develop | `develop` | `dev.gauravpandey.broccoli.dev` | `/Applications/Broccoli Develop.app` |
+
+- Develop uses the `.dev` bundle identifier.
+- Every channel has separate preferences, Application Support data, caches,
+  clipboard keys and storage, permissions, and signing/provisioning identity.
+- Never migrate private data or borrow another channel's permissions automatically.
+- Preserve saved shortcuts. Fresh installations have distinct launcher defaults;
+  report conflicts rather than silently replacing the user's choices.
+- Only one channel should control desktop window automation at a time.
+- Sparkle feeds: Stable uses `releases/latest/download/appcast.xml`; Develop uses
+  the rolling `updates-develop` prerelease.
+
+## Versioning and releases are the agent's job
+
+The owner builds features and ships them to users. Agents own the version and
+release bookkeeping so the owner never has to track it, but **agents propose and
+the owner approves**: nothing below happens without a clear yes for that action.
+
+Agents handle, unprompted, whenever work is heading for users:
+
+- Know what each channel will ship next. Compare against the channel's last release
+  tag and preview the version with `python3 -B scripts/versioning.py --branch develop`
+  or `--branch main`. When a release is coming, tell the owner what it contains and
+  what number it will get.
+- Choose the bump and say why in one or two sentences:
+  - **Patch** (`0.1.4` → `0.1.5`): the default for fixes and ordinary improvements.
+    It is automatic and needs no policy change.
+  - **Minor** (`series` `0.1` → `0.2`): propose it when a release adds a notable
+    user-facing feature or set of features, changes behavior or defaults users will
+    notice, or removes something.
+  - **Major** (`series` `0.x` → `1.0`, or aligned with a macOS generation): propose
+    it only for a deliberate milestone, such as "ready for everyone" or a major macOS
+    release. Never because of a date, a count, or a large patch number.
+  Bump `series` in a commit to `develop` before the work ships, so Develop
+  prereleases already carry the upcoming number.
+- Prepare the `develop` → `main` release PR (`RELEASE (main): Ship vX.Y.Z`) with a
+  short, user-facing summary of what changed. After any fix lands on
+  `main`, merge `main` back into `develop` directly (`chore: Merge main`).
+- After a release run, confirm the release, tag, ZIP, and update feed exist and match.
+  On failure, find the cause and propose the fix; don't just rerun.
+- Keep `RELEASING.md` and this file accurate when the process changes.
+
+Always ask first, with one short question that names the version and the reason,
+before you:
+
+- change `series` in `Support/VersionPolicy.json`;
+- commit or push to `develop`, or merge `main` back into it;
+- open or merge a `develop` → `main` release PR;
+- run, rerun, enable, or disable the release workflow;
+- create, move, or delete a tag or GitHub release.
+
+Approval covers that one action; a yes for one release does not cover the next.
+Never set versions by hand in `Info.plist`, create release tags manually, lower
+`series`, or delete published releases unless the owner explicitly asks. Deleted
+tags let a version label be reused.
+
 ## Where things live
 
 | Path | What belongs there |
@@ -15,6 +146,7 @@ Read `DESIGN.md` before changing anything a user can see or interact with.
 | `Tests/BroccoliAppTests` | Launcher, Settings, rendering, icons, permissions, and window-management tests |
 | `Support` | Bundle metadata, entitlements, icons, and brand assets |
 | `scripts` | The supported build, verification, and local-install commands |
+| `RELEASING.md` | Current packaging and distribution procedure on branches containing it |
 
 ## Find the right code first
 
@@ -32,20 +164,24 @@ Read `DESIGN.md` before changing anything a user can see or interact with.
 | Preferences and persistence | `AppPreferences.swift`, `PreferenceModels.swift`, `BroccoliCore/Persistence.swift` | Keep old stored values decodable and sanitize invalid values instead of crashing or silently changing unrelated preferences. |
 | Settings | `Settings/BroccoliSettingsView.swift`, `SettingsDetailView.swift`, `SettingsModels.swift`, `NativeSettingsComponents.swift` | The shell owns navigation and search. Individual panes own only their feature state. Shared visual decisions belong in the shared components. |
 | Launcher preview | `LauncherPreviewRenderer.swift`, `LauncherInteractivePreview.swift` | The preview uses the production measurements and rendering decisions. It must not become a second approximation of the launcher. |
-| Updates | `Updates/`, `Settings/Panes/AboutSettingsPane.swift` | Update eligibility, policy, presentation, and Sparkle callbacks remain separate. Routine background checks stay quiet; download and installation consent must remain explicit. |
+| Channel identity and packaging | `AppIdentity.swift`, `scripts/release-channel.sh`, `scripts/build-app.sh`, `scripts/verify-signing.sh` | Use the existing channel identity path; do not derive app identity from a Git branch name at runtime. Inspect availability on older branches. |
+| Updates, where implemented | Existing channel policy and `Settings/Panes/AboutSettingsPane.swift` | Keep eligibility, policy, presentation, and updater callbacks separate. Background checks stay quiet; download and installation consent remain explicit. |
 | Bundle and release work | `Support/`, `scripts/` | Keep the bundle identifier, signing requirements, entitlements, version metadata, architecture checks, and appcast expectations aligned. |
 
 ## Branches and a dirty worktree
 
 Check `git status -sb` before editing. Uncommitted changes belong to the working directory, not to the branch name shown in the prompt, and will follow a checkout when Git can carry them across.
 
-- `main` is the product baseline and the home for repository guidance.
+- `main` is the stable product baseline. Use the branch roles above to select the
+  target of new work; do not create or rename branches without authorization.
 - Do not switch branches with a dirty worktree until every changed and untracked file has been accounted for and the user has approved the Git operation.
 - Never treat an untracked file as disposable. It may be the only copy of the user's work.
 
 ## Commands
 
 Run commands from the repository root and use the scripts instead of rebuilding their behavior by hand.
+Inspect the checked-out branch's scripts before execution.
+The table below describes branches with the current channel-aware scripts.
 
 | Task | Command |
 | --- | --- |
@@ -57,9 +193,45 @@ Run commands from the repository root and use the scripts instead of rebuilding 
 | Build and verify the universal app | `VERIFY_UNIVERSAL=1 zsh scripts/verify.sh` |
 | Build or run Broccoli for the user | `zsh scripts/install-local.sh` |
 
-When the user asks to build or run Broccoli, use `scripts/install-local.sh`. A successful build must replace `/Applications/Broccoli.app` and relaunch that installed copy; leaving a new app only in `build/` does not satisfy the request. Use `scripts/build-app.sh` by itself only when the user explicitly asks for a build without installation, or when another supported script invokes it internally. Documentation-only work does not need an install.
+Build and install the channel the user requested. For current channel-aware
+scripts, `main` maps to `public` and other branches to `develop`. Do not refresh the stable app with experimental code
+merely because another channel received a fix. When the user requests multiple
+channels, run the supported installer separately for each authorized channel.
+Keep channel identities, data, permissions, and icon assets separate. Consult
+`RELEASING.md` when present; it documents every channel identity.
 
-The installer must stop Broccoli processes launched from both the Applications bundle and the repository build bundle, including processes with launch arguments. After relaunch, verify that the running executable comes from `/Applications/Broccoli.app`, that no `build/Broccoli.app` process remains, and that both executables have the same hash. Replacing a bundle on disk does not replace a process already running from that bundle.
+Background verification examples for supported channels:
+
+```sh
+BROCCOLI_CHANNEL=public BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/verify.sh
+BROCCOLI_CHANNEL=develop BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/verify.sh
+```
+
+`BROCCOLI_BACKGROUND_INSTALL=1` selects background checks; it is not evidence that
+the full native UI suite or visual acceptance checks ran. Do not launch an app
+to close that gap without the requested install/run action or agreed test window.
+
+When the user asks to build or run an app, use `scripts/install-local.sh` with the selected channel. A successful build must replace and relaunch that channel's installed copy; leaving a new app only in `build/` does not satisfy the request. Use `scripts/build-app.sh` by itself only when the user explicitly asks for a build without installation, or when another supported script invokes it internally. Documentation-only work does not need an install.
+
+The installer must stop only the selected channel's processes launched from its Applications bundle and repository build bundle, including processes with launch arguments. It must not stop or replace the other app. After relaunch, verify that the selected executable comes from its `/Applications` bundle, that no matching build-directory process remains, and that installed and build executables have the same hash. Replacing a bundle on disk does not replace a process already running from that bundle.
+
+## Release acceptance
+
+- Develop and Stable releases both require passing relevant tests and
+  performance gates. Automatic publishing does not waive permission, privacy,
+  persistence, or signing checks.
+- For external distribution, verify the selected channel's Developer ID signing,
+  provisioning, notarization, stapled ticket, downloaded artifact, and Gatekeeper
+  acceptance. Ad hoc local verification is not external distribution approval.
+- Verify universal architecture and macOS 26 deployment targets. Runtime checks
+  on macOS 26 and Intel remain separate from producing a universal binary.
+- Exercise fresh installs and upgrades with isolated data. Verify channel-specific
+  permissions, shortcuts, storage, and update behavior without resetting the
+  development Mac's privacy permissions.
+- Record visual and keyboard acceptance in an agreed desktop window. List any
+  incomplete gate explicitly instead of declaring the candidate release-ready.
+- Publish only the authorized channel and revision. Never delete published
+  Stable downloads.
 
 ## Make changes without creating new problems
 
@@ -141,28 +313,57 @@ macOS privacy permissions cannot be granted by the app or a normal build script.
 
 All Git mutations require the user's specific approval. This includes staging, committing, amending, merging, rebasing, tagging, creating or publishing branches, rewriting history, and pushing. Approval to edit files is not approval for any of those actions. Approval to commit is not approval to push.
 
-When work is ready, leave it unstaged and report the intended files, verification performed, and a proposed commit message in the format below. Wait for approval before staging or committing, then wait for separate approval before pushing.
+When work is ready and Git actions are not yet authorized, leave it unstaged and
+report intended files, checks, and a proposed commit subject. Obtain commit and
+push authorization separately; an instruction explicitly requesting both covers
+both operations. Existing authorization in the conversation persists.
+
+### Pull request titles
+
+- Use uppercase categories and a short, plain-language description:
+  `CATEGORY (scope): Description`. Scope is optional except for releases.
+- Categories: `RELEASE`, `FIX`, `FEATURE`, `SYNC`, `BUILD`, and `DOCS`.
+  Do not use a `PERFORMANCE` category. Use `FIX` for bug fixes; `BUG` is for issue reports.
+- Keep branch names lowercase (`develop`, `main`), descriptions in sentence
+  case, and omit a trailing period. Avoid Conventional Commit prefixes in PR titles.
+- A `develop` → `main` pull request names the destination and the Stable version
+  it will publish: `RELEASE (main): Ship v0.1.3`.
+- Keep synchronization titles simple, such as `SYNC: Align develop with main`.
+- Show proposed titles and obtain approval before bulk renaming existing PRs,
+  unless the user has already approved the replacements in the conversation.
+- These are PR metadata conventions only. Preserve the Conventional Commit and
+  recognized channel-merge message rules below; renaming a PR does not rewrite Git history.
 
 ### Commit messages
 
 Every commit uses Conventional Commits, including commits the user asks for in casual words such as "fixed border and animation". Turn the request into this format rather than copying it verbatim.
 
 ```text
-fix(launcher): Smooth border and panel motion
-
-The Dark rim was clipped by the same outline it traced, so it thinned
-where each corner began. Clip the glass once and draw the rim above
-it, so its weight stays even around the corners.
+fix(launcher): Restore native selected text colors
 ```
 
 - Subject: `type(scope): Description`, 50 characters or fewer in total, imperative mood, capital letter after the colon, and no trailing period. It should complete the sentence "If applied, this commit will …".
 - Types: `feat` (new behavior), `fix` (bug fix), `perf` (measurable speedup), `refactor` (no behavior change), `docs` (documentation only), `style` (formatting only), `test` (tests only), `build` (scripts, packaging, signing), and `chore` (maintenance and merges).
 - Scope is optional and names the area: `launcher`, `settings`, `search`, `calculator`, `clipboard`, `icons`, `window`, `release`, and similar. Keep one lowercase word.
-- Separate the subject from the body with one blank line. Wrap the body at 72 characters. Explain what changed and why it matters to the user or the codebase, not how the code does it. Omit the body only when the subject says everything.
+- Use a self-explanatory subject with roughly four or five words after the prefix.
+  Use subject-only messages by default, as requested by the user. Add a body only
+  when explicitly requested; then separate it with a blank line and wrap at 72
+  characters. Exact user-approved subjects take precedence over the length rule.
 - Keep existing trailers such as `Co-authored-by:` at the end, after a blank line.
 - A merge commit reads `chore: Merge <branch-name>` with a one-line body saying what it brings in.
 
-When the user asks to reword existing commits, change only the messages. Preserve each commit's author, author date, committer date, tree, and parent structure. Verify every commit against a local backup branch before any force-push, and push with `--force-with-lease` against the exact commits that were rewritten.
+When the user asks to reword existing commits, change only the messages. Preserve
+each commit's author, author date, committer identity/date, tree, and parent
+structure. Before an approved history rewrite, save recovery evidence outside
+the working tree and verify every rewritten commit against it. Do not create
+backup branches unless requested. Preserve names, emails, timestamps, time zones,
+messages except those being reworded, and merge structure; explain unavoidable
+hash changes. Use exact `--force-with-lease` expectations for any approved force
+push, and never replace concurrent remote work.
+
+For an approved branch rename, publish and verify the new remote branch before
+removing the old remote name. Keep `main` as the default branch. Do not alter repository visibility, or configure release automation as an
+incidental part of branch administration.
 
 The installed application may contain uncommitted work. If so, state that it is newer than GitHub and is not represented by a remote commit. Do not say a build is on GitHub until the exact commit has been pushed and the remote state has been checked.
 
@@ -182,4 +383,7 @@ Use focused checks while iterating. Before handing off:
 
 Review the final diff for accidental changes, debug code, generated files, and unsupported claims. If a check cannot run, give the exact command, the blocker, and the remaining risk.
 
-Finish with the changed behavior and files, checks actually run, anything still unverified, current Git status, and a proposed commit message that follows the commit message rules above. Do not stage or commit it.
+Finish with changed behavior and files, checks actually run, remaining gaps, and
+Git status. If commit/push actions were authorized, report their exact results
+and verify remote tips. Otherwise leave the work unstaged and provide a proposed
+subject. Documentation and branch-only work must not trigger native app launches.

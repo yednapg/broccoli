@@ -14,7 +14,7 @@ RELEASE_API_ISSUER_ID="$5"
   print -u2 'Certificate or API key file is missing.'; exit 1
 }
 RELEASE_PROFILE_DIR="$HOME/Downloads"
-# Broccoli Develop keeps the .dev bundle ID, so it uses the Broccoli_Dev profile.
+# Broccoli Develop uses the .dev bundle ID and its Broccoli_Dev profile.
 for label in Broccoli Broccoli_Dev; do
   [[ -r "${RELEASE_PROFILE_DIR}/${label}_Developer_ID.provisionprofile" ]] || {
     print -u2 "Missing ${label} Developer ID profile in Downloads."; exit 1

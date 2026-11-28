@@ -119,10 +119,7 @@ if [[ "$(shasum -a 256 "${SOURCE_EXECUTABLE}" | cut -d ' ' -f 1)" != "$(shasum -
 fi
 [[ ! -e "${BACKUP_APP}" ]] || rm -rf -- "${BACKUP_APP}"
 
-if [[ -f "${PROJECT_DIR}/.broccoli-source.json" ]]; then
-  print "Installed ${INSTALLED_APP} from an isolated branch snapshot with local channel support."
-  cat "${PROJECT_DIR}/.broccoli-source.json"
-elif [[ -n "$(git -C "${PROJECT_DIR}" status --short)" ]]; then
+if [[ -n "$(git -C "${PROJECT_DIR}" status --short)" ]]; then
   REVISION="$(git -C "${PROJECT_DIR}" rev-parse --short=12 HEAD)"
   print "Installed ${INSTALLED_APP} from ${REVISION} with uncommitted changes. This exact build is not on GitHub."
 else

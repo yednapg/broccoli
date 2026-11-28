@@ -14,6 +14,7 @@ APP_DIR="${PROJECT_DIR}/build/${BROCCOLI_APP_NAME}.app"
 CONTENTS_DIR="${APP_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
+FRAMEWORKS_DIR="${CONTENTS_DIR}/Frameworks"
 IDENTITY="${CODE_SIGN_IDENTITY:--}"
 ENTITLEMENTS="${PROJECT_DIR}/Support/BroccoliDevelopment.entitlements"
 SIGNING_TEMP_DIR=""
@@ -53,14 +54,38 @@ if [[ "${APP_DIR}" == "${PROJECT_DIR}/build/${BROCCOLI_APP_NAME}.app" ]]; then
 fi
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 cp "${BIN_DIR}/Broccoli" "${MACOS_DIR}/Broccoli"
+SPARKLE_SOURCE="${PROJECT_DIR}/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+HAS_SPARKLE=0
+if otool -L "${MACOS_DIR}/Broccoli" | grep -q '@rpath/Sparkle.framework/'; then
+  HAS_SPARKLE=1
+  [[ -d "${SPARKLE_SOURCE}" ]] || { print -u2 'The pinned Sparkle framework is missing.'; exit 1; }
+  mkdir -p "${FRAMEWORKS_DIR}"
+  ditto "${SPARKLE_SOURCE}" "${FRAMEWORKS_DIR}/Sparkle.framework"
+  mkdir -p "${RESOURCES_DIR}/ThirdParty"
+  cp "${PROJECT_DIR}/Support/ThirdParty/Sparkle-LICENSE.txt" "${RESOURCES_DIR}/ThirdParty/Sparkle-LICENSE.txt"
+fi
+# Broccoli is GPL-3.0; ship the license with every binary.
+if [[ -f "${PROJECT_DIR}/LICENSE" ]]; then
+  cp "${PROJECT_DIR}/LICENSE" "${RESOURCES_DIR}/LICENSE"
+fi
 cp "${PROJECT_DIR}/Support/Info.plist" "${CONTENTS_DIR}/Info.plist"
 mkdir -p "${RESOURCES_DIR}/en.lproj"
 cp "${PROJECT_DIR}/Support/en.lproj/InfoPlist.strings" "${RESOURCES_DIR}/en.lproj/InfoPlist.strings"
 broccoli_configure_channel_metadata "${CONTENTS_DIR}"
-if [[ -f "${PROJECT_DIR}/.broccoli-source.json" ]]; then
-  cp "${PROJECT_DIR}/.broccoli-source.json" "${RESOURCES_DIR}/BroccoliSource.json"
+if [[ "${HAS_SPARKLE}" == 1 ]]; then
+  SPARKLE_PUBLIC_KEY="$(tr -d '\n\r' < "${PROJECT_DIR}/Support/SparklePublicKey.txt")"
+  python3 - "${SPARKLE_PUBLIC_KEY}" <<'PY'
+import base64,sys
+assert len(base64.b64decode(sys.argv[1], validate=True)) == 32, 'Invalid Sparkle public key'
+PY
+  /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string ${SPARKLE_PUBLIC_KEY}" "${CONTENTS_DIR}/Info.plist"
+  /usr/libexec/PlistBuddy -c "Add :SUFeedURL string ${BROCCOLI_FEED_URL}" "${CONTENTS_DIR}/Info.plist"
+  /usr/libexec/PlistBuddy -c 'Add :SUEnableAutomaticChecks bool true' "${CONTENTS_DIR}/Info.plist"
+  /usr/libexec/PlistBuddy -c 'Add :SUAutomaticallyUpdate bool false' "${CONTENTS_DIR}/Info.plist"
+  /usr/libexec/PlistBuddy -c 'Add :SUAllowsAutomaticUpdates bool false' "${CONTENTS_DIR}/Info.plist"
+  /usr/libexec/PlistBuddy -c 'Add :SUEnableSystemProfiling bool false' "${CONTENTS_DIR}/Info.plist"
 fi
-# Older AI snapshots include authored preview backgrounds.
+# Authored launcher preview backgrounds.
 if [[ -d "${PROJECT_DIR}/Support/LauncherDesign" ]]; then
   cp "${PROJECT_DIR}/Support/LauncherDesign/"*.jpg "${RESOURCES_DIR}/"
 fi
@@ -90,13 +115,10 @@ cp "${ICON_COMPOSER_DOCUMENT}/Assets/Broccoli-Light.png" \
 cp "${ICON_COMPOSER_DOCUMENT}/Assets/Broccoli-Dark.png" \
   "${RESOURCES_DIR}/Broccoli-AppIcon-Dark-1024.png"
 
-if [[ -n "${BROCCOLI_VERSION:-}" ]]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${BROCCOLI_VERSION}" "${CONTENTS_DIR}/Info.plist"
-fi
 if [[ -n "${BROCCOLI_BUILD_NUMBER:-}" ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BROCCOLI_BUILD_NUMBER}" "${CONTENTS_DIR}/Info.plist"
 fi
-SIGNING_OPTIONS=(--force --deep --options runtime)
+SIGNING_OPTIONS=(--force --options runtime)
 APP_SIGNING_OPTIONS=(--force --options runtime)
 if [[ "${IDENTITY}" == "-" ]]; then
   SIGNING_OPTIONS+=(--timestamp=none)
@@ -117,6 +139,21 @@ if [[ "${IDENTITY}" == "-" ]]; then
   APP_SIGNING_OPTIONS+=(
     --requirements "=designated => identifier \"${BROCCOLI_BUNDLE_IDENTIFIER}\""
   )
+fi
+if [[ "${HAS_SPARKLE}" == 1 ]]; then
+  if [[ "${IDENTITY}" == "-" ]]; then
+    # Ad hoc signatures carry no Team ID for hardened runtime library validation.
+    SIGNING_TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/broccoli-signing.XXXXXX")"
+    cp "${ENTITLEMENTS}" "${SIGNING_TEMP_DIR}/entitlements.plist"
+    ENTITLEMENTS="${SIGNING_TEMP_DIR}/entitlements.plist"
+    plutil -insert 'com\.apple\.security\.cs\.disable-library-validation' -bool YES "${ENTITLEMENTS}"
+  fi
+  for SPARKLE_COMPONENT in Versions/B/Autoupdate Versions/B/Updater.app \
+    Versions/B/XPCServices/Downloader.xpc Versions/B/XPCServices/Installer.xpc; do
+    codesign "${SIGNING_OPTIONS[@]}" --preserve-metadata=entitlements \
+      --sign "${IDENTITY}" "${FRAMEWORKS_DIR}/Sparkle.framework/${SPARKLE_COMPONENT}"
+  done
+  codesign "${SIGNING_OPTIONS[@]}" --sign "${IDENTITY}" "${FRAMEWORKS_DIR}/Sparkle.framework"
 fi
 codesign "${APP_SIGNING_OPTIONS[@]}" \
   --entitlements "${ENTITLEMENTS}" \

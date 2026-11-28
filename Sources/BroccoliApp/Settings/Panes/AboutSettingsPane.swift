@@ -57,7 +57,7 @@ struct AboutSettingsPane: View {
                 .buttonStyle(.plain)
             }
             HStack(spacing: 4) {
-                Text("© 2026 Gaurav Pandey.")
+                Text("Copyright © 2026 Gaurav Pandey.")
                     .foregroundStyle(.secondary)
             }
             .font(.system(size: 11))
