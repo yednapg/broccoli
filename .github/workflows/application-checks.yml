@@ -1,14 +1,47 @@
 name: Application checks
+# Only pull requests into main are checked; develop takes direct commits and its
+# pushes are tested by the release job before anything publishes.
 on:
   pull_request:
-    branches: [main, develop]
+    branches: [main]
 permissions:
   contents: read
 concurrency:
   group: application-checks-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
+  changes:
+    # Fast and always runs: tooling tests, and whether the app itself changed.
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check release decisions and appcast identity
+        run: |
+          python3 -B scripts/tests/test_versioning.py
+          python3 -B scripts/tests/test_release_eligibility.py
+          python3 -B scripts/tests/test_appcast.py
+      - name: Detect app changes
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Release tooling (scripts/ci) and its tests are covered by the step above.
+          changed=$(git diff --name-only "$BASE_SHA" HEAD -- Sources Support Tests Package.swift Package.resolved \
+            scripts ':(exclude)scripts/ci' ':(exclude)scripts/tests')
+          if [ -n "$changed" ]; then echo app=true >> "$GITHUB_OUTPUT"; else echo app=false >> "$GITHUB_OUTPUT"; fi
+          printf 'App files changed:\n%s\n' "${changed:-none}" >> "$GITHUB_STEP_SUMMARY"
   application-checks:
+    # The macOS suite runs only when the app can have changed. A skipped job still
+    # satisfies main's required check.
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: xcode-27
     timeout-minutes: 45
     env:
@@ -36,11 +69,6 @@ jobs:
           print('BROCCOLI_DISPLAY_VERSION=' + version['display_version'])
           print('BROCCOLI_CHANNEL=' + version['channel'])
           PY
-      - name: Check release decisions and appcast identity
-        run: |
-          python3 -B scripts/tests/test_versioning.py
-          python3 -B scripts/tests/test_release_eligibility.py
-          python3 -B scripts/tests/test_appcast.py
       - name: Test, benchmark and verify the universal application
         # Full native tests run only on this disposable hosted Mac, without signing secrets.
         run: zsh scripts/verify.sh

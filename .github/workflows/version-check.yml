@@ -1,9 +1,9 @@
 name: Version checks
+# Only pull requests into main are checked; develop takes direct commits and its
+# pushes are tested by the release job before anything publishes.
 on:
-  push:
-    branches: [main, develop]
   pull_request:
-    branches: [main, develop]
+    branches: [main]
 permissions:
   contents: read
 jobs:
