@@ -24,7 +24,6 @@ python3 -B "${SCRIPT_DIR}/tests/test_release_channel.py"
 
 print "==> Checking automatic version policy"
 python3 -B "${SCRIPT_DIR}/tests/test_versioning.py"
-python3 -B "${SCRIPT_DIR}/tests/test_release_versions.py"
 
 print "==> Checking signing profile policy"
 python3 -B "${SCRIPT_DIR}/tests/test_signing_profile.py"
@@ -71,19 +70,23 @@ from pathlib import Path
 info = plistlib.loads(Path(sys.argv[1]).read_bytes())
 version = info["CFBundleShortVersionString"]
 assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "Bundle version must stay numeric"
-expected = version + {"dev": "-dev", "beta": "-beta"}.get(sys.argv[2], "")
-assert info["BroccoliDisplayVersion"] == expected, "Displayed version/channel mismatch"
+expected = info["BroccoliDisplayVersion"]
+if sys.argv[2] == "develop":
+    assert re.fullmatch(re.escape(version) + r"-develop\.[1-9][0-9]*", expected), "Develop must show its prerelease label"
+else:
+    assert expected == version, "Displayed version/channel mismatch"
 print(f"Verified version: {expected} ({info['CFBundleVersion']})")
 PYTHON
 if [[ -d "${APP_PATH}/Contents/Frameworks/Sparkle.framework" ]]; then
   cmp "${PROJECT_DIR}/Support/ThirdParty/Sparkle-LICENSE.txt" "${APP_PATH}/Contents/Resources/ThirdParty/Sparkle-LICENSE.txt"
   if [[ "${BROCCOLI_CHANNEL}" != ai ]]; then
-    python3 - "${APP_PATH}/Contents/Info.plist" "${PROJECT_DIR}/Support/SparklePublicKey.txt" "${BROCCOLI_CHANNEL}" <<'PYTHON'
+    python3 - "${APP_PATH}/Contents/Info.plist" "${PROJECT_DIR}/Support/SparklePublicKey.txt" "${BROCCOLI_FEED_URL}" <<'PYTHON'
 import plistlib, sys
 from pathlib import Path
 info = plistlib.loads(Path(sys.argv[1]).read_bytes())
 assert info["SUPublicEDKey"] == Path(sys.argv[2]).read_text().strip(), "Update signing key mismatch"
-assert info["SUFeedURL"] == f"https://github.com/yednapg/broccoli-releases/releases/download/updates-{sys.argv[3]}/appcast.xml", "Update channel mismatch"
+assert sys.argv[3].startswith("https://github.com/yednapg/broccoli/releases/"), "Updates must come from this repository"
+assert info["SUFeedURL"] == sys.argv[3], "Update channel mismatch"
 assert info["SUEnableAutomaticChecks"] is True
 assert info["SUAutomaticallyUpdate"] is False
 assert info["SUAllowsAutomaticUpdates"] is False, "Installing updates requires consent"

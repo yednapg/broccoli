@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""Allow product releases; keep synchronization and repository maintenance quiet."""
+"""Release a push to main or develop when it changes the shipped product."""
 import argparse
 import json
 from pathlib import Path
 import subprocess
-import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from versioning import promotion_source, is_synchronization
-
+RELEASE_BRANCHES = ('main', 'develop')
 PRODUCT_PATHS = ('Sources', 'Support', 'Package.swift', 'Package.resolved')
 
 
@@ -16,36 +13,26 @@ def release_decision(root, branch, revision='HEAD', before=None, event='push'):
     def git(*args):
         return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
 
-    if branch not in ('dev', 'beta', 'main'):
-        return {'release': False, 'reason': 'This branch has no release channel.'}
+    if branch not in RELEASE_BRANCHES:
+        return {'release': False, 'reason': 'Only main and develop publish releases.'}
     revision = git('rev-parse', '--verify', revision + '^{commit}')
     if event == 'workflow_dispatch':
         return {'release': True, 'reason': 'Explicit manual release request.'}
     if event != 'push' or not before:
         raise ValueError('Automatic releases require the exact push base revision.')
     if set(before) == {'0'}:
-        commits = git('rev-list', '--first-parent', '--reverse', revision).splitlines()
+        # A newly created branch publishes when it contains the product at all.
+        changed = git('ls-tree', '-r', '--name-only', revision, '--', *PRODUCT_PATHS)
     else:
         before = git('rev-parse', '--verify', before + '^{commit}')
         check = subprocess.run(['git', '-C', str(root), 'merge-base', '--is-ancestor', before, revision])
         if check.returncode == 1:
             return {'release': False, 'reason': 'History replacement is not a release request.'}
         check.check_returncode()
-        if not git('diff', '--name-only', before, revision, '--', *PRODUCT_PATHS):
-            return {'release': False, 'reason': 'The resulting product files are unchanged.'}
-        commits = git('rev-list', '--first-parent', '--reverse', f'{before}..{revision}').splitlines()
-    for commit in commits:
-        parents = git('show', '-s', '--format=%P', commit).split()
-        message = git('show', '-s', '--format=%B', commit)
-        if is_synchronization(branch, promotion_source(message), len(parents), message):
-            continue
-        if parents:
-            changed = git('diff', '--name-only', parents[0], commit, '--', *PRODUCT_PATHS)
-        else:
-            changed = git('diff-tree', '--root', '--no-commit-id', '--name-only', '-r', commit, '--', *PRODUCT_PATHS)
-        if changed:
-            return {'release': True, 'reason': 'The push contains product changes outside synchronization merges.'}
-    return {'release': False, 'reason': 'Only synchronization, tests, tooling, or documentation changed.'}
+        changed = git('diff', '--name-only', before, revision, '--', *PRODUCT_PATHS)
+    if changed:
+        return {'release': True, 'reason': 'The push changes the shipped product.'}
+    return {'release': False, 'reason': 'Only tests, tooling, or documentation changed.'}
 
 
 if __name__ == '__main__':

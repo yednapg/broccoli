@@ -1,9 +1,9 @@
 name: Version checks
 on:
   push:
-    branches: [dev, beta, main]
+    branches: [main, develop]
   pull_request:
-    branches: [dev, beta, main]
+    branches: [main, develop]
 permissions:
   contents: read
 jobs:
@@ -14,29 +14,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Test commit, synchronization and release rules
+      - name: Test version and release rules
         run: |
           python3 -B scripts/tests/test_versioning.py
           python3 -B scripts/tests/test_release_eligibility.py
-          python3 -B scripts/tests/test_release_policy.py
-          python3 -B scripts/tests/test_release_versions.py
           python3 -B scripts/tests/test_appcast.py
       - name: Show computed version
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION_BRANCH: ${{ github.base_ref || github.ref_name }}
-          VERSION_SOURCE: ${{ github.head_ref }}
         shell: bash
         run: |
           set -euo pipefail
-          args=(--branch "$VERSION_BRANCH" --json)
-          if [ -n "$VERSION_SOURCE" ]; then
-            args+=(--promotion-source "$VERSION_SOURCE")
-          fi
-          python3 -B scripts/versioning.py "${args[@]}" | tee version.json
+          python3 -B scripts/versioning.py --branch "$VERSION_BRANCH" --json | tee version.json
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json
           result = json.load(open('version.json'))
-          print('Computed version: **' + result['display_version'] + '**')
+          print('Next release on this branch: **' + result['display_version'] + '**')
           print('\nVersion checks only; no release or tag is created.')
           PY

@@ -12,9 +12,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/release-channel.sh"
 EXPECTED = {
     "public": ("Broccoli", "dev.gauravpandey.broccoli", "Broccoli"),
-    "beta": ("Broccoli Beta", "dev.gauravpandey.broccoli.beta", "BroccoliBeta"),
-    "dev": ("Broccoli Dev", "dev.gauravpandey.broccoli.dev", "BroccoliDev"),
-    "ai": ("Broccoli AI", "dev.gauravpandey.broccoli.ai", "BroccoliDev"),
+    "develop": ("Broccoli Develop", "dev.gauravpandey.broccoli.dev", "BroccoliDevelop"),
+    "ai": ("Broccoli AI", "dev.gauravpandey.broccoli.ai", "BroccoliAI"),
 }
 
 
@@ -22,6 +21,7 @@ def run_channel(channel, action, *arguments):
     environment = os.environ.copy()
     environment.pop("BROCCOLI_CHANNEL", None)
     environment["BROCCOLI_VERSION"] = "0.0.1"
+    environment["BROCCOLI_DISPLAY_VERSION"] = "0.0.1-develop.2" if channel == "develop" else "0.0.1"
     if channel is not None:
         environment["BROCCOLI_CHANNEL"] = channel
     return subprocess.run(
@@ -37,8 +37,9 @@ class ReleaseChannelTests(unittest.TestCase):
             fake_git = pathlib.Path(directory) / "git"
             fake_git.write_text('#!/bin/sh\nprintf "%s\\n" "$TEST_BRANCH"\n')
             fake_git.chmod(0o755)
-            for branch, expected in (("main", "public"), ("beta", "beta"), ("dev", "dev"),
-                                     ("ai", "ai"), ("feature/example", "dev"), ("", "dev")):
+            for branch, expected in (("main", "public"), ("develop", "develop"), ("beta", "develop"),
+                                     ("dev", "develop"), ("ai", "ai"), ("feature/example", "develop"),
+                                     ("", "develop")):
                 with self.subTest(branch=branch):
                     environment = os.environ.copy()
                     environment.pop("BROCCOLI_CHANNEL", None)
@@ -49,10 +50,10 @@ class ReleaseChannelTests(unittest.TestCase):
                                             env=environment, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout.strip(), expected)
-                    environment["BROCCOLI_CHANNEL"] = "beta"
+                    environment["BROCCOLI_CHANNEL"] = "ai"
                     result = subprocess.run(["zsh", "-c", action, "test", str(SCRIPT)],
                                             env=environment, capture_output=True, text=True)
-                    self.assertEqual(result.stdout.strip(), "beta")
+                    self.assertEqual(result.stdout.strip(), "ai")
 
     def test_explicit_channels_are_distinct(self):
         for channel in EXPECTED:
@@ -62,12 +63,14 @@ class ReleaseChannelTests(unittest.TestCase):
                 selected = channel
                 self.assertEqual(result.stdout.strip(), "|".join((selected, *EXPECTED[selected])))
 
-    def test_unknown_channel_stops_before_bundle_mutation(self):
+    def test_retired_and_unknown_channels_stop_before_bundle_mutation(self):
+        for retired in ("beta", "dev"):
+            self.assertNotEqual(run_channel(retired, 'true').returncode, 0)
         with tempfile.TemporaryDirectory() as directory:
             marker = pathlib.Path(directory) / "unexpected"
             result = run_channel("preview", 'touch "$2"', marker)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("public, beta, dev, or ai", result.stderr)
+            self.assertIn("public, develop, or ai", result.stderr)
             self.assertFalse(marker.exists())
 
     def test_packaging_namespaces_each_app_without_mutating_source_templates(self):
@@ -91,7 +94,7 @@ class ReleaseChannelTests(unittest.TestCase):
                 self.assertEqual(actual["CFBundleIconName"], icon)
                 self.assertEqual(actual["CFBundleIconFile"], icon)
                 self.assertEqual(actual["BroccoliReleaseChannel"], channel)
-                self.assertEqual(actual["BroccoliDisplayVersion"], "0.0.1" + {"beta": "-beta", "dev": "-dev"}.get(channel, ""))
+                self.assertEqual(actual["BroccoliDisplayVersion"], "0.0.1-develop.2" if channel == "develop" else "0.0.1")
                 for key in ("CFBundleExecutable", "LSMinimumSystemVersion", "LSUIElement",
                             "CFBundleShortVersionString", "CFBundleVersion"):
                     self.assertEqual(actual[key], original[key])
@@ -100,6 +103,27 @@ class ReleaseChannelTests(unittest.TestCase):
                 self.assertEqual(localized_info, {"CFBundleName": name, "CFBundleDisplayName": name})
         self.assertEqual(source.read_bytes(), source_bytes)
         self.assertEqual(strings.read_bytes(), strings_bytes)
+
+    def test_feeds_come_from_this_repository_and_ai_has_none(self):
+        feeds = {channel: run_channel(channel, 'print -r -- "$BROCCOLI_FEED_URL"').stdout.strip()
+                 for channel in EXPECTED}
+        self.assertEqual(feeds["public"], "https://github.com/yednapg/broccoli/releases/latest/download/appcast.xml")
+        self.assertEqual(feeds["develop"],
+                         "https://github.com/yednapg/broccoli/releases/download/updates-develop/appcast.xml")
+        self.assertEqual(feeds["ai"], "")
+
+    def test_develop_requires_its_prerelease_label(self):
+        environment = os.environ.copy()
+        environment.update(BROCCOLI_CHANNEL="develop", BROCCOLI_VERSION="0.0.1", BROCCOLI_DISPLAY_VERSION="0.0.1")
+        with tempfile.TemporaryDirectory() as directory:
+            contents = pathlib.Path(directory) / "Contents"
+            (contents / "Resources/en.lproj").mkdir(parents=True)
+            shutil.copy2(ROOT / "Support/Info.plist", contents / "Info.plist")
+            shutil.copy2(ROOT / "Support/en.lproj/InfoPlist.strings", contents / "Resources/en.lproj/InfoPlist.strings")
+            result = subprocess.run(["zsh", "-c", 'set -eu; source "$1"; broccoli_configure_channel_metadata "$2"',
+                                     "test", str(SCRIPT), str(contents)], env=environment, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("develop.1", result.stderr)
 
     def test_icons_are_channel_specific_and_original_green_artwork_is_preserved(self):
         for channel, (_, _, icon) in EXPECTED.items():

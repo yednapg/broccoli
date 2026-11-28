@@ -9,12 +9,12 @@ final class AppDistributionTests: XCTestCase {
     func testPublicIdentityKeepsItsNamespaceAndEveryChannelRoundTrips() {
         XCTAssertEqual(AppDistribution.publicRelease.bundleIdentifier, PersistencePaths.bundleIdentifier)
         XCTAssertEqual(AppDistribution.publicRelease.displayName, "Broccoli")
-        XCTAssertEqual(AppDistribution.beta.bundleIdentifier, "dev.gauravpandey.broccoli.beta")
-        XCTAssertEqual(AppDistribution.beta.displayName, "Broccoli Beta")
-        XCTAssertEqual(AppDistribution(bundleIdentifier: AppDistribution.beta.bundleIdentifier), .beta)
-        XCTAssertEqual(AppDistribution.dev.displayName, "Broccoli Dev")
+        // Develop keeps the former Dev bundle ID so existing data and permissions carry over.
+        XCTAssertEqual(AppDistribution.develop.bundleIdentifier, "dev.gauravpandey.broccoli.dev")
+        XCTAssertEqual(AppDistribution.develop.displayName, "Broccoli Develop")
+        XCTAssertEqual(AppDistribution(bundleIdentifier: "dev.gauravpandey.broccoli.dev"), .develop)
         XCTAssertEqual(AppDistribution.ai.displayName, "Broccoli AI")
-        XCTAssertEqual(Set(AppDistribution.allCases.map(\.bundleIdentifier)).count, 4)
+        XCTAssertEqual(Set(AppDistribution.allCases.map(\.bundleIdentifier)).count, 3)
         for channel in AppDistribution.allCases {
             XCTAssertEqual(AppDistribution(bundleIdentifier: channel.bundleIdentifier), channel)
         }
@@ -55,7 +55,7 @@ final class AppDistributionTests: XCTestCase {
             preferences.hotKey = .commandSpace
             XCTAssertEqual(AppPreferences(defaults: defaults, distribution: channel).hotKey, .commandSpace)
         }
-        XCTAssertEqual(shortcuts.count, 4)
+        XCTAssertEqual(shortcuts.count, 3)
     }
 
     func testChangingOneChannelsPreferencesDoesNotChangeAnother() throws {

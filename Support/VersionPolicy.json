@@ -1,5 +1,4 @@
 {
-  "schema": 2,
-  "initial_version": "0.0.101",
-  "major": 0
+  "schema": 3,
+  "series": "0.1"
 }

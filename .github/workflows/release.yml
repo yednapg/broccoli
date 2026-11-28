@@ -1,8 +1,10 @@
 name: Release channels
 
+# main publishes Broccoli; develop publishes Broccoli Develop prereleases.
+# Releases, downloads and update feeds all live in this repository.
 on:
   push:
-    branches: [dev, beta, main]
+    branches: [main, develop]
   workflow_dispatch:
 
 permissions:
@@ -40,21 +42,25 @@ jobs:
             --before "$RELEASE_BEFORE" --event "$RELEASE_EVENT" \
             --github-output "$GITHUB_OUTPUT" | tee eligibility.json
           cat eligibility.json >> "$GITHUB_STEP_SUMMARY"
-      - name: Resolve immutable candidate identity
+      - name: Resolve the release version from this repository's tags
         id: identity
         if: steps.policy.outputs.release == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          python3 -B scripts/ci/release-policy.py "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" > metadata.json
+          python3 -B scripts/tests/test_versioning.py
+          python3 -B scripts/versioning.py --branch "$GITHUB_REF_NAME" --revision "$GITHUB_SHA" --json > identity.json
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json
-          metadata = json.load(open('metadata.json'))
+          metadata = json.load(open('identity.json'))
+          assert metadata['channel'] in ('public', 'develop')
+          metadata['branch'] = 'main' if metadata['channel'] == 'public' else 'develop'
+          metadata['app_name'] = {'public': 'Broccoli', 'develop': 'Broccoli Develop'}[metadata['channel']]
+          metadata['prerelease'] = metadata['channel'] == 'develop'
           print('metadata=' + json.dumps(metadata, separators=(',', ':')))
-          print('published=' + str(metadata.get('already_published', False)).lower())
+          print('published=' + str(metadata['already_published']).lower())
           PY
+          cat identity.json >> "$GITHUB_STEP_SUMMARY"
   build:
     needs: eligibility
     if: needs.eligibility.outputs.release == 'true' && needs.eligibility.outputs.published != 'true'
@@ -85,16 +91,17 @@ jobs:
           PY
           xcodebuild -version > release/toolchain.txt
           xcrun swift --version >> release/toolchain.txt
-      - name: Check release policy
+      - name: Check release tooling
         run: |
-          python3 -B scripts/tests/test_release_policy.py
+          python3 -B scripts/tests/test_release_eligibility.py
           python3 -B scripts/tests/test_appcast.py
       - name: Verify, sign, notarize, staple and package
         shell: zsh {0}
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_PROFILE_BASE64: ${{ github.ref_name == 'main' && secrets.APPLE_PROFILE_PUBLIC_BASE64 || github.ref_name == 'beta' && secrets.APPLE_PROFILE_BETA_BASE64 || secrets.APPLE_PROFILE_DEV_BASE64 }}
+          # Broccoli Develop keeps the .dev bundle ID and its provisioning profile.
+          APPLE_PROFILE_BASE64: ${{ github.ref_name == 'main' && secrets.APPLE_PROFILE_PUBLIC_BASE64 || secrets.APPLE_PROFILE_DEV_BASE64 }}
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
@@ -111,7 +118,7 @@ jobs:
           retention-days: 30
           if-no-files-found: error
   publish:
-    needs: build
+    needs: [eligibility, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -121,23 +128,21 @@ jobs:
           artifact-ids: ${{ needs.build.outputs.artifact_id }}
           merge-multiple: true
           path: release
-      - name: Publish prerelease or prepare stable draft
+      - name: Publish the release and its update feed
         env:
-          GH_TOKEN: ${{ secrets.BROCCOLI_RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
           tag=$(jq -r .tag release/metadata.json)
           revision=$(jq -r .revision release/metadata.json)
+          channel=$(jq -r .channel release/metadata.json)
           name=$(jq -r .app_name release/metadata.json)
           version=$(jq -r .display_version release/metadata.json)
-          build=$(jq -r .build release/metadata.json)
           test "$revision" = "$GITHUB_SHA"
           (cd release && sha256sum --check SHA256SUMS)
-          flags=(--prerelease --latest=false)
-          if [ "$(jq -r .draft release/metadata.json)" = true ]; then
-            flags=(--draft --latest=false)
-          fi
+          cp release/candidate-appcast.xml release/appcast.xml
           cat > release/notes.md <<EOF
           ${name} ${version}
 
@@ -146,9 +151,20 @@ jobs:
           Passed automated tests, performance gates, signing, notarization, stapling, and Gatekeeper assessment on the build runner.
           Visual/keyboard acceptance, clean-machine download/install, upgrades, clipboard persistence, and Intel runtime acceptance are not established by CI.
           EOF
-          test -n "$GH_TOKEN" || { echo 'Configure BROCCOLI_RELEASES_TOKEN for the public downloads repository.' >&2; exit 1; }
-          gh release create "$tag" "release/$tag.zip" release/SHA256SUMS \
-            release/metadata.json release/toolchain.txt release/notary-result.json release/candidate-appcast.xml \
-            --repo yednapg/broccoli-releases --target main \
-            --title "$name $version" --notes-file release/notes.md \
-            "${flags[@]}"
+          assets=("release/$tag.zip" release/SHA256SUMS release/metadata.json release/toolchain.txt release/notary-result.json)
+          if [ "$channel" = public ]; then
+            # Stable's feed is the latest release's appcast.xml, so it ships with the release.
+            gh release create "$tag" "${assets[@]}" release/appcast.xml \
+              --target "$revision" --title "$name $version" --notes-file release/notes.md --latest
+          else
+            gh release create "$tag" "${assets[@]}" \
+              --target "$revision" --title "$name $version" --notes-file release/notes.md \
+              --prerelease --latest=false
+            # Develop's feed is a rolling prerelease that always holds the newest appcast.
+            if ! gh release view updates-develop >/dev/null 2>&1; then
+              gh release create updates-develop --target "$revision" --prerelease --latest=false \
+                --title 'Broccoli Develop update feed' \
+                --notes 'Sparkle update feed for Broccoli Develop. Download builds from the versioned releases.'
+            fi
+            gh release upload updates-develop release/appcast.xml --clobber
+          fi
