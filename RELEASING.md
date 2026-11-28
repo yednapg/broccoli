@@ -50,8 +50,11 @@ Resolution is read-only, needs full history with tags, and fails on malformed
 ## What triggers a release
 
 `.github/workflows/release.yml` runs on pushes to `main` and `develop`. It publishes
-only when the push changes `Sources/`, `Support/`, `Package.swift` or
-`Package.resolved`. Documentation, test and tooling changes don't publish. A manual
+when `Sources/`, `Support/`, `Package.swift` or `Package.resolved` changed since that
+channel's **last release tag**, not merely in the latest push. A product fix is
+therefore never skipped because the workflow was paused, a queued run was cancelled,
+or the next push only touched docs. Documentation, test and tooling changes alone
+don't publish. A channel with no release yet publishes on its first push. A manual
 **Run workflow** is an explicit release request. A commit that already carries its
 release tag is skipped, so reruns never publish twice.
 
