@@ -118,9 +118,15 @@ final class MailHeaderCacheTests: XCTestCase {
             if await source.count() >= 2 { break }
             try await Task.sleep(for: .milliseconds(5))
         }
-        try await Task.sleep(for: .milliseconds(25))
-        let reopened = try await Self.results(cache, "invoice")
-        XCTAssertNotEqual(reopened.first?.items.first?.id, "1")
+        // The background fetch takes 20 ms; poll for its result instead of racing a fixed
+        // sleep, because hosted CI runners can be far slower than a desktop Mac.
+        var refreshedID: String?
+        for _ in 0..<200 {
+            refreshedID = try await Self.results(cache, "invoice").first?.items.first?.id
+            if refreshedID != "1" { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotEqual(refreshedID, "1", "The background refresh replaces the first snapshot")
         await cache.shutdown()
         let stoppedCount = await source.count()
         try await Task.sleep(for: .milliseconds(90))
