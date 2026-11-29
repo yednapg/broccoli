@@ -1,389 +1,239 @@
-# Working in Broccoli
+# Rules for agents
 
-Broccoli is a native Mac launcher for macOS 26 and later. Release builds support both Apple silicon and Intel Macs.
+Broccoli is a native Mac launcher for macOS 26 and later, for Apple silicon and
+Intel. This file says how to work. `DESIGN.md` says what the app looks like and
+how it behaves. `RELEASING.md` says how versions and releases work.
 
-Read `DESIGN.md` before changing anything a user can see or interact with.
+These rules apply to every branch. When two rules seem to conflict, the user's
+words in chat win, then section 1, then the rest of this file.
 
-This file applies to the whole repository and its long-lived branches (`main`
-and `develop`). Keep shared repository guidance consistent across those branches
-without merging unrelated application changes just to synchronize this document.
+## 1. The rules that always apply
 
-## Keep the development Mac usable
+1. **Keep the Mac usable.** No desktop automation, no simulated keyboard or
+   mouse, and don't bring apps or windows to the front (section 4).
+2. **No Git changes without the user's yes.** That includes staging, committing,
+   pushing, merging, tagging and releases. Approval covers one action (section 7).
+3. **Never build for installation or install unless the user asks.** Asking to
+   fix something isn't asking to install it (section 6).
+4. **Ask before any visible design change.** The Settings UI on `main` is the
+   approved design. A behavior fix isn't permission to restyle it (section 2).
+5. **No performance regressions.** Measure before and after, and paste the numbers
+   (section 5).
+6. **Stay on macOS 26 and universal.** Don't change the deployment floor. Release
+   builds are `arm64` and `x86_64`.
+7. **Report honestly.** Say what you checked, what you didn't, and what is a
+   guess (section 9).
 
-The user works on this Mac while agents run. Preserve their keyboard and mouse
-ownership throughout development.
+## 2. Design authority
 
-- Default to background file edits, compilation, log inspection, and tests that
-  do not activate windows or capture input.
-- Do not use desktop control, simulated keyboard or mouse input, AppleScript UI
-  scripting, or foreground activation during routine development.
-- Inspect native test commands before running them. AppKit and SwiftUI tests can
-  take focus even when started from a terminal. Defer tests that activate apps,
-  install input hooks, or drive Xcode or Simulator on this desktop.
-- Do not launch, relaunch, or repeatedly reinstall apps for visual checking.
-  An explicit request to install or run authorizes that requested action, not
-  repeated desktop interaction for the rest of development.
-- Finish independent background checks before arranging an agreed desktop
-  testing window. Stop desktop testing when the user resumes using the Mac.
-- If input interference occurs, stop only the responsible process started by
-  this task. Do not kill unrelated apps or reset privacy permissions.
-- Report deferred visual and keyboard checks honestly. Passing background tests
-  does not establish visual readiness.
+- Read `DESIGN.md` before changing anything a user can see or interact with.
+- Show mockups before building. Build only what the user approved.
+- Keep the live launcher and its Settings preview on the same measurements and
+  rendering code. The preview must not become a second approximation.
+- Launcher geometry and appearance values live in `LauncherThemeController.swift`
+  and its metric types. Fix shared Settings layout in the shared component, not
+  with local constants in one pane.
 
-## Branches, releases, and channels
+### The approved Settings shell
 
-Broccoli is open source (GPL-3.0) and everything, including releases and update
-feeds, lives in this one repository. See `RELEASING.md` for the full procedure.
+Keep these unless the user approves a change:
 
-| Branch | Role | App | Icon | Release |
-| --- | --- | --- | --- | --- |
-| `main` | Stable product | Broccoli | Green | Automatic Stable release on every product change |
-| `develop` | Integration branch; commit directly | Broccoli Develop | Purple | Automatic prerelease on every product change |
+- The SwiftUI `Settings` scene in `BroccoliMain.swift`.
+- `BroccoliSettingsNativeSearchSplitView`: a balanced `NavigationSplitView`
+  with the sidebar always visible and no sidebar toggle.
+- `SettingsNativeSearchSidebarView` with native
+  `.searchable(..., placement: .sidebar)`.
+- The section order and symbols, navigation history, and the geometry in
+  `SettingsShellLayout`.
+- `SettingsDetailView` as the single router for every pane. Update controls stay
+  in About. Permission controls stay in their panes.
 
-- Work is committed **directly to `develop`**; do not open pull requests into it.
-  A `develop` → `main` pull request ships it as Stable. Any fix that reaches `main`
-  must be merged back into `develop` so a later release cannot lose it.
-- Merges, backports, tags, and publishing still require the user's Git approval.
-  The owner has authorized CI to publish automatically after its checks pass;
-  that standing approval does not authorize agents to merge.
-- **Nobody commits directly to `main`.** It accepts pull requests only, with
-  `application-checks` and `version` required. No direct pushes, force pushes, or
-  branch deletion on `main`; do not bypass these protections.
-- `develop` accepts direct pushes but never force pushes or deletion. Every product
-  push to `develop` publishes a prerelease, so run the relevant tests locally before
-  pushing; the release job's full test suite is the last gate.
-- A push publishes when `Sources/`, `Support/`, `Package.swift`, or
-  `Package.resolved` changed since that channel's last release tag. Docs, tests,
-  and tooling alone don't. A manual workflow dispatch is an explicit release request.
-- Versions come from this repository's tags and `Support/VersionPolicy.json`
-  (schema 3, `series`). Stable takes the next patch (`v0.1.0`, `v0.1.1`, …).
-  Develop takes the next Stable version plus a counter (`v0.1.2-develop.1`). Change
-  `series` in a commit to `develop` to start a new minor or major version; majors follow
-  major macOS releases by choice. Keep the `-develop.N` label visible. The internal
-  build (first-parent commit count) stays out of version labels.
-- Version resolution (`scripts/versioning.py`) is read-only, needs full history
-  with tags, and fails closed on malformed tags or policy.
-- Preserve the tested revision, version, build, channel identity, and
-  verification evidence for every release.
-- Compare branch contents as well as commit ancestry; do not merge duplicate work
-  merely to make an ahead/behind counter disappear.
+Don't change the deployment target to work around a visual bug. First prove
+which process and bundle are running and check saved window state.
 
-### Channel implementation
+## 3. How to change code
 
-Channel selection happens at build time, never at app runtime. Without an explicit
-`BROCCOLI_CHANNEL`, `main` selects public, and `develop`, other
-branches, detached sources, or non-Git sources select develop. Use explicit
-selectors for verification and installation. Merging does not rebuild or update
-installed apps.
+1. **Look first.** Run `git status -sb`. Read the code, its callers and its
+   tests. Say what will change and what must stay. Uncommitted and untracked
+   files may be the only copy of the user's work. Never discard them, and never
+   switch branches while the worktree is dirty.
+2. **Find the owner.** Use the map below. Don't add a second path for something
+   that already has one.
+3. **Make the smallest complete change.** Leave unrelated work alone. Don't mix
+   in cleanup.
+4. **Write a test that reproduces the bug** before you fix it, when it can be
+   tested reliably. Check the behavior next to the change as well.
+5. **Review the final diff** for debug code, generated files and claims you
+   can't support.
 
-| Channel | Selector | Bundle identifier | Installed app |
-| --- | --- | --- | --- |
-| Stable | `public` | `dev.gauravpandey.broccoli` | `/Applications/Broccoli.app` |
-| Develop | `develop` | `dev.gauravpandey.broccoli.dev` | `/Applications/Broccoli Develop.app` |
-
-- Develop uses the `.dev` bundle identifier.
-- Every channel has separate preferences, Application Support data, caches,
-  clipboard keys and storage, permissions, and signing/provisioning identity.
-- Never migrate private data or borrow another channel's permissions automatically.
-- Preserve saved shortcuts. Fresh installations have distinct launcher defaults;
-  report conflicts rather than silently replacing the user's choices.
-- Only one channel should control desktop window automation at a time.
-- Sparkle feeds: Stable uses `releases/latest/download/appcast.xml`; Develop uses
-  the rolling `updates-develop` prerelease.
-
-## Versioning and releases are the agent's job
-
-The owner builds features and ships them to users. Agents own the version and
-release bookkeeping so the owner never has to track it, but **agents propose and
-the owner approves**: nothing below happens without a clear yes for that action.
-
-Agents handle, unprompted, whenever work is heading for users:
-
-- Know what each channel will ship next. Compare against the channel's last release
-  tag and preview the version with `python3 -B scripts/versioning.py --branch develop`
-  or `--branch main`. When a release is coming, tell the owner what it contains and
-  what number it will get.
-- Choose the bump and say why in one or two sentences:
-  - **Patch** (`0.1.4` → `0.1.5`): the default for fixes and ordinary improvements.
-    It is automatic and needs no policy change.
-  - **Minor** (`series` `0.1` → `0.2`): propose it when a release adds a notable
-    user-facing feature or set of features, changes behavior or defaults users will
-    notice, or removes something.
-  - **Major** (`series` `0.x` → `1.0`, or aligned with a macOS generation): propose
-    it only for a deliberate milestone, such as "ready for everyone" or a major macOS
-    release. Never because of a date, a count, or a large patch number.
-  Bump `series` in a commit to `develop` before the work ships, so Develop
-  prereleases already carry the upcoming number.
-- Prepare the `develop` → `main` release PR (`RELEASE (main): Ship vX.Y.Z`) with a
-  short, user-facing summary of what changed. After any fix lands on
-  `main`, merge `main` back into `develop` directly (`chore: Merge main`).
-- After a release run, confirm the release, tag, ZIP, and update feed exist and match.
-  On failure, find the cause and propose the fix; don't just rerun.
-- Keep `RELEASING.md` and this file accurate when the process changes.
-
-Always ask first, with one short question that names the version and the reason,
-before you:
-
-- change `series` in `Support/VersionPolicy.json`;
-- commit or push to `develop`, or merge `main` back into it;
-- open or merge a `develop` → `main` release PR;
-- run, rerun, enable, or disable the release workflow;
-- create, move, or delete a tag or GitHub release.
-
-Approval covers that one action; a yes for one release does not cover the next.
-Never set versions by hand in `Info.plist`, create release tags manually, lower
-`series`, or delete published releases unless the owner explicitly asks. Deleted
-tags let a version label be reused.
-
-## Where things live
-
-| Path | What belongs there |
-| --- | --- |
-| `Sources/BroccoliCore` | Search, calculator, persistence, models, and other UI-independent behavior |
-| `Sources/BroccoliApp` | AppKit and SwiftUI UI, app lifecycle, permissions, hotkeys, clipboard monitoring, and actions |
-| `Sources/BroccoliBenchmark` | Release-mode performance checks |
-| `Tests/BroccoliCoreTests` | Core behavior and persistence tests |
-| `Tests/BroccoliAppTests` | Launcher, Settings, rendering, icons, permissions, and window-management tests |
-| `Support` | Bundle metadata, entitlements, icons, and brand assets |
-| `scripts` | The supported build, verification, and local-install commands |
-| `RELEASING.md` | Current packaging and distribution procedure on branches containing it |
-
-## Find the right code first
+### Where things live
 
 | Area | Start here | Keep true |
-| --- | --- | --- |
-| App launch and window ownership | `BroccoliMain.swift`, `AppDelegate.swift` | SwiftUI owns the app and Settings scenes. The launcher itself is an AppKit panel. The placeholder SwiftUI launcher window must remain suppressed. |
-| Launcher behavior | `LauncherCoordinator.swift`, `LauncherModeController.swift` | One coordinator owns query state, modes, selection, and execution. Do not add a parallel state path for one feature. |
-| Launcher window and controls | `LauncherPanelController.swift`, `LauncherThemeController.swift` | AppKit owns the live search field, result rows, keyboard handling, geometry, and materials. Measurements stay centralized. |
-| Search and ranking | `BroccoliCore/SearchEngine.swift`, `SearchModels.swift`, `SearchNormalizer.swift` | Search stays deterministic and UI-independent. Raw queries are not persisted. |
-| Applications and System Settings | `ApplicationCatalogService.swift`, `SystemSettingsCatalogService.swift`, `SystemSettingsIconResolver.swift` | Discovery remains incremental and searchable. Use native application and System Settings artwork through the existing icon path. |
-| File search | `FileSearchService.swift`, `ApplicationDiscoveryPolicy.swift` | File search is explicit, bounded, and does not expose excluded or inaccessible locations. |
-| Calculator | `BroccoliCore/CalculatorEngine.swift` | Calculation stays on device and independent of UI state. Only a dated currency-rate snapshot is downloaded, and a missing or stale rate is never shown as current. |
-| Clipboard | `ClipboardMonitor.swift`, `ClipboardKeyProvider.swift`, `BroccoliCore/ClipboardPersistence.swift` | Stored history remains encrypted, retention-bounded, and fail-closed. Preserve sensitive-content and ignored-application exclusions. |
-| Actions and permissions | `ActionRegistry.swift`, `ActionExecutor.swift`, `AudioController.swift`, `AutomationPermission.swift`, `WindowManagement.swift` | Keep policy, permission checks, and execution separate. A denied permission must not become an attempted action. |
-| Preferences and persistence | `AppPreferences.swift`, `PreferenceModels.swift`, `BroccoliCore/Persistence.swift` | Keep old stored values decodable and sanitize invalid values instead of crashing or silently changing unrelated preferences. |
-| Settings | `Settings/BroccoliSettingsView.swift`, `SettingsDetailView.swift`, `SettingsModels.swift`, `NativeSettingsComponents.swift` | The shell owns navigation and search. Individual panes own only their feature state. Shared visual decisions belong in the shared components. |
-| Launcher preview | `LauncherPreviewRenderer.swift`, `LauncherInteractivePreview.swift` | The preview uses the production measurements and rendering decisions. It must not become a second approximation of the launcher. |
-| Channel identity and packaging | `AppIdentity.swift`, `scripts/release-channel.sh`, `scripts/build-app.sh`, `scripts/verify-signing.sh` | Use the existing channel identity path; do not derive app identity from a Git branch name at runtime. Inspect availability on older branches. |
-| Updates, where implemented | Existing channel policy and `Settings/Panes/AboutSettingsPane.swift` | Keep eligibility, policy, presentation, and updater callbacks separate. Background checks stay quiet; download and installation consent remain explicit. |
-| Bundle and release work | `Support/`, `scripts/` | Keep the bundle identifier, signing requirements, entitlements, version metadata, architecture checks, and appcast expectations aligned. |
+|---|---|---|
+| App launch | `BroccoliMain.swift`, `AppDelegate.swift` | SwiftUI owns the app and Settings. The launcher is an AppKit panel. The placeholder SwiftUI launcher window stays suppressed. |
+| Launcher state | `LauncherCoordinator.swift`, `LauncherModeController.swift` | One coordinator owns query, modes, selection and execution. |
+| Launcher window | `LauncherPanelController.swift`, `LauncherThemeController.swift` | AppKit owns the search field, rows, keys, geometry and materials. |
+| Search | `BroccoliCore/SearchEngine.swift`, `SearchModels.swift`, `SearchNormalizer.swift` | Deterministic and UI-independent. Raw queries are never stored. |
+| Apps and System Settings | `ApplicationCatalogService.swift`, `SystemSettingsCatalogService.swift`, `SystemSettingsIconResolver.swift` | Discovery is incremental. Use native artwork through the existing icon path. |
+| Files | `FileSearchService.swift`, `ApplicationDiscoveryPolicy.swift` | Explicit and bounded. Never expose excluded or inaccessible locations. |
+| Calculator | `BroccoliCore/CalculatorEngine.swift` | Runs on device. Only a dated currency snapshot is downloaded. A stale rate is never shown as current. |
+| Clipboard | `ClipboardMonitor.swift`, `ClipboardKeyProvider.swift`, `BroccoliCore/ClipboardPersistence.swift` | Encrypted, retention-bounded, fails closed. Keep sensitive-content and ignored-app exclusions. |
+| Actions and permissions | `ActionRegistry.swift`, `ActionExecutor.swift`, `AutomationPermission.swift`, `WindowManagement.swift` | Policy, permission checks and execution stay separate. A denied permission never becomes an attempted action. |
+| Preferences | `AppPreferences.swift`, `PreferenceModels.swift`, `BroccoliCore/Persistence.swift` | Old stored values still decode. Sanitize invalid values instead of crashing. |
+| Settings | `Settings/BroccoliSettingsView.swift`, `SettingsDetailView.swift`, `NativeSettingsComponents.swift` | The shell owns navigation and search. Panes own only their own state. |
+| Preview | `LauncherPreviewRenderer.swift`, `LauncherInteractivePreview.swift` | Uses production measurements and rendering. |
+| Channel identity | `AppIdentity.swift`, `scripts/release-channel.sh` | The channel is chosen at build time, never from a Git branch at runtime. |
+| Updates | `Settings/Panes/AboutSettingsPane.swift` | Background checks stay quiet. Downloading and installing need consent. |
 
-## Branches and a dirty worktree
+### Architecture
 
-Check `git status -sb` before editing. Uncommitted changes belong to the working directory, not to the branch name shown in the prompt, and will follow a checkout when Git can carry them across.
+- `BroccoliCore` never imports AppKit or SwiftUI or depends on `BroccoliApp`.
+- Keep Swift concurrency boundaries. Don't add `@unchecked Sendable` without a
+  real synchronization invariant and a test for it.
+- Guard APIs newer than macOS 26 with `#available`.
+- Never edit `.build/`, `build/` or release output.
 
-- `main` is the stable product baseline. Use the branch roles above to select the
-  target of new work; do not create or rename branches without authorization.
-- Do not switch branches with a dirty worktree until every changed and untracked file has been accounted for and the user has approved the Git operation.
-- Never treat an untracked file as disposable. It may be the only copy of the user's work.
+## 4. Keep the Mac usable
 
-## Commands
+The user works on this Mac while agents run.
 
-Run commands from the repository root and use the scripts instead of rebuilding their behavior by hand.
-Inspect the checked-out branch's scripts before execution.
-The table below describes branches with the current channel-aware scripts.
+- Work in the background: edit files, compile, read logs, and run tests that
+  don't open windows or capture input.
+- No computer control, simulated input, AppleScript UI scripting or foreground
+  activation.
+- Read a test command before running it. AppKit and SwiftUI tests can take
+  keyboard focus even from a terminal.
+- If a desktop check is needed, finish all background work first, then ask for
+  a short agreed time. Stop when the user starts using the Mac again.
+- If input is disturbed, stop only the process this task started. Don't kill
+  other apps or reset privacy permissions.
 
-| Task | Command |
-| --- | --- |
-| Focused test | `zsh -c 'source scripts/select-xcode.sh && swift test --filter <TestName>'` |
-| Full tests | `zsh -c 'source scripts/select-xcode.sh && swift test'` |
-| Performance checks | `zsh scripts/run-benchmark.sh` |
-| Build without installing, only when explicitly requested | `zsh scripts/build-app.sh` |
-| Verify the local app | `zsh scripts/verify.sh` |
-| Build and verify the universal app | `VERIFY_UNIVERSAL=1 zsh scripts/verify.sh` |
-| Build or run Broccoli for the user | `zsh scripts/install-local.sh` |
+| Command | Use |
+|---|---|
+| `zsh -c 'source scripts/select-xcode.sh && swift build'` | Background. Compiles only |
+| `zsh -c 'source scripts/select-xcode.sh && swift test --filter <Name>'` | Background, if `<Name>` is in the background list in `scripts/verify.sh` |
+| `BROCCOLI_BACKGROUND_INSTALL=1 zsh scripts/verify.sh` | Background. Background-safe tests, performance gates, build and bundle checks |
+| `zsh scripts/run-benchmark.sh` | Background. Performance gates |
+| `swift test` with no filter, `zsh scripts/verify.sh` | **Not background.** The full suite sends key events. Run only in an agreed desktop time |
+| `zsh scripts/install-local.sh` | Replaces and relaunches the app. Only when the user asks |
 
-Build and install the channel the user requested. For current channel-aware
-scripts, `main` maps to `public` and other branches to `develop`. Do not refresh the stable app with experimental code
-merely because another channel received a fix. When the user requests multiple
-channels, run the supported installer separately for each authorized channel.
-Keep channel identities, data, permissions, and icon assets separate. Consult
-`RELEASING.md` when present; it documents every channel identity.
+## 5. Performance
 
-Background verification examples for supported channels:
+Don't accept a performance regression you can repeat.
 
-```sh
-BROCCOLI_CHANNEL=public BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/verify.sh
-BROCCOLI_CHANNEL=develop BROCCOLI_BACKGROUND_INSTALL=1 VERIFY_UNIVERSAL=1 zsh scripts/verify.sh
-```
+- **Before and after:** run `zsh scripts/run-benchmark.sh` on the unchanged code
+  and again on the final code. Paste both outputs in your report.
+- The benchmark only covers these BroccoliCore paths. Its p95 limits:
 
-`BROCCOLI_BACKGROUND_INSTALL=1` selects background checks; it is not evidence that
-the full native UI suite or visual acceptance checks ran. Do not launch an app
-to close that gap without the requested install/run action or agreed test window.
+  | Path | p95 limit |
+  |---|---|
+  | Search, 10,000 entries | 10 ms |
+  | Calculator | 2 ms |
+  | Clipboard filtering, 1,000 items | 5 ms |
 
-When the user asks to build or run an app, use `scripts/install-local.sh` with the selected channel. A successful build must replace and relaunch that channel's installed copy; leaving a new app only in `build/` does not satisfy the request. Use `scripts/build-app.sh` by itself only when the user explicitly asks for a build without installation, or when another supported script invokes it internally. Documentation-only work does not need an install.
+  These limits catch regressions. They aren't targets.
+- **Not measured:** opening the launcher, keystroke to results, icon loading,
+  panel rendering, indexing, clipboard monitoring, memory and idle CPU. If your
+  change touches one of these, say **"performance unverified for <path>"** in the
+  report. Never write "no regression" for a path nothing measured.
+- An optimization must make the path it claims faster, with numbers. Report
+  median and p95.
+- Keep diagnostics and logging out of hot paths.
 
-The installer must stop only the selected channel's processes launched from its Applications bundle and repository build bundle, including processes with launch arguments. It must not stop or replace the other app. After relaunch, verify that the selected executable comes from its `/Applications` bundle, that no matching build-directory process remains, and that installed and build executables have the same hash. Replacing a bundle on disk does not replace a process already running from that bundle.
+## 6. Builds and installation
 
-## Release acceptance
+- Compiling and background verification are always allowed.
+- Install only when the user asks, using `zsh scripts/install-local.sh` for the
+  channel they asked for. `main` builds Broccoli (`public`). Every other branch
+  builds Broccoli Develop (`develop`). Override it with `BROCCOLI_CHANNEL`.
+- An install must replace and relaunch that channel's app in `/Applications`.
+  Leaving a new app only in `build/` doesn't count. Afterwards, confirm that:
+  - the running executable is from `/Applications`;
+  - no build-directory process is left;
+  - the installed and built executables have the same hash.
+- Never touch the other channel's app, data or permissions. Each channel has its
+  own bundle ID, preferences, storage, clipboard keys, permissions and signing.
+  Never copy data between them.
+- Keep the bundle identifier and signing requirement stable so existing
+  permissions keep working. Don't reset TCC or change Privacy & Security. If a
+  permission needs a manual grant, name the System Settings pane and say so.
+- The installed app may contain uncommitted work. If it does, say it's newer
+  than GitHub.
 
-- Develop and Stable releases both require passing relevant tests and
-  performance gates. Automatic publishing does not waive permission, privacy,
-  persistence, or signing checks.
-- For external distribution, verify the selected channel's Developer ID signing,
-  provisioning, notarization, stapled ticket, downloaded artifact, and Gatekeeper
-  acceptance. Ad hoc local verification is not external distribution approval.
-- Verify universal architecture and macOS 26 deployment targets. Runtime checks
-  on macOS 26 and Intel remain separate from producing a universal binary.
-- Exercise fresh installs and upgrades with isolated data. Verify channel-specific
-  permissions, shortcuts, storage, and update behavior without resetting the
-  development Mac's privacy permissions.
-- Record visual and keyboard acceptance in an agreed desktop window. List any
-  incomplete gate explicitly instead of declaring the candidate release-ready.
-- Publish only the authorized channel and revision. Never delete published
-  Stable downloads.
+## 7. Git, commits and releases
 
-## Make changes without creating new problems
+**Ask first, by name, for each action:** staging, committing, amending, pushing,
+merging, rebasing, tagging, creating branches, changing `series`, opening a
+release PR, or running the release workflow. A yes for one doesn't cover the
+next. Asking to commit isn't asking to push, unless the user asks for both.
 
-- Read the affected implementation, its callers, and its existing tests before editing.
-- Keep the change about the requested behavior. Do not mix in unrelated cleanup.
-- Preserve unrelated worktree changes. Never discard or include them just to make the diff tidy.
-- Reuse the existing component, preference model, metric source, icon registry, or persistence path when it fits. Do not create a second way to do the same job.
-- Add regression coverage for bug fixes and behavior changes when the behavior can be tested reliably.
-- When changing stored data or preferences, preserve decoding compatibility and sanitization.
-- Keep Swift concurrency boundaries intact. Do not add `@unchecked Sendable` without a real synchronization invariant and coverage for it.
-- Do not edit generated content in `.build/`, `build/`, or release output directories.
-
-Before finishing, inspect the nearby behavior most likely to have been affected. Passing compilation is not enough.
-
-## Architecture that should stay true
-
-- `BroccoliCore` must not depend on `BroccoliApp` or import AppKit or SwiftUI.
-- Keep UI and application-lifecycle concerns in `BroccoliApp`.
-- Put reusable domain behavior in `BroccoliCore` when it does not need UI or lifecycle state.
-- Keep launcher geometry and appearance values in `LauncherThemeController.swift` and its metric types.
-- Keep the live launcher and its Settings preview on the same measurements and rendering decisions.
-- Fix shared Settings layout in the shared component rather than nudging one pane with local constants.
-
-## The approved Settings baseline
-
-The Settings UI currently on `main` is the approved design. A request to fix Settings behavior is not permission to restyle or restructure it.
-
-- Keep the SwiftUI `Settings` scene in `BroccoliMain.swift`.
-- Keep `BroccoliSettingsNativeSearchSplitView` as the active shell: a balanced `NavigationSplitView` with the sidebar permanently visible.
-- Keep `SettingsNativeSearchSidebarView` and SwiftUI's native `.searchable(..., placement: .sidebar)`. Do not replace it with the unused custom search-field path or a different container without explicit approval.
-- Keep the sidebar toggle removed, the existing section order and symbols, the navigation history behavior, and the geometry in `SettingsShellLayout`.
-- Keep `SettingsDetailView` as the single router for General, Appearance, Search, Files, Calculator, Clipboard, Window Management, Actions, Permissions, and About.
-- Keep update controls in About and permission controls in their existing panes. Do not move them as incidental cleanup.
-- Do not change the deployment target to work around a visual bug. Prove which process and bundle are running, inspect saved window state, and compare the current UI before editing.
-
-If a task truly needs a different shell, sidebar, search placement, pane order, window size, or shared component appearance, explain the visible change and get explicit approval first.
-
-## macOS compatibility
-
-- macOS 26 is the deployment floor. Do not change it without explicit approval.
-- Keep `Package.swift`, `Support/Info.plist`, asset compilation, release verification, Homebrew metadata, and user-facing documentation aligned with that floor.
-- Guard APIs introduced after macOS 26 with `#available` or an equivalent supported abstraction.
-- Core behavior, keyboard use, accessibility, and readable presentation must work on every supported release.
-- Release work must produce and verify a universal `arm64` and `x86_64` application.
-- When compatibility code changes, test on the oldest affected macOS version when that machine or VM is available. If it is not available, say exactly what remains unverified.
-
-## Performance
-
-Do not accept a repeatable performance regression.
-
-For performance-sensitive work, measure the affected path before editing and after the final implementation under equivalent conditions. Report median and p95 when the measurement is repeated. An optimization must improve the path it claims to optimize; unrelated work must not make that path measurably slower.
-
-The current release benchmark checks these p95 ceilings:
-
-- Search: 10 ms
-- Calculator: 2 ms
-- Clipboard filtering: 5 ms
-
-Those are regression ceilings, not targets. Also consider activation, launcher presentation, keystroke-to-results latency, indexing, rendering, icon loading, clipboard monitoring, persistence, memory, and idle CPU when a change can affect them. If the relevant path is not measured yet, add a focused measurement when practical or disclose the gap.
-
-## UI work
-
-- Follow `DESIGN.md` and use the existing components and centralized metrics.
-- Inspect the states touched by the change: empty and populated, selected and unselected, focused and inactive, disabled, error, permission denied, resized, and long content where applicable.
-- Check Light and Dark appearances. Check Reduce Transparency and Increase Contrast when material or contrast changes.
-- Verify keyboard navigation, focus restoration, Return and Escape, and useful accessibility labels.
-- Compare the live launcher with its Settings preview whenever either rendering path changes.
-- Say plainly when visual inspection was not performed. Automated tests do not replace that disclosure.
-
-## Permissions on the development Mac
-
-macOS privacy permissions cannot be granted by the app or a normal build script. Keep the production bundle identifier and local designated requirement stable so existing grants continue to identify Broccoli across rebuilds.
-
-- Do not reset TCC permissions or change Privacy & Security settings unless the user explicitly asks for permission-onboarding testing.
-- Test allowed, denied, not-requested, and unavailable states through the existing permission abstractions where possible.
-- If the installed app needs a manual grant, open or identify the correct System Settings pane and report the remaining step. Never claim that a permission was granted automatically.
-
-## Git and publishing
-
-All Git mutations require the user's specific approval. This includes staging, committing, amending, merging, rebasing, tagging, creating or publishing branches, rewriting history, and pushing. Approval to edit files is not approval for any of those actions. Approval to commit is not approval to push.
-
-When work is ready and Git actions are not yet authorized, leave it unstaged and
-report intended files, checks, and a proposed commit subject. Obtain commit and
-push authorization separately; an instruction explicitly requesting both covers
-both operations. Existing authorization in the conversation persists.
-
-### Pull request titles
-
-- Use uppercase categories and a short, plain-language description:
-  `CATEGORY (scope): Description`. Scope is optional except for releases.
-- Categories: `RELEASE`, `FIX`, `FEATURE`, `SYNC`, `BUILD`, and `DOCS`.
-  Do not use a `PERFORMANCE` category. Use `FIX` for bug fixes; `BUG` is for issue reports.
-- Keep branch names lowercase (`develop`, `main`), descriptions in sentence
-  case, and omit a trailing period. Avoid Conventional Commit prefixes in PR titles.
-- A `develop` → `main` pull request names the destination and the Stable version
-  it will publish: `RELEASE (main): Ship v0.1.3`.
-- Keep synchronization titles simple, such as `SYNC: Align develop with main`.
-- Show proposed titles and obtain approval before bulk renaming existing PRs,
-  unless the user has already approved the replacements in the conversation.
-- These are PR metadata conventions only. Preserve the Conventional Commit and
-  recognized channel-merge message rules below; renaming a PR does not rewrite Git history.
+- Work goes **directly to `develop`**. A `develop` → `main` PR ships it as
+  Stable. **Nobody commits to `main`.** After a fix reaches `main`, merge `main`
+  back into `develop` (`chore: Merge main`).
+- Never force push, delete `main` or `develop`, skip hooks with `--no-verify`,
+  or bypass branch protection.
+- Every product push to `develop` publishes a prerelease. Run the relevant tests
+  before pushing.
+- When work is ready but not approved, leave it unstaged. Report the files, the
+  checks and a proposed commit subject.
+- Never commit secrets, local environment files, build products or debug
+  output.
 
 ### Commit messages
 
-Every commit uses Conventional Commits, including commits the user asks for in casual words such as "fixed border and animation". Turn the request into this format rather than copying it verbatim.
+Conventional Commits, subject only, 50 characters or fewer, imperative, capital
+letter after the colon, no trailing period:
 
 ```text
 fix(launcher): Restore native selected text colors
 ```
 
-- Subject: `type(scope): Description`, 50 characters or fewer in total, imperative mood, capital letter after the colon, and no trailing period. It should complete the sentence "If applied, this commit will …".
-- Types: `feat` (new behavior), `fix` (bug fix), `perf` (measurable speedup), `refactor` (no behavior change), `docs` (documentation only), `style` (formatting only), `test` (tests only), `build` (scripts, packaging, signing), and `chore` (maintenance and merges).
-- Scope is optional and names the area: `launcher`, `settings`, `search`, `calculator`, `clipboard`, `icons`, `window`, `release`, and similar. Keep one lowercase word.
-- Use a self-explanatory subject with roughly four or five words after the prefix.
-  Use subject-only messages by default, as requested by the user. Add a body only
-  when explicitly requested; then separate it with a blank line and wrap at 72
-  characters. Exact user-approved subjects take precedence over the length rule.
-- Keep existing trailers such as `Co-authored-by:` at the end, after a blank line.
-- A merge commit reads `chore: Merge <branch-name>` with a one-line body saying what it brings in.
+Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `style`, `test`, `build` and
+`chore`. Scope is one lowercase word such as `launcher`, `settings`, `search` or
+`release`. Add a body only when the user asks. Keep trailers such as
+`Co-authored-by:` at the end.
 
-When the user asks to reword existing commits, change only the messages. Preserve
-each commit's author, author date, committer identity/date, tree, and parent
-structure. Before an approved history rewrite, save recovery evidence outside
-the working tree and verify every rewritten commit against it. Do not create
-backup branches unless requested. Preserve names, emails, timestamps, time zones,
-messages except those being reworded, and merge structure; explain unavoidable
-hash changes. Use exact `--force-with-lease` expectations for any approved force
-push, and never replace concurrent remote work.
+### Pull request titles
 
-For an approved branch rename, publish and verify the new remote branch before
-removing the old remote name. Keep `main` as the default branch. Do not alter repository visibility, or configure release automation as an
-incidental part of branch administration.
+`CATEGORY (scope): Description`. Categories are `RELEASE`, `FIX`, `FEATURE`,
+`SYNC`, `BUILD` and `DOCS`. A release PR is `RELEASE (main): Ship vX.Y.Z`.
 
-The installed application may contain uncommitted work. If so, state that it is newer than GitHub and is not represented by a remote commit. Do not say a build is on GitHub until the exact commit has been pushed and the remote state has been checked.
+### Releases
 
-Never bypass hooks or checks with `--no-verify`. Never commit secrets, credentials, local environment files, build products, or debug artifacts.
+Agents track versions and releases so the owner doesn't have to. When work is
+heading for users, preview the next version with
+`python3 -B scripts/versioning.py --branch develop`, then say what will ship and
+which number it gets. How to choose the version bump, what triggers a release,
+and how to recover a failed one are all in `RELEASING.md`.
 
-## What done means
+## 8. Evidence
 
-Use focused checks while iterating. Before handing off:
+- A clean compile or passing tests don't prove that the launcher looks right,
+  keeps focus, or responds to keys. Changing a test to match new code proves
+  nothing.
+- Prove the failure on the unchanged code before claiming a fix.
+- Background verification isn't the full native suite or a visual check. A UI
+  change without an agreed desktop check is an **unverified candidate**. List
+  what still needs checking:
+  - Light and Dark, and Reduce Transparency and Increase Contrast when material
+    or contrast changed;
+  - empty, populated, selected, disabled, error, permission-denied and
+    long-content states;
+  - keyboard navigation, Return, Escape, focus restoration and accessibility
+    labels;
+  - the live launcher compared with its Settings preview.
+- Don't raise timeouts to get a pass.
 
-| Change | Required finish |
-| --- | --- |
-| Source or app resources | `zsh scripts/install-local.sh` |
-| User-visible UI | Install/relaunch plus visual and keyboard inspection |
-| Performance-sensitive code | Baseline/after evidence plus install/relaunch |
-| Build, signing, entitlements, bundle, or release work | Relevant full verification; universal verification for release work |
-| Documentation only | Diff review and `git diff --check` |
+## 9. Reporting
 
-Review the final diff for accidental changes, debug code, generated files, and unsupported claims. If a check cannot run, give the exact command, the blocker, and the remaining risk.
-
-Finish with changed behavior and files, checks actually run, remaining gaps, and
-Git status. If commit/push actions were authorized, report their exact results
-and verify remote tips. Otherwise leave the work unstaged and provide a proposed
-subject. Documentation and branch-only work must not trigger native app launches.
+- Keep it to a few short paragraphs in plain words.
+- List separately:
+  - what changed;
+  - the commands that ran and their results;
+  - the benchmark numbers before and after;
+  - what you didn't check and why;
+  - Git status.
+- Never skip the deciding check without saying so. If a check couldn't run,
+  give the command, the blocker and the remaining risk.
+- Mention any change to `DESIGN.md`, uncommitted work, and an installed app
+  that is newer than GitHub.

@@ -46,6 +46,30 @@ python3 -B scripts/versioning.py --branch develop
 Resolution is read-only, needs full history with tags, and fails on malformed
 `v*` tags or policy.
 
+## Agent release duties
+
+Agents propose and the owner approves. When work is heading for users:
+
+- Compare each channel with its last release tag. Tell the owner what will ship
+  and which number it gets.
+- Choose the bump and give the reason in a sentence or two:
+  - **Patch** (`0.1.4` → `0.1.5`): the default for fixes and ordinary
+    improvements. It's automatic.
+  - **Minor** (`series` `0.1` → `0.2`): for notable new features, behavior or
+    default changes users will notice, or removals.
+  - **Major** (`0.x` → `1.0`): only for a deliberate milestone or a major macOS
+    release, never because of a date or a large patch number.
+  Change `series` in a commit to `develop` before the work ships, so Develop
+  prereleases already carry the new number.
+- Prepare the `RELEASE (main): Ship vX.Y.Z` PR with a short summary for users.
+- After a release run, check that the release, tag, ZIP and update feed exist
+  and match. If it failed, find the cause and propose a fix rather than just
+  rerunning.
+
+Never set versions by hand in `Info.plist`, create release tags manually, lower
+`series`, or delete published releases or tags. A deleted tag lets a version
+label be reused.
+
 ## What triggers a release
 
 `.github/workflows/release.yml` runs on pushes to `main` and `develop`. It publishes
